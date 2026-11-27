@@ -230,10 +230,11 @@ test.each([
 ])('ships %s for %s', async (speed, price, { screen }) => {});
 ```
 
-- The body gets the row first and the fixtures last. When every row is an
-  array, each row is spread, so `[speed, price]` arrives as
-  `(speed, price, fixtures)`. When any row is not an array, every row
-  arrives whole, as `(row, fixtures)`, as in Vitest and Jest.
+- The body gets the row first, then the fixtures, then
+  [`TestInfo`](#test-info). When every row is an array, each row is spread,
+  so `[speed, price]` arrives as `(speed, price, fixtures, testInfo)`. When
+  any row is not an array, every row arrives whole, as
+  `(row, fixtures, testInfo)`, as in Vitest and Jest.
 - The body names the [fixtures](#fixtures) it uses by destructuring the
   parameter after the row, and e2e sets up only those. A body that uses none
   can leave the parameter out.
@@ -280,7 +281,7 @@ test.each([
 #### `test.for`
 
 [`test.each`](#test-each), except an array row is not spread: the body
-always takes `(row, fixtures)`. Titles are formatted the same way.
+always takes `(row, fixtures, testInfo)`. Titles are formatted the same way.
 
 ```ts
 test.for([
@@ -453,7 +454,10 @@ test('checks out', { annotation: { type: 'issue', description: 'https://example.
   far.
 - `testInfo.timeout` reflects changes made by `test.setTimeout()` and
   `test.slow()`, and `testInfo.duration` reports elapsed milliseconds.
-- `testInfo.outputDir` is the attempt's artifact directory;
+- `testInfo.file`, `line`, and `column` name where the test is declared,
+  which may be a module the test file imports.
+- `testInfo.outputDir` is the attempt's artifact directory (a directory of
+  its own inside the group's for a member of a [`serial`](#serial) group);
   `testInfo.outputPath(...segments)` resolves a path inside it and refuses
   paths that escape `outputDir`.
 - `testInfo.annotations` starts with the annotations declared on enclosing
@@ -464,6 +468,7 @@ test('checks out', { annotation: { type: 'issue', description: 'https://example.
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | Calling `test.info()` inside `beforeAll`, `afterAll`, a worker-scoped fixture, or a hosted session without a running test; or passing a path that escapes `outputDir` to `testInfo.outputPath()`. |
+| `CANCELLED` | Calling `test.info()` from work its test left running, such as a body that continues past its timeout. |
 | `COLLECTION_ERROR` | Calling `test.info()` outside a running test (such as at file top level or inside `describe`). |
 
 #### `test.only`
@@ -1496,16 +1501,17 @@ export type SuiteFixtures = WorkerFixtures;
 ### `FixtureDefinitions`
 
 ```ts
-export type FixtureFn<Fixtures, Value> = (
+export type FixtureFn<Fixtures, Value, Info = WorkerInfo> = (
   fixtures: Fixtures,
   use: (value: Value) => Promise<void>,
+  info: Info,
 ) => Promise<void>;
 
 export type TestFixtureDefinition<Fixtures, Value> =
-  | FixtureFn<Fixtures, Value>
-  | readonly [FixtureFn<Fixtures, Value>, { readonly scope?: 'test'; readonly auto?: boolean }];
+  | FixtureFn<Fixtures, Value, TestInfo>
+  | readonly [FixtureFn<Fixtures, Value, TestInfo>, { readonly scope?: 'test'; readonly auto?: boolean }];
 export type WorkerFixtureDefinition<Worker, Value> = readonly [
-  FixtureFn<Worker, Value>,
+  FixtureFn<Worker, Value, WorkerInfo>,
   { readonly scope: 'worker'; readonly auto?: boolean },
 ];
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
@@ -1528,7 +1534,7 @@ export type FixtureOverrides<Sees, WorkerSees, Base = Sees, Worker = WorkerSees>
   readonly [K in Extract<keyof Base, PropertyKey>]?: FixtureOverride<Base, Worker, K, Sees, WorkerSees>;
 };
 export type FixtureOverride<Base, Worker, K extends keyof Base, Sees, WorkerSees> = K extends keyof Worker
-  ? FixtureFn<Sees, Base[K]> | readonly [FixtureFn<WorkerSees, Base[K]>, { readonly scope?: FixtureScope; readonly auto?: boolean }]
+  ? FixtureFn<Sees, Base[K], TestInfo> | readonly [FixtureFn<WorkerSees, Base[K], WorkerInfo>, { readonly scope?: FixtureScope; readonly auto?: boolean }]
   : TestFixtureDefinition<Sees, Base[K]>;
 export type TestOverrides<Overrides> = {
   [K in keyof Overrides]-?: Overrides[K] extends readonly [unknown, { readonly scope: 'worker' }] ? never : K;
