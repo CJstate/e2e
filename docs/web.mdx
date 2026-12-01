@@ -178,7 +178,9 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Every test runs on every target, with a separate result per target name.
+Every test runs on every target, with a separate result per target name,
+unless a target names its own [`tests`](/reference/config#targets),
+`grep`, or `grepInvert`.
 Every retry starts at the target's size.
 
 - Run one size with `npx e2e run --target phone`. List the test-target

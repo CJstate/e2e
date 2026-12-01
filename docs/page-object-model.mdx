@@ -82,7 +82,9 @@ target. On a target without it, `browser` or `device` is `undefined`, so you
 get a `TypeError` when you call one of its methods.
 
 To run the tests with a `browser` page object on web only, set
-`platforms: ['web']` on them. Tests without it are run on every target.
+`platforms: ['web']` on them, or keep them in files only the web target's
+[`tests`](/reference/config#targets) match. Tests without either run on
+every target, unless a target's `grep` or `grepInvert` leaves them out.
 
 ## Where agent goals fit
 

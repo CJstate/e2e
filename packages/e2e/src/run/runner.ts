@@ -5,12 +5,16 @@ import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { isCiMode, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig, type ResolvedRunConfig, type RunCliOverrides } from '../config/resolve-run.ts';
-import { collect, collectInMemory, collectSetups, type Collection } from '../collect/collect.ts';
+import { collect, collectInMemory, collectSetups, targetsOfFiles, type Collection } from '../collect/collect.ts';
 import type { ModuleRegistration } from '../collect/registry.ts';
 import {
   repeatEach,
   select,
   selectTargets,
+  testsTargetRuns,
+  resolveOptions,
+  runnableOn,
+  titlePatternsOf,
   type Selection,
   type SelectionFilters,
   type Shard,
@@ -58,7 +62,7 @@ import { refuseBun } from './public-ownership.ts';
 import { processSecrets, registerProviderKeys, registerStaticSecrets, staticOutputLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { warnOfNodeDebug } from './node-debug.ts';
 import { nextRerunDir, pruneArtifacts } from '@e2e-dev/core/lib/run/artifacts';
-import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, retainCollectedHistory, type RerunCollection } from './last-run.ts';
+import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, rerunPairKey, retainCollectedHistory, type RerunCollection } from './last-run.ts';
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
 import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from './services.ts';
@@ -979,6 +983,8 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
           rerunCollection = {
             testIds: new Set(collection.tests.map((test) => test.id)),
             uncollectedFiles: new Set(collection.uncollected.map((skipped) => skipped.file)),
+            // Only a --last-failed run reads history, so only it pays for every pair.
+            ...(lastRun === undefined ? {} : { targetsOf: targetsOfFiles(collection), runsOn: runsOnPairs(config, collection) }),
           };
           if (lastRun !== undefined) {
             const history = (await readWithReruns(outputLayout(config.output).withReruns, lastRun)) ?? lastRun;
@@ -1045,6 +1051,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
     for (const message of options.tests?.notices ?? []) notice('run', message);
     for (const message of recordingNotices(selection.perTarget, grades, { explore: options.tests?.explore !== undefined })) notice('run', message);
+    for (const message of emptyTargetNotices(selection)) notice('run', staticOutputLedger(config.allSecrets).redact(message));
 
     // Workers re-load the config module themselves, so a file-backed config
     // runs across processes. A supplied `rawConfig` cannot cross a process
@@ -1357,6 +1364,36 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   } finally {
     for (const release of bridges) release();
   }
+}
+
+/**
+ * Every test and target pair the config can run, as `rerunPairKey` keys: what
+ * `--last-failed` history keeps a collected test's result on. A target the
+ * config no longer declares runs nothing.
+ */
+function runsOnPairs(config: ResolvedRunConfig, collection: Collection): ReadonlySet<string> {
+  const targetsOf = targetsOfFiles(collection);
+  const options = new Map(collection.tests.map((test) => [test.id, resolveOptions(test, config)] as const));
+  return new Set(
+    config.targets.flatMap((target) =>
+      [...testsTargetRuns(target, collection.tests, targetsOf, (test) => runnableOn(target, options.get(test.id)!))].map((testId) => rerunPairKey(testId, target.name)),
+    ),
+  );
+}
+
+/**
+ * One notice per selected target that pairs with no collected test: its own
+ * `tests` globs found none of the files, which a mistyped glob does too, the
+ * files they found register none, or its `grep` keeps every test off it. The run goes on with the other
+ * targets. A glob is config text, so the caller redacts the message.
+ */
+function emptyTargetNotices(selection: Selection): string[] {
+  return selection.perTarget
+    .filter(({ pairs }) => pairs.length === 0)
+    .map(({ target }) => {
+      const grep = target.grep === undefined && target.grepInvert === undefined ? '' : ` and ${titlePatternsOf(target)}`;
+      return `target "${target.name}" runs no test: its tests globs (${target.tests.map((glob) => JSON.stringify(glob)).join(', ')})${grep} pair with none of the collected tests`;
+    });
 }
 
 /**

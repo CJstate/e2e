@@ -36,6 +36,12 @@ export interface ResolvedTarget {
   readonly video: ResolvedRecording;
   /** Whether the target runs the tests of one file in parallel: `--fully-parallel`, else the target's `fullyParallel`, else the config's, else false. */
   readonly fullyParallel: boolean;
+  /** The test file globs the target runs: its own `tests`, else the config's. */
+  readonly tests: readonly string[];
+  /** The target's `grep` patterns, a test's title path matching any of them; undefined when it sets none. */
+  readonly grep: readonly RegExp[] | undefined;
+  /** The target's `grepInvert` patterns, a test's title path matching none of them; undefined when it sets none. */
+  readonly grepInvert: readonly RegExp[] | undefined;
   /**
    * Engine fixture scopes shared by all targets in the config. On a target
    * without the fixture, the scope is `worker` if `isolation: 'worker'` is
@@ -49,14 +55,14 @@ export const TARGET_NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]+$/;
 
 /**
  * Resolves `targets`: each target's name, platform, engine, recordings,
- * `fullyParallel`, and app, without the run's ports. An engine in this process is served over
+ * `fullyParallel`, test globs and title patterns, and app, without the run's ports. An engine in this process is served over
  * the engine protocol, so each call crosses the wire format a remote engine
  * would receive.
  */
 export function resolveTargets(
   declared: unknown,
   projectRoot: string,
-  settings: (target: Target, where: string) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel'>,
+  settings: (target: Target, where: string) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'tests' | 'grep' | 'grepInvert'>,
 ): readonly ResolvedTarget[] {
   if (declared === undefined) {
     throw new ConfigurationError(
@@ -152,13 +158,19 @@ export function launchesPinnedApp(target: ResolvedTarget): boolean {
  * contract version, the platform it drives (a named target inherits it, so
  * two workers whose engines declare different platforms must not agree on
  * the digest), and capability set. The app enters as declared, env values
- * reduced to their names and the run's port never.
+ * reduced to their names and the run's port never. A target's test globs
+ * enter when they are not the config's `tests`, which the digest already
+ * holds, and its title patterns when it sets them, so a config with neither
+ * keeps the digest it had.
  */
-export function digestTargets(targets: readonly ResolvedTarget[]) {
-  return targets.map(({ name, platform, engine, declaredApp }) => ({
+export function digestTargets(targets: readonly ResolvedTarget[], configTests: readonly string[]) {
+  return targets.map(({ name, platform, engine, declaredApp, tests, grep, grepInvert }) => ({
     name,
     platform,
     app: digestTargetApp(declaredApp),
+    ...(sameTests(tests, configTests) ? {} : { tests }),
+    ...(grep === undefined ? {} : { grep: grep.map(String) }),
+    ...(grepInvert === undefined ? {} : { grepInvert: grepInvert.map(String) }),
     ...(engine === undefined
       ? {}
       : {
@@ -172,6 +184,11 @@ export function digestTargets(targets: readonly ResolvedTarget[]) {
           },
         }),
   }));
+}
+
+/** Whether two `tests` lists hold the same globs in the same order: a target that runs the config's own. */
+export function sameTests(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }
 
 /** A target's name: its own, else its platform's, so one unnamed target per platform needs none. */

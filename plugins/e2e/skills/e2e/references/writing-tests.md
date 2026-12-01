@@ -343,11 +343,13 @@ confirm the runner collects and executes the intended test.
   teardown with a `created` or `mutated` flag (or clean up only what this
   attempt wrote) so skipped or failed-before-mutation attempts never touch
   shared state.
-- **Route by tag, not by sniffing.** To split tests across same-platform
-  targets (desktop and mobile viewports), tag tests (`{ tags: [...] }`) and
-  run each target with `--target <name> --tag <tag>` rather than reading
-  `window.innerWidth` or `timeZone` in `beforeEach`, which boots every test
-  on every target and turns a misconfigured target into a green skip.
+- **Route by file or tag, not by sniffing.** To split tests across
+  same-platform targets (desktop and mobile viewports), give each target
+  its own `tests` globs (`tests: ['tests/mobile/**/*.e2e.ts']`), or tag
+  tests (`{ tags: [...] }`) and run each target with
+  `--target <name> --tag <tag>`, rather than reading `window.innerWidth` or
+  `timeZone` in `beforeEach`, which boots every test on every target and
+  turns a misconfigured target into a green skip.
 - **Extend a built-in.** A fixture named like an existing one extends it
   (`app: async ({ app }, use) => { await app.open('/x'); await use(app); }`).
 - **Worker fixtures** (`[fn, { scope: 'worker' }]`, second type argument of

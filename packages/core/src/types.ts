@@ -1827,6 +1827,23 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   video?: RecordingMode;
   /** Whether this target runs the tests of one file in parallel, in place of the config's `fullyParallel`; `--fully-parallel` wins over it. */
   fullyParallel?: boolean;
+  /**
+   * The test files this target runs, in place of the config's `tests`: globs
+   * relative to the project root in the same grammar, a leading `!`
+   * excluding. A test whose file they do not match has no result on this
+   * target. A setup test a selected test's session needs must be in a file
+   * they match.
+   */
+  tests?: string | readonly string[];
+  /**
+   * Patterns a test's title path (its `describe` titles and its own, joined
+   * by spaces, as `--grep` reads it) must match, any of them, for the test
+   * to run on this target. A test that matches none has no result here.
+   * Setup tests are not filtered. `--grep` filters further.
+   */
+  grep?: RegExp | readonly RegExp[];
+  /** Patterns that keep a test off this target when its title path matches any of them; see `grep`. */
+  grepInvert?: RegExp | readonly RegExp[];
 }
 
 /**

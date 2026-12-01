@@ -2,13 +2,13 @@
 
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { compileGlob, compileGlobList, discoverFiles, GLOB_SYNTAX, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
+import { compareCodePoints, compileGlob, compileGlobList, discoverFiles, GLOB_SYNTAX, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
 import { CollectionError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
-import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { declarationSite } from './fixture-errors.ts';
 import {
@@ -75,6 +75,50 @@ export interface CollectedFile {
    * is declared there, not here, and no line of this file names it.
    */
   readonly declaredLines?: readonly number[];
+  /**
+   * The targets whose `tests` globs found this file, by name: its tests pair
+   * with those targets alone. Absent for a file no glob discovered (the one
+   * `e2e explore` registers in memory), whose tests pair with every target.
+   */
+  readonly targets?: ReadonlySet<string>;
+}
+
+/** One distinct `tests` list among the targets, and the targets that run it, in config order. */
+export interface TargetGlobList {
+  readonly tests: readonly string[];
+  readonly targets: readonly string[];
+}
+
+/**
+ * The distinct `tests` lists of `targets`, in config order: most configs
+ * have one, the config's, which every target inherits.
+ */
+export function targetGlobLists(targets: readonly ResolvedTarget[]): TargetGlobList[] {
+  const lists = new Map<string, { tests: readonly string[]; targets: string[] }>();
+  for (const target of targets) {
+    const key = JSON.stringify(target.tests);
+    const entry = lists.get(key) ?? { tests: target.tests, targets: [] };
+    entry.targets.push(target.name);
+    lists.set(key, entry);
+  }
+  return [...lists.values()];
+}
+
+/**
+ * The files the targets' `tests` globs discover, sorted by code point, and
+ * the targets that found each. Each distinct list is walked on its own, since
+ * one list's `!` exclusions take files out of that list alone.
+ */
+function discoverForTargets(projectRoot: string, targets: readonly ResolvedTarget[]): { files: string[]; targetsOf: ReadonlyMap<string, ReadonlySet<string>> } {
+  const targetsOf = new Map<string, Set<string>>();
+  for (const list of targetGlobLists(targets)) {
+    for (const file of discoverFiles(projectRoot, list.tests)) {
+      const found = targetsOf.get(file) ?? new Set<string>();
+      for (const name of list.targets) found.add(name);
+      targetsOf.set(file, found);
+    }
+  }
+  return { files: [...targetsOf.keys()].toSorted(compareCodePoints), targetsOf };
 }
 
 export interface Collection {
@@ -100,16 +144,32 @@ export interface Collection {
   readonly unmatchedPositionals: readonly string[];
   /**
    * Files positionals left unselected that failed to collect. Only a narrowed
-   * run keeps going past one. A selected test whose session has no setup test
-   * gets these files named in its error, since the setup may be in one.
+   * run keeps going past one. A selected test whose
+   * session has no setup test gets these files named in its error, since the
+   * setup may be in one.
    */
   readonly uncollected: readonly UncollectedFile[];
+  /** Whether positionals narrowed the run: a file they did not name is not selected. */
+  readonly narrowed?: boolean;
+}
+
+/**
+ * The targets whose `tests` globs found each file of a collection, collected
+ * or not; a file it has no entry for (the in-memory one of `e2e explore`)
+ * pairs with every target.
+ */
+export function targetsOfFiles(collection: Pick<Collection, 'files' | 'uncollected'>): ReadonlyMap<string, ReadonlySet<string>> {
+  return new Map(
+    [...collection.files, ...collection.uncollected].flatMap((entry) => (entry.targets === undefined ? [] : [[entry.file, entry.targets] as const])),
+  );
 }
 
 /** A discovered file a narrowed run could not collect, and why. */
 export interface UncollectedFile {
   readonly file: string;
   readonly reason: string;
+  /** The targets whose `tests` globs found the file, as for a collected one. */
+  readonly targets?: ReadonlySet<string>;
 }
 
 /** Suffixes other runners use, and ours with the wrong extension. */
@@ -468,8 +528,8 @@ export function collectInMemory(
  * a file positionals left out is.
  */
 export async function collectSetups(config: ResolvedConfig): Promise<Collection> {
-  const discovered = discoverFiles(config.projectRoot, config.tests);
-  const { files, uncollected } = await collectFiles(config, discovered, () => false, true, new Map(), undefined);
+  const { files: discovered, targetsOf } = discoverForTargets(config.projectRoot, config.targets);
+  const { files, uncollected } = await collectFiles(config, discovered, targetsOf, () => false, () => true, new Map(), undefined);
   return { files, tests: files.flatMap((entry) => entry.tests), nearMisses: [], unmatchedPositionals: [], uncollected };
 }
 
@@ -482,21 +542,28 @@ export async function collectSetups(config: ResolvedConfig): Promise<Collection>
  * positional named. A collection error in a selected file, or anywhere in an
  * unnarrowed run, fails the run; one in a file positionals left out is kept
  * in `uncollected`, so a half-written file elsewhere in the suite does not
- * stop `e2e run tests/one.e2e.ts`.
+ * stop `e2e run tests/one.e2e.ts`. The files are those every target's
+ * `tests` globs find, its own or else the config's, whichever targets the
+ * run selects: which target runs a test is decided when it is paired.
  */
 export async function collect(
   config: ResolvedConfig,
   positionals: readonly string[] = [],
   graph?: string,
 ): Promise<Collection> {
-  const discovered = discoverFiles(config.projectRoot, config.tests);
+  const { files: discovered, targetsOf } = discoverForTargets(config.projectRoot, config.targets);
   const { files: selectedFiles, unmatched, lines } = selectPositionals(config.projectRoot, discovered, positionals);
   const selected = new Set(selectedFiles);
-  const { files, uncollected } = await collectFiles(config, discovered, (file) => selected.has(file), positionals.length > 0, lines, graph);
+  const skippable = (file: string): boolean => positionals.length > 0 && !selected.has(file);
+  const { files, uncollected } = await collectFiles(config, discovered, targetsOf, (file) => selected.has(file), skippable, lines, graph);
   return {
+    narrowed: positionals.length > 0,
     files,
     tests: files.flatMap((file) => file.tests),
-    nearMisses: discovered.length === 0 ? findNearMissTestFiles(config.projectRoot, config.tests) : [],
+    nearMisses:
+      discovered.length === 0
+        ? [...new Set(targetGlobLists(config.targets).flatMap((list) => findNearMissTestFiles(config.projectRoot, list.tests)))].toSorted(compareCodePoints)
+        : [],
     unmatchedPositionals: unmatched,
     uncollected,
   };
@@ -510,15 +577,16 @@ function isCollectionError(cause: unknown): cause is Error {
 /**
  * Imports each discovered file once in the collection realm, with the
  * project files it imports evaluated afresh in `graph` when one is named,
- * shared by every file of the run. A collection error in a selected file,
- * or in any file of a run nothing narrowed, throws; one in a file a
- * narrowed run left unselected is kept in `uncollected`.
+ * shared by every file of the run, each marked with the targets that found
+ * it in `targetsOf`. A collection error in a file `isSkippable` names (one
+ * positionals left out) is kept in `uncollected`; anywhere else it throws.
  */
 async function collectFiles(
   config: ResolvedConfig,
   discovered: readonly string[],
+  targetsOf: ReadonlyMap<string, ReadonlySet<string>>,
   isSelected: (file: string) => boolean,
-  narrowed: boolean,
+  isSkippable: (file: string) => boolean,
   lines: ReadonlyMap<string, readonly number[]>,
   graph: string | undefined,
 ): Promise<{ files: CollectedFile[]; uncollected: UncollectedFile[] }> {
@@ -527,13 +595,14 @@ async function collectFiles(
   const { redact } = staticSecretLedger(config.allSecrets);
   for (const file of discovered) {
     const absolutePath = path.join(config.projectRoot, file);
-    const skippable = narrowed && !isSelected(file);
+    const skippable = isSkippable(file);
+    const targets = targetsOf.get(file)!;
     let registration: ModuleRegistration;
     try {
       registration = await collectFile(absolutePath, 'collect', redact, graph);
     } catch (cause) {
       if (skippable) {
-        uncollected.push({ file, reason: isCollectionError(cause) ? cause.message : explainModuleError(cause, absolutePath) });
+        uncollected.push({ file, reason: isCollectionError(cause) ? cause.message : explainModuleError(cause, absolutePath), targets });
         continue;
       }
       // A registration error names the option but not the module it came from.
@@ -544,10 +613,10 @@ async function collectFiles(
       );
     }
     try {
-      files.push(collectFromRegistration(config.projectRoot, absolutePath, registration, isSelected(file), lines.get(file)));
+      files.push({ ...collectFromRegistration(config.projectRoot, absolutePath, registration, isSelected(file), lines.get(file)), targets });
     } catch (cause) {
       if (!skippable || !isCollectionError(cause)) throw cause;
-      uncollected.push({ file, reason: cause.message });
+      uncollected.push({ file, reason: cause.message, targets });
     }
   }
   return { files, uncollected };

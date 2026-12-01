@@ -204,14 +204,34 @@ function sameHook(a: ReportError, b: ReportError): boolean {
   );
 }
 
-/** What a rerun's collection found: the tests it collected by id, and the files it discovered but could not collect. */
+/**
+ * What a rerun's collection found: the tests it collected by id, the files
+ * it discovered but could not collect, by file the targets whose `tests`
+ * globs found each file, and the test and target pairs (`rerunPairKey`) the
+ * config can run.
+ */
 export interface RerunCollection {
   readonly testIds: ReadonlySet<string>;
   readonly uncollectedFiles: ReadonlySet<string>;
+  readonly targetsOf?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly runsOn?: ReadonlySet<string>;
 }
 
+/** A test and target pair as `RerunCollection.runsOn` keys it. */
+export function rerunPairKey(testId: string, targetId: string): string {
+  return `${targetId}\u0000${testId}`;
+}
+
+/**
+ * Whether a result's test can still run on its target: a collected test
+ * the config still pairs with the target (its `tests` globs find the file
+ * and its `grep` keeps the test), or a test in a file that failed to
+ * collect, which the target's globs still find. Without `runsOn` or
+ * `targetsOf`, every target keeps it.
+ */
 function stillCollected(result: ReportResult, collection: RerunCollection): boolean {
-  return collection.testIds.has(result.testId) || collection.uncollectedFiles.has(result.file);
+  if (collection.testIds.has(result.testId)) return collection.runsOn?.has(rerunPairKey(result.testId, result.targetId)) ?? true;
+  return collection.uncollectedFiles.has(result.file) && (collection.targetsOf?.get(result.file)?.has(result.targetId) ?? true);
 }
 
 /** Retire deleted tests from history before the next fold can carry their old verdicts. */
@@ -256,7 +276,8 @@ export function retainCollectedHistory(report: Report1Document, collection: Reru
  * tests owed. A test this run did not run is one it collected (`collected`,
  * by test id), on a target the config still has, that it did not select:
  * left out by a filter, on a target or agent the run did not ask for, or a
- * setup no selected test needed, which the report lists no row for. A test in
+ * setup no selected test needed, which the report lists no row for. A test
+ * whose target's `tests` globs no longer find its file cannot run there again. A test in
  * a file the run found but could not collect (`uncollectedFiles`, a narrowed
  * run past a file that fails to import) is still there and stays carried. A
  * test the run no longer collects cannot run again and is dropped. A test

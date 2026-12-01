@@ -148,6 +148,8 @@ tests: ['tests/**/*.e2e.ts', '!tests/wip/**'], // default: 'tests/**/*.e2e.ts'
   whatever the order of the list.
 - Discovery skips `node_modules` and ignores symlinks.
 - A dot directory is included only when a glob segment starts with a dot.
+- A target's own `tests` replaces this list for that target; see
+  [targets](#targets).
 - The default selects TypeScript only. For JavaScript tests, set
   `'tests/**/*.e2e.js'` ([JavaScript](#javascript)).
 
@@ -379,11 +381,43 @@ targets: [
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
 | [`fullyParallel`](#fullyparallel) | `boolean` | the config's |
+| [`tests`](#tests) | `string \| string[]` | the config's `tests` |
+| `grep` | `RegExp \| RegExp[]` | - |
+| `grepInvert` | `RegExp \| RegExp[]` | - |
 
 - `{ engine: web(), app: { url } }` is a complete target.
 - A test whose `platforms` leaves out the target's platform is skipped for
   it. A `test.setup` that a selected test depends on must be runnable there,
   or selection fails with `COLLECTION_ERROR`.
+- A target's `tests` takes the same globs as the top-level
+  [`tests`](#tests) and replaces them for that target, like a Playwright
+  project's `testMatch` and `testIgnore`. A test in a file they don't match
+  has no result on that target, in `e2e list` and in the report.
+- A target's `grep` and `grepInvert` work like Playwright's project `grep`
+  and `grepInvert`, on the title path `--grep` reads: the `describe` titles
+  and the test's own, joined by spaces. A test whose title matches none of
+  `grep`, or any of `grepInvert`, has no result on that target. A serial
+  group the target keeps one member of runs whole on it. Setup tests are not
+  filtered, and `--grep` filters further.
+- A `test.setup` that a selected test depends on must be in a file that
+  test's target matches, or selection fails with `COLLECTION_ERROR`. When
+  another target's globs find the setup file, the error names it.
+- A session name belongs to one setup test in the whole config, across
+  targets with their own `tests` too. Give each target's setup its own
+  session name.
+- `e2e run` imports every target's files, whichever targets `--target`
+  selects, so an import error in any of them fails the run, unless
+  positionals name other files. A `.only` on a test no selected target runs
+  doesn't focus the run. A selected target that pairs with no test runs no
+  test, and the run prints a notice naming it; it still prepares its engine
+  and starts its `app.command`.
+
+```ts
+targets: [
+  { name: 'admin', engine: web(), app: { url: 'http://localhost:3001' }, tests: ['tests/admin/**/*.e2e.ts', 'tests/setup/*.e2e.ts'] },
+  { name: 'shop', engine: web(), app: { url: 'http://localhost:3000' }, tests: ['tests/**/*.e2e.ts', '!tests/admin/**'] },
+],
+```
 
 The full declaration is [`Target`](#target).
 
@@ -1878,6 +1912,9 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   trace?: RecordingMode;
   video?: RecordingMode;
   fullyParallel?: boolean;
+  tests?: string | readonly string[];
+  grep?: RegExp | readonly RegExp[];
+  grepInvert?: RegExp | readonly RegExp[];
 }
 ```
 
