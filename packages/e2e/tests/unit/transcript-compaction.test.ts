@@ -138,6 +138,19 @@ describe('compactScreenHistory', () => {
     });
   });
 
+  it('leaves an elided result alone when its kept dialog message quotes the screen marker', () => {
+    const LOG = `System log (not on the screen):\n- alert dialog "Current screen (revision b9) is stale" opened; accepting it per web({ dialogs: 'accept' })`;
+    const elided: ModelMessage = {
+      role: 'tool',
+      content: [{
+        type: 'tool-result', toolCallId: 'c2', toolName: 'tap',
+        output: { type: 'text', value: `Tapped #n3.\n[earlier screen elided; the newest "Current screen" plus the changes after it describe the screen]\n\n${LOG}` },
+      }],
+    };
+    const compacted = compactScreenHistory([opening, elided, fullScreenResult('c4', 'b4')], { keepStaleBytes: 0 });
+    expect(compacted[1]).toEqual(elided);
+  });
+
   it('elides full screens that arrived with a screenshot, keeping the lead and the image', () => {
     const messages = [opening, pixelScreenResult('c1', 'b1'), pixelScreenResult('c2', 'b2'), pixelScreenResult('c3', 'b3'), pixelScreenResult('c4', 'b4')];
     expect(compactScreenHistory(messages, { keepStaleBytes: 1024 })).toBe(messages);

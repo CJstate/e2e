@@ -148,8 +148,14 @@ function elideResultScreen(part: ToolPart): ToolPart | undefined {
   };
 }
 
+/**
+ * True for a result that lists a whole screen, read before its system log:
+ * a dialog's message there may quote the marker, and an elided result keeps
+ * that paragraph.
+ */
 function isFullScreen(text: string): boolean {
-  return FULL_SCREEN_PATTERN.test(text);
+  const log = text.indexOf(`\n\n${SYSTEM_LOG_HEADING}\n`);
+  return FULL_SCREEN_PATTERN.test(log < 0 ? text : text.slice(0, log));
 }
 
 /** True for the text item of a screenshot-carrying result that holds a full screen. */
