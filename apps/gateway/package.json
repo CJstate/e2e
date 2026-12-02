@@ -1,0 +1,20 @@
+{
+  "name": "@e2e-dev/gateway",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Authenticated inference gateway POC for e2e cloud",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm build && node --test --test-timeout=15000 tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@ai-sdk/openai-compatible": "3.0.97",
+    "@types/node": "26.6.11",
+    "ai": "7.0.186",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  }
+}

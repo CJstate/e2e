@@ -211,6 +211,24 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  apps/gateway:
+    devDependencies:
+      '@ai-sdk/openai-compatible':
+        specifier: 3.0.97
+        version: 3.0.97(zod@4.6.7)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      ai:
+        specifier: 7.0.186
+        version: 7.0.186(zod@4.6.7)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   apps/mobile-benchmark:
     dependencies:
       '@react-navigation/bottom-tabs':

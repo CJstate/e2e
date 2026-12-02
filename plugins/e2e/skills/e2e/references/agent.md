@@ -38,6 +38,12 @@ export default {
 } satisfies E2EConfig;
 ```
 
+The private e2e gateway POC uses `createOpenAICompatible` from
+`@ai-sdk/openai-compatible`: set `baseURL` to the gateway's `/v1` endpoint,
+`apiKey` to the gateway key, and choose an ID from `/v1/models` with
+`.chatModel(id)`. Keep the upstream provider key on the server. Setup and
+POC limits: https://github.com/e2e-inc/e2e/tree/main/apps/gateway.
+
 - `model` drives `agent.act`; judgments use `judge` when set, else `model`.
   An entry never inherits `model` or `context` from `default`.
 - `context` is what the app calls things, sent to every model call;

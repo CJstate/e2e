@@ -274,6 +274,10 @@ the screen, tool results, the model's own prose, and a `system` text a config wr
 | The API key in an explicit `DEFAULT_AUTH_REQUEST` that `codex()` sends to its adapter | `codex.api-key` |
 | A key you register with [`registerProviderKey`](/executors#provider-keys) | The name you give |
 
+The e2e gateway POC's `E2E_GATEWAY_API_KEY` and
+`E2E_GATEWAY_UPSTREAM_API_KEY` are also recognized when present in the run's
+environment. Keep the upstream key on the gateway server.
+
 | Rule | Detail |
 | --- | --- |
 | Whole keys only | A key matches as a whole, in the forms above. Cut short at a length limit, it matches when at least half of it is there, and no fewer than 16 characters. Any other part of one isn't a match. |

@@ -101,6 +101,12 @@ const local = createOpenAICompatible({
 
 const agent = { model: local.chatModel('your-model-id') };
 ```
+
+The private [e2e gateway POC](https://github.com/e2e-inc/e2e/tree/main/apps/gateway)
+uses the same provider. Set `baseURL` to its `/v1` endpoint and `apiKey` to
+the gateway key. Model IDs come from its authenticated `/v1/models` endpoint.
+The provider's key stays on the gateway server. The POC has no billing or
+per-customer quotas yet.
   </Tab>
 </Tabs>
 
