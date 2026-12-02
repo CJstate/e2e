@@ -190,7 +190,8 @@ export type RunEventFact =
        * `target` is the target the line is about, `app` for the app
        * process and its services, `collect` for a test file a narrowed
        * run skipped, `filter` for a test filter's progress and summary, or
-       * `run` for a recording the run asked for and will not make.
+       * `run` for a recording the run asked for and will not make, and for
+       * replay cache entries an older e2e wrote, which it will not read.
        */
       readonly type: 'notice';
       readonly target: string;

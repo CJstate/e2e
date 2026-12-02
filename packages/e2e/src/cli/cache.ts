@@ -18,7 +18,7 @@ import type { Command } from 'commander';
 import picocolors from 'picocolors';
 import { isLockToken, withFileLock } from '@e2e-dev/core/lib/cache/file-lock';
 import { RECORDING_NAME } from '@e2e-dev/core/lib/cache/recording-name';
-import { FileCacheStore, LOCK_EXTENSION, MAX_CACHE_WIRE_BYTES, RECORDING_EXTENSION } from '@e2e-dev/core/lib/cache/store';
+import { FileCacheStore, LEGACY_ENTRY_FILE, LOCK_EXTENSION, MAX_CACHE_WIRE_BYTES, RECORDING_EXTENSION } from '@e2e-dev/core/lib/cache/store';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig } from '../config/resolve-run.ts';
 import { errorMessage, sanitizeText } from '@e2e-dev/core/lib/internal/errors';
@@ -69,8 +69,6 @@ interface CacheContents {
   readonly unopened: readonly string[];
 }
 
-/** An entry file of the store before recordings were kept per test: the key digest. */
-const LEGACY_ENTRY_FILE = /^[a-f0-9]{64}\.json$/u;
 /** A name `recordingName` gives a test before any `--<hash>` suffix: lowercase words joined by single dashes. */
 const STEM = '[a-z0-9]+(?:-[a-z0-9]+)*';
 /** A name a pair's files take, suffix included (`RECORDING_NAME`). */

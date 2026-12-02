@@ -3,7 +3,8 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
-import { isCiMode, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, type ResolvedCacheConfig, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { legacyEntryCount } from '@e2e-dev/core/lib/cache/store';
 import { resolveConfig, type ResolvedRunConfig, type RunCliOverrides } from '../config/resolve-run.ts';
 import { collect, collectInMemory, collectSetups, type Collection } from '../collect/collect.ts';
 import type { ModuleRegistration } from '../collect/registry.ts';
@@ -466,6 +467,21 @@ export interface RunOutcome {
  * used all of it still report and exit before the kill lands.
  */
 const FORCE_KILL_MARGIN_MS = 1_000;
+
+/**
+ * The line a run prints when the file store's directory still holds entries
+ * an older e2e wrote, one `<key>.json` file per key: no run reads them, so
+ * the steps they recorded run live, and nothing else in a run says why.
+ * `e2e cache ls` and `clear` find the same files.
+ */
+async function legacyCacheNotice(cache: ResolvedCacheConfig, projectRoot: string): Promise<string | undefined> {
+  if (cache.mode === 'off' || cache.store !== undefined) return undefined;
+  const count = await legacyEntryCount(cache.dir);
+  if (count === 0) return undefined;
+  const directory = path.relative(projectRoot, cache.dir) || '.';
+  const files = count === 1 ? '1 file' : `${String(count)} files`;
+  return `${directory} holds ${files} in the replay cache format of an older e2e, one <key>.json per entry, which no run reads, so the steps recorded there run live; run e2e cache clear, then record them again (clear deletes the new recordings too)`;
+}
 
 /** Executes one complete run and returns the outcome without exiting. */
 export async function run(options: RunOptions = {}): Promise<RunOutcome> {
@@ -1045,6 +1061,8 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
     for (const message of options.tests?.notices ?? []) notice('run', message);
     for (const message of recordingNotices(selection.perTarget, grades, { explore: options.tests?.explore !== undefined })) notice('run', message);
+    const legacy = await legacyCacheNotice(config.cache, config.projectRoot);
+    if (legacy !== undefined) notice('run', legacy);
 
     // Workers re-load the config module themselves, so a file-backed config
     // runs across processes. A supplied `rawConfig` cannot cross a process

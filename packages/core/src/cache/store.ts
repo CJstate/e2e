@@ -48,6 +48,19 @@ export const MAX_CACHE_WIRE_BYTES = 1_048_576;
 
 const KEY_HASH = /^[a-f0-9]{64}$/u;
 
+/** An entry file of the store before recordings were kept per test: the key digest. */
+export const LEGACY_ENTRY_FILE = /^[a-f0-9]{64}\.json$/u;
+
+/**
+ * How many entries an older e2e wrote (`LEGACY_ENTRY_FILE`) `directory`
+ * holds. No run reads them, so the steps they recorded run live until they
+ * are recorded again. 0 when the directory cannot be listed.
+ */
+export async function legacyEntryCount(directory: string): Promise<number> {
+  const names = await readdir(directory).catch((): string[] => []);
+  return names.filter((name) => LEGACY_ENTRY_FILE.test(name)).length;
+}
+
 /** One file of a pair as read: its whole text, or its first bytes and why the rest was not read. */
 interface CappedFile {
   readonly bytes: number;
