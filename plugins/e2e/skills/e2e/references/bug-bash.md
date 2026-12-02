@@ -83,7 +83,7 @@ export default {
     ...[shared.tests ?? 'tests/**/*.e2e.ts'].flat().filter((glob) => !glob.startsWith('!tests/bugbash/')),
     'tests/bugbash/**/*.e2e.ts',
   ],
-  // The app already runs: no command. Explorers can't register browser.onDialog, so accept every native confirm.
+  // The app already runs: no command. Explorers can't register browser.onDialog, so accept every native dialog.
   targets: [{ name: 'web', engine: web({ dialogs: 'accept' }), app: { url: 'http://127.0.0.1:3000' } }],
   retries: 0,
   reporters: ['list'],
