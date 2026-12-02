@@ -40,24 +40,35 @@ const NO_REDACT = (text: string): string => text;
 /** An app log route with nothing in it, for a fake engine session. */
 const appLog = () => createEngineSession({ engine: undefined, targetName: 'web' }).appLog;
 
+/** An observation feed for one step over a fake engine session whose screens come from `capture`. */
+function feedOver(
+  capture: (...args: never[]) => Promise<Observation>,
+  options: { readonly api?: string; readonly route?: ReturnType<typeof appLog>; readonly redact?: (text: string) => string } = {},
+): ObservationFeed {
+  const signal = new AbortController().signal;
+  const runtime = {
+    engine: { signal, session: { observe: capture, appLog: options.route ?? appLog() } },
+    app: {}, redact: options.redact ?? NO_REDACT, redactCut: NO_REDACT,
+    steps: new StepRecorder('attempt'),
+  } as unknown as AgentContext;
+  const accounting = {
+    api: options.api ?? 'agent.act', signal, checkpoint: () => undefined,
+    operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
+    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
+  } as unknown as StepAccounting;
+  return new ObservationFeed(runtime, accounting, new OperationQueue(), {
+    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
+  });
+}
+
+/** A screen with only a document root. */
+const blank = async (): Promise<Observation> => observation(node('root', { role: 'document' }));
+
 it('enforces tree-only observation requests, projection, and unavailable-tree fallback', async () => {
   const pixels = { data: new Uint8Array(4), mediaType: 'image/png' as const, width: 2, height: 2, scale: 1 };
   let raw: Observation = { ...observation(node('root'), pixels), redaction: { secureNodeCount: 0, maskedRegionCount: 0 } };
   const capture = vi.fn(async () => raw);
-  const signal = new AbortController().signal;
-  const runtime = {
-    engine: { signal, session: { observe: capture, appLog: appLog() } },
-    app: {}, redact: NO_REDACT, redactCut: NO_REDACT,
-    steps: new StepRecorder('attempt'),
-  } as unknown as AgentContext;
-  const accounting = {
-    api: 'agent.assert', signal, checkpoint: () => undefined,
-    operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
-    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
-  } as unknown as StepAccounting;
-  const feed = new ObservationFeed(runtime, accounting, new OperationQueue(), {
-    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
-  });
+  const feed = feedOver(capture, { api: 'agent.assert' });
   const view = await feed.observe({ pixels: true });
   expect(capture).toHaveBeenCalledWith(expect.anything(), { pixels: false, pixelFallback: false });
   expect(view.pixels).toBeUndefined();
@@ -74,22 +85,7 @@ it('flags a step whose screens listed a one-time-code field, and keeps the flag 
   const plain = node('root', { role: 'document', children: [node('box', { role: 'textbox', name: 'Digit 1' })] });
   // Each `observe` settles over several captures, so a test changes the screen between calls, not between captures.
   let screen = marked;
-  const signal = new AbortController().signal;
-  const feed = (): ObservationFeed => {
-    const runtime = {
-      engine: { signal, session: { observe: async () => observation(screen), appLog: appLog() } },
-      app: {}, redact: NO_REDACT, redactCut: NO_REDACT,
-      steps: new StepRecorder('attempt'),
-    } as unknown as AgentContext;
-    const accounting = {
-      api: 'agent.act', signal, checkpoint: () => undefined,
-      operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
-      metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
-    } as unknown as StepAccounting;
-    return new ObservationFeed(runtime, accounting, new OperationQueue(), {
-      pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
-    });
-  };
+  const feed = (): ObservationFeed => feedOver(async () => observation(screen));
   const withCode = feed();
   await withCode.observe();
   expect(withCode.oneTimeCodeShown).toBe(true);
@@ -103,23 +99,10 @@ it('flags a step whose screens listed a one-time-code field, and keeps the flag 
 });
 
 it('hands the executor the system lines logged since its previous look, redacted, each once', async () => {
-  const signal = new AbortController().signal;
   const route = appLog();
   route.push({ source: 'system', level: 'info', text: 'logged before the step' });
   const ledger = new SecretLedger([['password', 'hunter2-secret']]);
-  const runtime = {
-    engine: { signal, session: { observe: async () => observation(node('root', { role: 'document' })), appLog: route } },
-    app: {}, redact: (text: string) => ledger.redact(text), redactCut: NO_REDACT,
-    steps: new StepRecorder('attempt'),
-  } as unknown as AgentContext;
-  const accounting = {
-    api: 'agent.act', signal, checkpoint: () => undefined,
-    operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
-    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
-  } as unknown as StepAccounting;
-  const feed = new ObservationFeed(runtime, accounting, new OperationQueue(), {
-    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
-  });
+  const feed = feedOver(blank, { route, redact: (text) => ledger.redact(text) });
   // A line from before the step belongs to an earlier step's action.
   expect((await feed.observe()).systemLog).toBeUndefined();
   route.push({ source: 'console', level: 'error', text: 'a console line is not a system line' });
@@ -133,21 +116,8 @@ it('hands the executor the system lines logged since its previous look, redacted
 });
 
 it('leaves the system lines a project tool\'s look finds for the next look, since the model may never see the tool\'s result', async () => {
-  const signal = new AbortController().signal;
   const route = appLog();
-  const runtime = {
-    engine: { signal, session: { observe: async () => observation(node('root', { role: 'document' })), appLog: route } },
-    app: {}, redact: NO_REDACT, redactCut: NO_REDACT,
-    steps: new StepRecorder('attempt'),
-  } as unknown as AgentContext;
-  const accounting = {
-    api: 'agent.act', signal, checkpoint: () => undefined,
-    operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
-    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
-  } as unknown as StepAccounting;
-  const feed = new ObservationFeed(runtime, accounting, new OperationQueue(), {
-    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
-  });
+  const feed = feedOver(blank, { route });
   const { context } = fakeExecutorContext();
   const peek = defineTool({
     inputSchema: z.object({}),
@@ -160,21 +130,8 @@ it('leaves the system lines a project tool\'s look finds for the next look, sinc
 });
 
 it('shows the system lines a repeated scroll ran into in its result, even when a later repeat fails', async () => {
-  const signal = new AbortController().signal;
   const route = appLog();
-  const runtime = {
-    engine: { signal, session: { observe: async () => observation(node('root', { role: 'document' })), appLog: route } },
-    app: {}, redact: NO_REDACT, redactCut: NO_REDACT,
-    steps: new StepRecorder('attempt'),
-  } as unknown as AgentContext;
-  const accounting = {
-    api: 'agent.act', signal, checkpoint: () => undefined,
-    operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
-    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
-  } as unknown as StepAccounting;
-  const feed = new ObservationFeed(runtime, accounting, new OperationQueue(), {
-    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
-  });
+  const feed = feedOver(blank, { route });
   const { context } = fakeExecutorContext({ verbs: ['scroll'] });
   let scrolls = 0;
   const scroll = async (): Promise<void> => {
