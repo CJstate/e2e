@@ -10,12 +10,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
+import type { Protocol } from 'devtools-protocol';
 import { AppProcess, type LaunchSetup } from '../../src/app-process.ts';
 import { Budget } from '../../src/budget.ts';
+import type { Connection } from '../../src/cdp/connection.ts';
 import { screenshotFile, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
-import { projectRead, readWindow } from '../../src/locate.ts';
+import { locateIn, projectRead, readWindow } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { ElectronSurface } from '../../src/surface.ts';
 import { Recorder } from '../../src/video.ts';
@@ -101,6 +103,14 @@ describe('launch', () => {
     expect(windows.open()).toHaveLength(1);
     expect(await windows.require().page.title()).toBe('Loaded');
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length, undefined)).toBe(2);
+  });
+
+  it('lists a <webview> guest as a window of its own', async () => {
+    const page = `<title>Host</title><webview src="data:text/html,<title>Guest</title>"></webview>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    // A window is listed once it starts loading, before its document has a title.
+    await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
   });
 
   it('opens an app with a view that loads nothing', async () => {
@@ -485,6 +495,229 @@ describe('electron.waitForDownload', () => {
   });
 });
 
+describe('app.back()', () => {
+  it('ends once the window shows the page before, loaded', async () => {
+    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'a.html')));`);
+    writeFileSync(path.join(directory, 'a.html'), '<title>A</title><h1>A</h1>');
+    writeFileSync(path.join(directory, 'b.html'), '<title>B</title><h1>B</h1>');
+    await launch();
+    await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0]?.loadFile(file), path.join(directory, 'b.html'));
+    await expect.poll(() => windows.require().page.url()).toMatch(/b\.html$/);
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(windows.require().page.url()).toMatch(/a\.html$/);
+    expect((await surface.observe(operation)).location).toMatch(/a\.html$/);
+  });
+
+  it('ends once the page before has fired its load event, not as its document commits', async () => {
+    // The page before holds its load on an image the server answers late, every time it is asked.
+    const { app, windows, dialogs, launch } = appWith(`const server = require('node:http').createServer((request, response) => {
+      if (request.url === '/slow.svg') {
+        setTimeout(() => { response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' }); response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'); }, 1500);
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      response.end(request.url === '/b' ? '<title>B</title><h1>B</h1>' : '<title>A</title><h1>A</h1><img src="/slow.svg">');
+    });
+    server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
+    await launch();
+    const shown = windows.require().page;
+    await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
+    await expect.poll(() => shown.url()).toMatch(/\/b$/);
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(shown.url()).toMatch(/\/a$/);
+    expect(await shown.evaluateInPage('() => document.readyState', undefined)).toBe('complete');
+  });
+
+  it('says the back may have happened when the page before is still loading as the step runs out, and refuses one with no page before', async () => {
+    // The page before holds its load on an image the server answers well after the step's timeout.
+    const { app, windows, dialogs, launch } = appWith(`const server = require('node:http').createServer((request, response) => {
+      if (request.url === '/slow.svg') {
+        setTimeout(() => { response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' }); response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'); }, 5000);
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      response.end(request.url === '/b' ? '<title>B</title><h1>B</h1>' : '<title>A</title><h1>A</h1><img src="/slow.svg">');
+    });
+    server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
+    await launch();
+    const shown = windows.require().page;
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 1500, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    // Nothing was sent: there is no page to go back to.
+    await expect(surface.back(operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
+    await expect.poll(() => shown.url()).toMatch(/\/b$/);
+    // The back was sent and the page before committed, but its load had not ended when the step ran out.
+    await expect(surface.back(operation)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(shown.url()).toMatch(/\/a$/);
+  });
+
+  it('ends at the page before, not at a navigation a frame of the page it leaves makes on its own', async () => {
+    // The page before answers late, and the page it leaves holds a frame that keeps going to another fragment in place.
+    const { app, windows, dialogs, launch } = appWith(`const server = require('node:http').createServer((request, response) => {
+      const send = (html) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html); };
+      if (request.url === '/b') return send('<title>B</title><iframe src="/frame"></iframe>');
+      if (request.url === '/frame') return send('<script>let n = 0; setInterval(() => location.replace("#" + (n += 1)), 20);</script>');
+      setTimeout(() => send('<title>A</title><h1>A</h1>'), 1000);
+    });
+    server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
+    await launch();
+    const shown = windows.require().page;
+    await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
+    await expect.poll(() => shown.url()).toMatch(/\/b$/);
+    await expect.poll(() => shown.evaluateInPage('() => document.querySelector("iframe")?.contentWindow.location.hash ?? ""', undefined)).not.toBe('');
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const framed = shown.childFrameNavigations;
+    await surface.back(operation);
+    // The frame navigated while the page before was on its way, and none of that ended the step.
+    expect(shown.childFrameNavigations).toBeGreaterThan(framed);
+    expect(shown.url()).toMatch(/\/a$/);
+    expect(await shown.evaluateInPage('() => document.title', undefined)).toBe('A');
+  });
+
+  it('ends once the window has gone back to an entry of the same document at the same URL', async () => {
+    const page = `<title>Steps</title><h1 id="step">one</h1><script>
+      history.pushState({ step: 'two' }, '');
+      document.getElementById('step').textContent = 'two';
+      addEventListener('popstate', (event) => { document.getElementById('step').textContent = event.state?.step ?? 'one'; });
+    </script>`;
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    // The renderer is busy as the step starts, so the navigation commits well after the command answers.
+    const shown = windows.require().page;
+    const navigations = shown.sameDocumentNavigations;
+    void shown.evaluateInPage('() => { const until = Date.now() + 300; while (Date.now() < until); }', undefined).catch(() => undefined);
+    await surface.back(operation);
+    // The window has gone back by the time back() returns, not only been told to.
+    expect(shown.sameDocumentNavigations).toBe(navigations + 1);
+    expect(await shown.evaluateInPage('() => document.getElementById("step").textContent', undefined)).toBe('one');
+  });
+
+  it('ends once the window has gone back to an entry only a frame inside the page made', async () => {
+    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'outer.html')));`);
+    writeFileSync(path.join(directory, 'outer.html'), '<title>Outer</title><iframe src="inner.html"></iframe>');
+    writeFileSync(path.join(directory, 'inner.html'), '<title>Inner</title><h1>Inner</h1>');
+    await launch();
+    const shown = windows.require().page;
+    const innerHash = (): Promise<unknown> => shown.evaluateInPage('() => document.querySelector("iframe").contentWindow.location.hash', undefined);
+    await expect.poll(() => shown.evaluateInPage('() => document.querySelector("iframe").contentDocument?.readyState', undefined)).toBe('complete');
+    // A fragment the frame goes to is an entry of the window's history the page's own document never sees.
+    await shown.evaluateInPage('() => { document.querySelector("iframe").contentWindow.location.hash = "two"; }', undefined);
+    await expect.poll(innerHash).toBe('#two');
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(await innerHash()).toBe('');
+  });
+
+  it('ends once the window has gone back to an entry a cross-origin frame in its own renderer made', async () => {
+    // The page is on 127.0.0.1 and its frame on localhost: another site, which Chromium puts in another renderer.
+    const { app, windows, dialogs, launch } = appWith(`const http = require('node:http');
+    const serve = (html) => http.createServer((request, response) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html(request)); });
+    const inner = serve(() => '<title>Inner</title><h1>Inner</h1>');
+    inner.listen(0, '127.0.0.1', () => {
+      const outer = serve(() => '<title>Outer</title><iframe src="http://localhost:' + inner.address().port + '/inner"></iframe>');
+      outer.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + outer.address().port + '/outer')));
+    });`);
+    await launch();
+    const shown = windows.require().page;
+    const browser = (app as unknown as { readonly app: { readonly process: { readonly browser: Connection } } }).app.process.browser;
+    const { root } = browser;
+    const frameTarget = async (): Promise<Protocol.Target.TargetInfo | undefined> => (await root.send('Target.getTargets')).targetInfos.find((info) => info.type === 'iframe');
+    await expect.poll(async () => (await frameTarget())?.url ?? '').toMatch(/^http:\/\/localhost:\d+\/inner$/);
+    const frame = await frameTarget();
+    if (frame === undefined) throw new Error('the frame is not in a renderer of its own');
+    const { sessionId } = await root.send('Target.attachToTarget', { targetId: frame.targetId, flatten: true });
+    const inner = browser.session(sessionId);
+    const innerHash = async (): Promise<unknown> => ((await inner.send('Runtime.evaluate', { expression: 'location.hash', returnByValue: true })).result.value);
+    await expect.poll(async () => (await inner.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true })).result.value).toBe('complete');
+    // A fragment the frame goes to is an entry of the window's history that neither the page's document nor its renderer sees.
+    await inner.send('Runtime.evaluate', { expression: 'location.hash = "two"' });
+    await expect.poll(innerHash).toBe('#two');
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(await innerHash()).toBe('');
+    expect(shown.url()).toMatch(/\/outer$/);
+  });
+
+  it('ends once the window has gone back to the document a cross-origin frame in its own renderer showed before', async () => {
+    // The page is on 127.0.0.1 and its frame on localhost: another site, which Chromium puts in another renderer.
+    const { app, windows, dialogs, launch } = appWith(`const http = require('node:http');
+    const serve = (html) => http.createServer((request, response) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html(request)); });
+    const inner = serve((request) => '<title>' + request.url + '</title><h1>' + request.url + '</h1>');
+    inner.listen(0, '127.0.0.1', () => {
+      const outer = serve(() => '<title>Outer</title><iframe src="http://localhost:' + inner.address().port + '/inner"></iframe>');
+      outer.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + outer.address().port + '/outer')));
+    });`);
+    await launch();
+    const shown = windows.require().page;
+    const { root } = (app as unknown as { readonly app: { readonly process: { readonly browser: Connection } } }).app.process.browser;
+    const frameUrl = async (): Promise<string> => (await root.send('Target.getTargets')).targetInfos.find((info) => info.type === 'iframe')?.url ?? '';
+    await expect.poll(frameUrl).toMatch(/^http:\/\/localhost:\d+\/inner$/);
+    // The frame goes to another document: an entry of the window's history that neither the page's document nor its renderer sees.
+    const frame = await shown.evaluateInPage('() => document.querySelector("iframe").src', undefined);
+    await shown.evaluateInPage('(url) => { document.querySelector("iframe").src = url + "2"; }', frame);
+    await expect.poll(frameUrl).toMatch(/\/inner2$/);
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(await frameUrl()).toMatch(/\/inner$/);
+    expect(shown.url()).toMatch(/\/outer$/);
+  });
+
+  it('ends once the window has gone back to an entry a cross-origin frame inside a cross-origin frame made', async () => {
+    // The page and the innermost frame are on 127.0.0.1, the frame between them on localhost. The innermost frame's parent is in
+    // another renderer, so DevTools gives it a target of its own, which only the session of the frame between them is told about.
+    const { app, windows, dialogs, launch } = appWith(`const http = require('node:http');
+    const serve = (html) => http.createServer((request, response) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html(request)); });
+    const deep = serve(() => '<title>Deep</title><h1>Deep</h1>');
+    deep.listen(0, '127.0.0.1', () => {
+      const middle = serve(() => '<title>Middle</title><iframe src="http://127.0.0.1:' + deep.address().port + '/deep"></iframe>');
+      middle.listen(0, '127.0.0.1', () => {
+        const outer = serve(() => '<title>Outer</title><iframe src="http://localhost:' + middle.address().port + '/middle"></iframe>');
+        outer.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + outer.address().port + '/outer')));
+      });
+    });`);
+    await launch();
+    const shown = windows.require().page;
+    const browser = (app as unknown as { readonly app: { readonly process: { readonly browser: Connection } } }).app.process.browser;
+    const { root } = browser;
+    const deepTarget = async (): Promise<Protocol.Target.TargetInfo | undefined> => (await root.send('Target.getTargets')).targetInfos.find((info) => info.type === 'iframe' && info.url.endsWith('/deep'));
+    await expect.poll(async () => (await deepTarget())?.url ?? '').toMatch(/^http:\/\/127\.0\.0\.1:\d+\/deep$/);
+    const frame = await deepTarget();
+    if (frame === undefined) throw new Error('the innermost frame is not in a renderer of its own');
+    const { sessionId } = await root.send('Target.attachToTarget', { targetId: frame.targetId, flatten: true });
+    const deep = browser.session(sessionId);
+    const deepHash = async (): Promise<unknown> => ((await deep.send('Runtime.evaluate', { expression: 'location.hash', returnByValue: true })).result.value);
+    await expect.poll(async () => (await deep.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true })).result.value).toBe('complete');
+    // A fragment the innermost frame goes to is an entry of the window's history that neither the page's session nor the middle frame's sees.
+    await deep.send('Runtime.evaluate', { expression: 'location.hash = "two"' });
+    await expect.poll(deepHash).toBe('#two');
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(await deepHash()).toBe('');
+    expect(shown.url()).toMatch(/\/outer$/);
+  });
+});
+
 describe('electron.evaluate', () => {
   it('returns a number JSON has no word for, and refuses an argument that is not JSON as the test\'s own mistake', async () => {
     const { app, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
@@ -497,6 +730,11 @@ describe('electron.evaluate', () => {
     cyclic['self'] = cyclic;
     expect(await app.evaluate(() => 1, cyclic).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await app.evaluate(() => 1, 10n).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    // The protocol would send these as null, or leave them out: the function would run on other data than the test's.
+    expect(await app.evaluate(() => 1, { value: Number.POSITIVE_INFINITY }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await app.evaluate(() => 1, { fn: () => 42 }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await app.evaluate(() => 1, { id: 1, extra: undefined }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await app.evaluate(() => 1, { at: new Date(0) }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await app.evaluate(() => { throw new Error('mine'); }, undefined).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'EVALUATE_FAILED', message: 'electron.evaluate: Error: mine' });
   });
 });
@@ -808,6 +1046,122 @@ describe('a checkbox its label draws', () => {
     const wrapped = nodes.find((node) => node.testId === 'wrapped');
     expect(wrapped).toBeDefined();
     expect(wrapped?.states?.hidden).toBeUndefined();
+  });
+});
+
+describe('a modal dialog', () => {
+  it('leaves the page behind it to a text query, with no role, as inert content is', async () => {
+    // The field's wrapper is one Chromium's tree leaves out; the script's source is text only the DOM holds.
+    const page = `<body><button>Behind modal</button><dialog id="modal"><p>In modal</p><div class="field"><input aria-label="Name"><span style="display:none">Required</span></div><button>Submit</button></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const raw = await readWindow(new DevTools(), window);
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(raw, 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(nodes.filter((node) => node.text === 'Behind modal').map((node) => node.role)).toEqual(['generic']);
+    expect(nodes.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Submit']);
+    expect(nodes.some((node) => node.role === 'dialog')).toBe(true);
+    // The dialog's content and the elements that hold the dialog are in the tree, so none of them reads the DOM's
+    // text: not the hidden message in the dialog, nor the script.
+    expect(nodes.filter((node) => node.text?.includes('Required') === true)).toEqual([]);
+    expect(nodes.filter((node) => node.text?.includes('only-in-script') === true)).toEqual([]);
+  });
+
+  it.each([
+    ['aria-modal="false"', 'aria-modal="false"'],
+    ['role="menu"', 'role="menu"'],
+  ])('that Chromium does not call modal (%s) leaves no container to answer with the DOM text', async (_label, attributes) => {
+    // showModal() still blocks the page, but the dialog's node carries no `modal: true`, so no dialog is found to
+    // exempt the elements that hold it: blocking everything would place <body> with the script's source.
+    const page = `<body><button>Behind modal</button><dialog id="modal" ${attributes}><p>In modal</p></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(nodes.filter((node) => node.text?.includes('only-in-script') === true)).toEqual([]);
+  });
+});
+
+describe('node boxes', () => {
+  it('are where the page draws them under a page zoom, far down the document', async () => {
+    const page = `<body style="margin:0"><div style="height:30000px"></div><button id="far" style="height:12px">Far</button></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const drawn = (await window.page.evaluateInPage(`() => { const far = document.getElementById('far'); far.scrollIntoView(); return far.getBoundingClientRect().y; }`, undefined)) as number;
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
+    const far = nodes.find((node) => node.role === 'button');
+    expect(Math.abs((far?.rect?.y ?? Number.NaN) - drawn)).toBeLessThan(1);
+  });
+});
+
+describe('a link', () => {
+  it('reads as the page resolves it, against its <base href>', async () => {
+    const page = `<head><base href="https://example.com/help/"></head><body><a href="faq">FAQ</a></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const tree = JSON.stringify(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(tree).toContain('https://example.com/help/faq');
+  });
+});
+
+describe('a display: contents wrapper', () => {
+  it('holds the controls in it for a query scoped to it', async () => {
+    // With no id or other attribute of note, Chromium's tree leaves the wrapper out.
+    const page = `<body><span style="display:contents"><button>Inside</button></span><button>Outside</button></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const devtools = new DevTools();
+    const found = await locateIn(devtools, await readWindow(devtools, window), { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: { kind: 'selector', selector: 'span[style="display:contents"]' } }, { testIdAttribute: 'data-testid', open: [window] });
+    expect(found.map((node) => node.name)).toEqual(['Inside']);
+  });
+
+  it('takes the controls it holds from beside it, so each is read once', async () => {
+    const page = `<body><span style="display:contents" data-testid="wrapper"><button>Inside</button></span><button>Outside</button></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(nodes.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Inside', 'Outside']);
+    expect(nodes.find((node) => node.testId === 'wrapper')?.children?.map((child) => child.name)).toEqual(['Inside']);
+  });
+
+  it('keeps the text of hidden content in it beside the controls it holds', async () => {
+    const page = `<body><span style="display:contents" data-testid="wrapper"><button>Go</button><span aria-hidden="true">Note</span></span></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    const wrapper = nodes.find((node) => node.testId === 'wrapper');
+    expect(wrapper?.children?.some((child) => child.role === 'button')).toBe(true);
+    expect(wrapper?.text).toContain('Note');
   });
 });
 
