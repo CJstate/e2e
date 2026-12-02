@@ -9,7 +9,17 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { instructionDigest, paramsDigest } from '@e2e-dev/core/lib/cache/identity';
-import type { ActionTrace, RecordedAction, TraceProvenance, TraceTargetDescriptor } from '@e2e-dev/core/lib/cache/trace';
+import type {
+  ActionTrace,
+  RecordedAction,
+  RecordedModel,
+  TraceKeyContext,
+  TracePointEnd,
+  TracePosition,
+  TraceProvenance,
+  TraceTargetDescriptor,
+  TraceViewport,
+} from '@e2e-dev/core/lib/cache/trace';
 import { makeStore, removeStores, step } from '../helpers/trace-store.ts';
 
 afterEach(removeStores);
@@ -101,6 +111,23 @@ const PROVENANCE_FIELDS: Fields<TraceProvenance> = {
 };
 
 const EXECUTOR_FIELDS: Fields<ActionTrace['executor']> = { name: true, version: true };
+
+/** The types nested inside the ones above, each checked against every value of it the fixtures hold. */
+const POSITION_FIELDS: Fields<TracePosition> = { index: true, of: true };
+const POINT_FIELDS: Fields<TracePointEnd['point']> = { x: true, y: true };
+const WITHIN_FIELDS: Fields<NonNullable<TracePointEnd['within']>> = { target: true, fx: true, fy: true };
+const VIEWPORT_FIELDS: Fields<TraceViewport> = { width: true, height: true };
+const MODEL_FIELDS: Fields<RecordedModel> = { provider: true, model: true };
+const KEY_CONTEXT_FIELDS: Fields<TraceKeyContext> = {
+  cacheSchema: true,
+  policyVersion: true,
+  project: true,
+  platform: true,
+  engineName: true,
+  engineSpiVersion: true,
+  appIdentity: true,
+  agentContextDigest: true,
+};
 
 const button: TraceTargetDescriptor = { role: 'button', name: 'Set up', testId: 'setup-2', within: 'Billing', twinsWithoutTestId: true, countedOnEarlierLook: true };
 const textbox: TraceTargetDescriptor = { role: 'textbox', name: 'Email', placeholder: 'you@example.com', inputPurpose: 'email', selector: 'form > input:nth-child(2)' };
@@ -206,6 +233,20 @@ describe('the YAML of a recording', () => {
     expect([...setFields([TRACE])].toSorted()).toEqual(Object.keys(TRACE_FIELDS).toSorted());
     expect([...setFields([TRACE.recordedFor!])].toSorted()).toEqual(Object.keys(PROVENANCE_FIELDS).toSorted());
     expect([...setFields([TRACE.executor])].toSorted()).toEqual(Object.keys(EXECUTOR_FIELDS).toSorted());
+    const ends = ACTIONS.flatMap((action): TracePointEnd[] => (action.name === 'tapAt' || action.name === 'hoverAt' ? [action] : action.name === 'dragAt' ? [action.from, action.to] : []));
+    const viewports = ACTIONS.flatMap((action): TraceViewport[] => ('viewport' in action ? [action.viewport] : action.name === 'resize' ? [action.size] : []));
+    const nested: readonly [string, readonly object[], object][] = [
+      ['position', descriptors.flatMap((descriptor) => (descriptor.position === undefined ? [] : [descriptor.position])), POSITION_FIELDS],
+      ['point', ends.map((end) => end.point), POINT_FIELDS],
+      ['within', ends.flatMap((end) => (end.within === undefined ? [] : [end.within])), WITHIN_FIELDS],
+      ['viewport', viewports, VIEWPORT_FIELDS],
+      ['recordedBy', [TRACE.recordedBy!], MODEL_FIELDS],
+      ['keyedBy', [TRACE.keyedBy!], KEY_CONTEXT_FIELDS],
+    ];
+    for (const [name, values, fields] of nested) {
+      expect(values.length, name).toBeGreaterThan(0);
+      expect([...setFields(values)].toSorted(), name).toEqual(Object.keys(fields).toSorted());
+    }
   });
 
   it('writes a recording that sets every field, and reads all of it back', async () => {
