@@ -41,7 +41,7 @@ describe('old replay cache entries', () => {
   it('are named once, with how to record them again', async () => {
     const notices = await runNotices(FILES, engineConfig(createFakeEngine().engine));
     expect(notices).toEqual([
-      '.e2e/cache holds 2 files in the replay cache format of an older e2e, one <key>.json per entry, which no run reads, so the steps recorded there run live; run e2e cache clear, then record them again (clear deletes the new recordings too)',
+      '.e2e/cache holds 2 files in the replay cache format of an older e2e, one <key>.json per entry, which no run reads, so the steps recorded there run live; run e2e cache clear, then record them again in a read-write run with strict cache off (clear deletes the new recordings too)',
     ]);
   }, 60_000);
 

@@ -480,7 +480,7 @@ async function legacyCacheNotice(cache: ResolvedCacheConfig, projectRoot: string
   if (count === 0) return undefined;
   const directory = path.relative(projectRoot, cache.dir) || '.';
   const files = count === 1 ? '1 file' : `${String(count)} files`;
-  return `${directory} holds ${files} in the replay cache format of an older e2e, one <key>.json per entry, which no run reads, so the steps recorded there run live; run e2e cache clear, then record them again (clear deletes the new recordings too)`;
+  return `${directory} holds ${files} in the replay cache format of an older e2e, one <key>.json per entry, which no run reads, so the steps recorded there run live; run e2e cache clear, then record them again in a read-write run with strict cache off (clear deletes the new recordings too)`;
 }
 
 /** Executes one complete run and returns the outcome without exiting. */
