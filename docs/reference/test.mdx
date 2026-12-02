@@ -399,10 +399,10 @@ test('buys a ticket', async ({ screen }) => {
 - When the function throws, the step is failed and the error goes on to the
   test. Catch it to continue.
 - Call it in a test body, a `beforeEach` or `afterEach` hook, or a fixture.
-  In a `beforeAll` or `afterAll` hook the function runs, but no report has
-  the step.
-- In a fixture, call it before or after `use()`. A `test.step` around
-  `use()` fails the test with `STEP_NOT_AWAITED`.
+  In a `beforeAll` or `afterAll` hook, a worker fixture, or an `openHost()`
+  session the function runs, but no report has the step.
+- In a fixture, call it before or after `use()`. In a test-scoped fixture, a
+  `test.step` around `use()` fails the test with `STEP_NOT_AWAITED`.
 - A failed [`expect.soft`](/reference/expect#soft-assertions) inside it does not
   fail the step. A `test.skip()` inside it skips the test and the step
   passes.
@@ -412,7 +412,8 @@ test('buys a ticket', async ({ screen }) => {
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | A title that is not a non-empty string, or no function. |
-| `COLLECTION_ERROR` | A call outside a running test, hook, or fixture. |
+| `CANCELLED` | A call from work its phase left running, such as a body or hook past its timeout. |
+| `COLLECTION_ERROR` | Any other call outside a running test, hook, fixture, or `openHost()` session, such as one at collection. |
 
 #### `test.only`
 
@@ -1181,6 +1182,12 @@ export const test = base.extend<{}, { database: Database }>({
   declares gets a new instance each time the file is imported again, and
   the old one stays set up until the worker ends: declare it in a module
   the file imports.
+- A worker fixture that names another worker fixture gets a separate instance
+  for each `test` that overrides that fixture with `extend`, directly or
+  through a fixture in between. A `client` built from `account` is set up
+  once for `test` and once for `adminTest = test.extend({ account })`, and
+  each test gets the client of its own account. Tests whose chains share
+  every fixture it names share one instance.
 - `extend({ ... })` without type arguments infers test fixtures only.
 
 #### Engine fixtures across targets

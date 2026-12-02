@@ -1,6 +1,6 @@
 {
   "name": "@e2e-dev/core",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "Drive a browser or a native app from code, with an optional agent: the engines, locators, and agent of e2e, without the test runner",
   "keywords": [
     "e2e",
@@ -76,7 +76,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
-    "ai": "7.0.184",
+    "ai": "7.0.186",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
