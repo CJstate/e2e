@@ -10,6 +10,10 @@ import type { AgentContext } from '@e2e-dev/core/lib/agent/invocation';
 import type { StepAccounting } from '@e2e-dev/core/lib/agent/step-accounting';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
+import { createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
+import { defineTool, getToolContext } from '@e2e-dev/core/lib/agent/tool';
+import { z } from 'zod';
+import { fakeExecutorContext } from '../helpers/fake-executor-context.ts';
 
 function node(id: string, extra: Partial<SemanticNode> = {}): SemanticNode {
   return { ref: { id, revision: 'r1' }, ...extra };
@@ -124,6 +128,33 @@ it('hands the executor the system lines logged since its previous look, redacted
   const many = (await feed.observe()).systemLog!;
   expect(many[0]).toBe('1 earlier line not shown');
   expect(many.slice(1).map((line) => line.length)).toEqual([300, 300, 300, 300, 300]);
+});
+
+it('leaves the system lines a project tool\'s look finds for the next look, since the model may never see the tool\'s result', async () => {
+  const signal = new AbortController().signal;
+  const route = appLog();
+  const runtime = {
+    engine: { signal, session: { observe: async () => observation(node('root', { role: 'document' })), appLog: route } },
+    app: {}, redact: NO_REDACT, redactCut: NO_REDACT,
+    steps: new StepRecorder('attempt'),
+  } as unknown as AgentContext;
+  const accounting = {
+    api: 'agent.act', signal, checkpoint: () => undefined,
+    operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
+    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
+  } as unknown as StepAccounting;
+  const feed = new ObservationFeed(runtime, accounting, new OperationQueue(), {
+    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
+  });
+  const { context } = fakeExecutorContext();
+  const peek = defineTool({
+    inputSchema: z.object({}),
+    execute: async (_input: unknown, options: object) => (await getToolContext(options).observe()).systemLog ?? 'no lines',
+  }, { mutates: false });
+  const tools = createProjectTools({ ...context, observe: (options) => feed.observe(options) }, { peek });
+  route.push({ source: 'system', level: 'info', text: 'alert dialog "Saved" opened; accepting it' });
+  expect(await tools['peek']!.execute!({} as never, { toolCallId: 'peek', messages: [], context: undefined })).toBe('no lines');
+  expect((await feed.observe()).systemLog).toEqual(['alert dialog "Saved" opened; accepting it']);
 });
 
 describe('prepareObservation', () => {

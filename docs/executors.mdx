@@ -180,7 +180,9 @@ showing, and is absent when the engine can't tell.
 step's previous observation, such as a native dialog that
 [`web({ dialogs })`](/reference/web#dialogs) answered: redacted, at most five
 lines, absent when there were none. Each line comes once, with the first look
-after it. The built-in agent shows it under the screen in that look's result.
+after it. A project tool's look leaves the lines for the next one, since the
+model may never see that tool's result. The built-in agent shows them under
+the screen in that look's result.
 
 When semantic capture fails, the observation sets `treeUnavailable: true`,
 has no `tree`, and includes a screenshot if policy allows. Earlier node ids
