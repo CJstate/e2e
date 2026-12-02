@@ -56,6 +56,13 @@ describe('firstScreenLine', () => {
       'Screen: revision b1, path /, semantic capture unavailable; call {tool: "screenshot"} shows it.',
     );
   });
+
+  it('keeps the system lines after the whole sentence about the screen', () => {
+    expect(firstScreenLine(new ScreenPresenter(), { ...observation, systemLog: ['alert dialog "Hi" opened'] })).toBe(
+      'Screen: revision b1, path /, 2 nodes, not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.' +
+        '\n\nSystem log (not on the screen):\n- alert dialog "Hi" opened',
+    );
+  });
 });
 
 describe('describeToolDetail and toolJsonSchema', () => {

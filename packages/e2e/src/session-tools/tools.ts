@@ -96,9 +96,10 @@ export function redactResult(result: McpToolResult, redact: (text: string) => st
  * later results are changes against it, and the tool that shows it.
  */
 export function firstScreenLine(screen: Pick<ScreenPresenter, 'unlisted'>, observation: ExecutorObservation): string {
-  const named = `Screen: ${screen.unlisted(observation)}`;
-  if (observation.treeUnavailable === true) return `${named}; call {tool: "screenshot"} shows it.`;
-  return `${named}, not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.`;
+  const after = observation.treeUnavailable === true
+    ? '; call {tool: "screenshot"} shows it.'
+    : ', not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.';
+  return `Screen: ${screen.unlisted(observation, after)}`;
 }
 
 /** How much of a description the catalog shows per tool: its first sentence, bounded. */

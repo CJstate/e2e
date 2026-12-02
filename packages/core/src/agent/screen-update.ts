@@ -207,11 +207,12 @@ export class ScreenPresenter {
   /**
    * The step's first screen by revision, location, and size only, for a
    * reader that asks for the listing when it wants one. Later updates report
-   * against it all the same, so the caller has to say it was not listed.
+   * against it all the same, so the caller says it was not listed in
+   * `after`, which goes between the description and the system lines.
    */
-  unlisted(observation: ExecutorObservation): string {
+  unlisted(observation: ExecutorObservation, after = ''): string {
     this.hold(observation);
-    return `${describeScreen(observation)}${systemLogNote(observation.systemLog)}`;
+    return `${describeScreen(observation)}${after}${systemLogNote(observation.systemLog)}`;
   }
 
   /**
