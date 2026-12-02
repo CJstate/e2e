@@ -36,8 +36,6 @@ export interface CollectedTest extends RegisteredTest, TestIdentity {
    * is why the file was collected at all.
    */
   readonly selected: boolean;
-  /** Whether `.only` focuses this test (`focusedTests`); a focused test in the run filters every unfocused one. */
-  readonly focused: boolean;
 }
 
 /** Narrows a collected test to its reportable, serializable identity. */
@@ -242,7 +240,6 @@ function toCollectedTests(
       selected &&
       (lines === undefined || (declaredIn(absolutePath, registered.source) && lines.includes(registered.source!.line))),
   );
-  const focused = focusedTests(registration.tests, isSelected);
   return registration.tests.map((registered, index) => {
     const encoded = testId(file, registered.titlePath);
     if (seenTitlePaths.has(encoded)) {
@@ -260,30 +257,7 @@ function toCollectedTests(
       parallel: placementOf(groupChain(registered.group)),
       serialId: serialRoot === undefined ? undefined : serialSourceId(file, serialRoot),
       selected: isSelected[index]!,
-      focused: focused[index]!,
     };
-  });
-}
-
-/**
- * Which of a file's tests `.only` focuses, by Playwright's rule: a test
- * marked `only` is focused, and so is a test inside a focused group unless
- * something inside that group (its innermost focused one) is marked `only`
- * too, which narrows the focus to it. A skipped test stays focused, so it
- * reports its own skip and CI still rejects the `.only`. Like Playwright,
- * focus is decided after line selection: a test the lines left out neither
- * is focused nor narrows a group around it.
- */
-function focusedTests(tests: readonly RegisteredTest[], isSelected: readonly boolean[]): boolean[] {
-  const markers = tests.map((test, index) => isSelected[index] ? [
-    ...groupChain(test.group).filter((group) => group.options.only === true),
-    ...(test.options.only === true ? [test] : []),
-  ] : []);
-  // A focused group with a marker below it on some test's path keeps only that marker's tests.
-  const narrowed = new Set(markers.flatMap((onPath) => onPath.slice(0, -1)));
-  return tests.map((test, index) => {
-    const innermost = markers[index]!.at(-1);
-    return innermost === test || (innermost !== undefined && !narrowed.has(innermost));
   });
 }
 

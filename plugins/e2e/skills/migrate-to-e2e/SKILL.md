@@ -253,7 +253,9 @@ Then each test, one at a time:
   on the `platform` fixture inside one. Playwright's `projects[].testMatch`,
   `testDir`, and `testIgnore` become `tests` globs on each target, so a
   target runs only its own files, and `projects[].grep` and `grepInvert`
-  become `grep` and `grepInvert` on the target. Never route targets by calling
+  become `grep` and `grepInvert` on the target. They match the title path
+  only, so a project `grep: /@smoke/` that picked tests by tag becomes
+  `tags` on the tests and `--target <name> --tag smoke`. Never route targets by calling
   `test.skip(...)` on a sniffed viewport width or timezone inside
   `beforeEach`: that launches every test on every target, still runs
   `test.extend` fixture teardowns on skipped attempts, and turns a

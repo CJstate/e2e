@@ -245,7 +245,8 @@ export function resolveProjectConfig(
  * read, the error about the secrets themselves stands in for it.
  */
 function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.ProcessEnv): unknown {
-  if (!(cause instanceof ConfigurationError)) return cause;
+  // A config that is not an object declares no secrets, and its error quotes nothing of it.
+  if (!(cause instanceof ConfigurationError) || !isRecord(raw)) return cause;
   let secrets: ResolvedConfig['allSecrets'];
   try {
     secrets = resolveAvailableSecrets(raw, env);
@@ -253,7 +254,7 @@ function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.Pro
     // Without the secrets nothing says which text is safe: report the declaration to fix first, which quotes no value.
     return secretError instanceof ConfigurationError
       ? secretError
-      : new ConfigurationError(cause.code, `${cause.code}: the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first`);
+      : new ConfigurationError(cause.code, 'the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first');
   }
   const message = staticSecretLedger(secrets).redact(cause.message);
   return message === cause.message ? cause : new ConfigurationError(cause.code, message);
@@ -299,7 +300,7 @@ function resolveUnredacted(
       trace: targetRecording(recordings.trace, target.trace, `${where} trace`, 'trace'),
       video: targetRecording(recordings.video, target.video, `${where} video`, 'video'),
       fullyParallel: cli.fullyParallel ?? own ?? fullyParallel ?? false,
-      tests: target.tests === undefined ? tests : targetTests(target.tests, options.projectRoot, where),
+      tests: target.tests === undefined ? tests : normalizeTests(target.tests, options.projectRoot, `${where} tests`),
       grep: titlePatterns(target.grep, `${where} grep`),
       grepInvert: titlePatterns(target.grepInvert, `${where} grepInvert`),
     };
@@ -792,7 +793,15 @@ function normalizeTests(tests: unknown, projectRoot: string, label = 'tests'): r
       );
     }
   }
-  if (compileGlobList(list).include.length === 0) {
+  let compiled: ReturnType<typeof compileGlobList>;
+  try {
+    compiled = compileGlobList(list);
+  } catch (cause) {
+    // The compiler names the glob, not the setting; a target's own globs say which target, the config's read as they did.
+    if (label === 'tests' || !(cause instanceof ConfigurationError)) throw cause;
+    throw new ConfigurationError(cause.code, `${label}: ${cause.message}`);
+  }
+  if (compiled.include.length === 0) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
       `${label} has only "!" exclusions, which select nothing; add a glob that selects files, such as ["tests/**/*.e2e.ts", ${list.map((glob) => JSON.stringify(glob)).join(', ')}]`,
@@ -800,19 +809,6 @@ function normalizeTests(tests: unknown, projectRoot: string, label = 'tests'): r
   }
   for (const entry of list as readonly string[]) rejectDirectoryEntry(entry, projectRoot, label);
   return [...new Set(list)];
-}
-
-/**
- * A target's own `tests`, checked as the config's are. A glob the compiler
- * refuses names no target, so its error gets the target's label.
- */
-function targetTests(value: unknown, projectRoot: string, where: string): readonly string[] {
-  try {
-    return normalizeTests(value, projectRoot, `${where} tests`);
-  } catch (cause) {
-    if (!(cause instanceof ConfigurationError) || cause.message.includes(`${where} tests`)) throw cause;
-    throw new ConfigurationError(cause.code, `${where} tests: ${cause.message}`);
-  }
 }
 
 /**
@@ -967,7 +963,8 @@ function checkCredentialShape(name: string, credential: unknown): void {
   if (!isRecord(credential)) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `credential "${name}" must be an object of { username, password }, got ${describeValue(credential)}`,
+      // A string here is most likely the password itself: name its type, never the value.
+      `credential "${name}" must be an object of { username, password }, got ${typeof credential === 'string' ? 'a string' : describeValue(credential)}`,
     );
   }
   for (const key of Object.keys(credential)) {

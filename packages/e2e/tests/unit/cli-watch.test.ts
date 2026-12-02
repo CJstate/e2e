@@ -4,6 +4,7 @@ import path from 'node:path';
 import picocolors from 'picocolors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compileGlobList } from '@e2e-dev/core/lib/internal/globs';
+import { registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { RunOptions, RunOutcome } from '../../src/run/runner.ts';
 import { SignalLadder } from '../../src/cli/signals.ts';
 import { json as jsonReporter } from '../../src/reporters.ts';
@@ -409,17 +410,22 @@ describe('watchSession', () => {
       return outcome(0, split());
     };
     const signals = new SignalLadder();
+    const written: string[] = [];
+    const failures = new Map<string, (error: Error) => void>();
     const session = watchSession({
       base: { files: [], configPath: undefined, targetIds: ['api'] },
       cwd: root,
       signals,
       run,
       stdin: undefined,
-      write: () => undefined,
+      write: (text) => written.push(text),
       writeError: () => undefined,
       pc,
       clear: true,
-      watch: fakeWatch(listeners),
+      watch: (dir, _options, listener) => {
+        listeners.set(dir, listener);
+        return { close: () => undefined, on: (_event, onError) => failures.set(dir, onError) };
+      },
     });
     await settle();
     // The ui target's tests/ is watched too, so a repaired import there is seen.
@@ -428,12 +434,21 @@ describe('watchSession', () => {
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
     expect(runs).toHaveLength(2);
     expect(runs[1]!.files).toEqual(['tests/api/a.e2e.ts']);
-    // A file only the unselected ui target takes is a source: the selection reruns whole.
-    writeFileSync(path.join(root, 'tests', 'ui', 'u.e2e.ts'), '');
-    listeners.get(path.join(root, 'tests'))!('change', path.join('ui', 'u.e2e.ts'));
+    // A file only the unselected ui target takes is a source: the selection reruns whole. Its path
+    // holds a value the run registered as a secret, which the banner redacts as all run output is.
+    const value = 'zz-fake-watch-secret-4';
+    registerStaticSecrets(new Map([['tok', { name: 'tok', purpose: 'generic-secret', value }]]));
+    mkdirSync(path.join(root, 'tests', 'ui', value));
+    writeFileSync(path.join(root, 'tests', 'ui', value, 'u.e2e.ts'), '');
+    listeners.get(path.join(root, 'tests'))!('change', path.join('ui', value, 'u.e2e.ts'));
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
     expect(runs).toHaveLength(3);
     expect(runs[2]!.files).toEqual([]);
+    expect(written).toContain('\x1b[2J\x1b[3J\x1b[H RERUN  tests/ui/<secret:tok>/u.e2e.ts x3\n\n');
+    // So does the line naming a watch that failed, whose error quotes the path.
+    failures.get(path.join(root, 'tests'))!(new Error(`EACCES: permission denied, watch '${path.join('tests', 'ui', value)}'`));
+    expect(written).toContain(`stopped watching ${path.join(root, 'tests')}: EACCES: permission denied, watch '${path.join('tests', 'ui', '<secret:tok>')}'; the keys still rerun\n`);
+    expect(written.join('')).not.toContain(value);
     signals.escalate(() => undefined);
     await expect(session).resolves.toBe(0);
   });
@@ -468,6 +483,47 @@ describe('watchSession', () => {
     await settle();
     expect(runs).toHaveLength(2);
     expect(listeners.has(path.join(root, 'tests', 'ui'))).toBe(true);
+    signals.escalate(() => undefined);
+    await expect(session).resolves.toBe(0);
+  });
+
+  it('watches again when only the selected target\'s globs move, so a save is read with its new ones', async () => {
+    mkdirSync(path.join(root, 'tests', 'a'));
+    mkdirSync(path.join(root, 'tests', 'b'));
+    writeFileSync(path.join(root, 'tests', 'b', 'x.e2e.ts'), '');
+    const listeners = new Map<string, (event: string, filename: string | null) => void>();
+    const runs: RunOptions[] = [];
+    const [a, b] = ['tests/a/**/*.e2e.ts', 'tests/b/**/*.e2e.ts'];
+    const withTargets = (targets: readonly { name: string; tests: string[] }[]): RunOutcome['config'] => ({ ...(loaded() as object), targets }) as unknown as RunOutcome['config'];
+    // Every target's lists stay [a, b]; only the selected api moves from b to a, and b becomes web's.
+    const before = withTargets([{ name: 'ui', tests: [a] }, { name: 'api', tests: [b] }]);
+    const after = withTargets([{ name: 'ui', tests: [a] }, { name: 'api', tests: [a] }, { name: 'web', tests: [b] }]);
+    const run = async (options: RunOptions): Promise<RunOutcome> => {
+      runs.push(options);
+      return outcome(0, runs.length === 1 ? before : after);
+    };
+    const signals = new SignalLadder();
+    const session = watchSession({
+      base: { files: [], configPath: undefined, targetIds: ['api'] },
+      cwd: root,
+      signals,
+      run,
+      stdin: undefined,
+      write: () => undefined,
+      writeError: () => undefined,
+      pc,
+      clear: true,
+      watch: fakeWatch(listeners),
+    });
+    await settle();
+    listeners.get(root)!('change', 'e2e.config.ts');
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    await settle();
+    expect(runs).toHaveLength(2);
+    listeners.get(path.join(root, 'tests', 'b'))!('change', 'x.e2e.ts');
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(runs).toHaveLength(3);
+    expect(runs[2]!.files).toEqual([]);
     signals.escalate(() => undefined);
     await expect(session).resolves.toBe(0);
   });

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { discoverConfig } from '../../src/config/load.ts';
 import { engineAppInfo } from '@e2e-dev/core/lib/config/app';
 import { digestTargets } from '@e2e-dev/core/lib/config/targets';
-import { isCiMode, type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, resolveProjectConfig, type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { ConfigurationError, defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { protocolEngine } from '@e2e-dev/core/lib/engine/protocol/client';
@@ -109,6 +109,15 @@ describe('resolveConfig', () => {
         resolveConfig(invalid({ targets: [{ ...WEB, fullyParallel: value }] }), { projectRoot: ROOT, env: BASE_ENV, cli: { fullyParallel: true } }),
       ).toThrow('target "web" fullyParallel must be a boolean');
     }
+  });
+
+  it('keeps the error of a config that is not an object, and says once which code a secret-reading failure is', () => {
+    expect(() => resolveProjectConfig(null as never, { projectRoot: ROOT, env: BASE_ENV })).toThrow(new ConfigurationError('INVALID_CONFIG', 'config must be an object'));
+    // A secrets declaration that throws while read leaves nothing to redact with: the error says so, its code once.
+    const unreadable = { targets: [{ ...WEB, tests: ['!x/**'] }], get secrets(): never { throw new Error('unreadable'); } };
+    expect(() => resolveProjectConfig(unreadable as never, { projectRoot: ROOT, env: BASE_ENV })).toThrow(
+      new ConfigurationError('INVALID_CONFIG', 'the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first'),
+    );
   });
 
   it("resolves a target's own tests in place of the config's, and keeps the digest of a config with none", () => {

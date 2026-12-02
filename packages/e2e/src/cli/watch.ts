@@ -16,6 +16,7 @@ import { discoverConfig } from '../config/load.ts';
 import { compileGlob, compileGlobList, GLOB_SYNTAX, literalPrefix, matchesGlob, type CompiledGlobList } from '@e2e-dev/core/lib/internal/globs';
 import { targetGlobLists } from '../collect/collect.ts';
 import { sameTests } from '@e2e-dev/core/lib/config/targets';
+import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import type { RunOptions, RunOutcome } from '../run/runner.ts';
 import { Keyboard, type Keypress } from './keyboard.ts';
 import type { SignalLadder } from './signals.ts';
@@ -582,7 +583,7 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
         const change = triggerOf(next, changes);
         if (change !== undefined) arrive(change);
       },
-      (dir, error) => options.write(`${pc.yellow('stopped watching')} ${dir}: ${error.message}; the keys still rerun\n`),
+      (dir, error) => options.write(redactError(`${pc.yellow('stopped watching')} ${dir}: ${error.message}; the keys still rerun\n`)),
       options.watch,
     );
     watched = watcher.start();
@@ -609,7 +610,8 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
       running = cancel;
       count += 1;
       if (trigger.kind !== 'start') {
-        options.write(`${options.clear ? CLEAR_SCREEN : '\n'}${bannerText(pc, trigger, filters, count)}`);
+        // The banner names the saved file, so it passes the run's redaction like any other output: a path can hold a secret's value.
+        options.write(`${options.clear ? CLEAR_SCREEN : '\n'}${redactError(bannerText(pc, trigger, filters, count))}`);
       }
       const outcome = await options.run(planRun(options.base, filters, trigger), cancel, keyboard);
       running = undefined;
