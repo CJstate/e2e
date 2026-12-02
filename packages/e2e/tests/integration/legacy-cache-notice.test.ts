@@ -29,9 +29,12 @@ async function runNotices(files: Readonly<Record<string, string>>, config: Parti
     config,
     runOptions: { onEvent: (event) => { if (event.type === 'notice' && event.target === 'run') notices.push(event.message); } },
   });
-  expect(outcome.status).toBe('passed');
-  project.cleanup();
-  return notices;
+  try {
+    expect(outcome.status).toBe('passed');
+    return notices;
+  } finally {
+    project.cleanup();
+  }
 }
 
 describe('old replay cache entries', () => {
