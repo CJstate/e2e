@@ -59,6 +59,13 @@ Once a day, community PRs open for more than a month with fewer than 2
 positive reactions (👍 ❤️ 🎉 🚀) and no maintainer approval are closed too.
 If one was closed by mistake, say so on the PR.
 
+A maintainer adds the `needs:maintainer-decision` label when a PR waits on
+them to accept its issue or set its direction, and comments on the PR with
+what is undecided. While the label is on, the month-old close skips the PR
+and it cannot get `Ready for Human Review`. The 72-hour close still applies:
+fix anything the check flagged. Then wait until a maintainer decides and
+removes the label.
+
 ### Maintainer takeover
 
 A maintainer may finish a community PR themselves, for example when it is
@@ -104,7 +111,8 @@ Contributors cannot add labels. When the PR is ready, its author comments
 exactly `/ready`, alone in the comment. A workflow adds the label, or replies
 with what is missing, when all of these hold:
 
-- No merge conflict, not a draft, and no `needs:compliance` label.
+- No merge conflict, not a draft, and no `needs:compliance` or
+  `needs:maintainer-decision` label.
 - Checks have reported on the latest commit, and none is failing or still
   running. On your first PR here a maintainer has to approve the CI run
   before it starts.
@@ -114,7 +122,8 @@ with what is missing, when all of these hold:
   opened does not count if you resolved it without replying.
 
 The label vouches for one commit. A push, a merge conflict, a maintainer's
-review that requests changes, or a move back to draft removes it; comment `/ready` again
+review that requests changes, a move back to draft, or the
+`needs:maintainer-decision` label removes it; comment `/ready` again
 once the PR is back in shape. Do not ask for the label while review feedback
 is still open.
 
@@ -327,7 +336,9 @@ git checkout -- packages .changeset
 ```
 
 The first script writes a changeset that bumps every public package, versions
-them as `<next version>-canary-<datetime>`, and builds. The second publishes
+them as `<next version>-canary-<datetime>`, and builds, the desktop engine's
+native driver for both Mac architectures included: run it on a Mac with
+[rustup](https://rustup.rs) installed. The second publishes
 with `--tag canary`; it is a separate step because npm's two-factor prompt
 (a hardware key, for instance) has to be answered at the terminal. Bumping all
 of them together is what keeps the engines installable: their peer ranges are
@@ -387,7 +398,7 @@ prompts and tool descriptions.
 ### Engine contract
 
 `@e2e-dev/core/engine` (re-exported as `e2e/engine`) is what `@e2e-dev/web`,
-`@e2e-dev/mobile`, and `@e2e-dev/desktop` build against, and what a third-party
+`@e2e-dev/mobile`, `@e2e-dev/desktop`, and `@e2e-dev/electron` build against, and what a third-party
 engine builds against too. A change to that contract bumps `@e2e-dev/core`,
 `e2e`, and every engine together in one release, with a changeset for each,
 so an engine and a runner from the same release always match. `e2e` and `@e2e-dev/core` are a changesets

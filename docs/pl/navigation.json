@@ -14,11 +14,13 @@
     "Hosted browsers and devices": "Przeglądarki i urządzenia w chmurze",
     "Extend": "Rozszerzanie",
     "Engines": "Silniki",
-    "Deep dive": "Zaawansowane",
+    "Guides": "Poradniki",
     "Migrate": "Migracja",
     "Test API": "API testów",
     "Project": "Projekt",
-    "Web": "Web",
-    "Mobile": "Mobile"
+    "Browsers": "Przeglądarki",
+    "Devices": "Urządzenia",
+    "Browsers and devices": "Przeglądarki i urządzenia",
+    "Ecosystem": "Ekosystem"
   }
 }

@@ -1,5 +1,6 @@
 ---
 title: "@e2e-dev/core"
+sidebarTitle: 自動化
 description: テストランナーを使わず、通常のコードからブラウザやネイティブアプリを操作します。必要に応じてエージェントも使えます。
 ---
 
@@ -12,7 +13,7 @@ e2e のエンジン、`screen`、エージェントを、テストランナー�
 | やりたいこと | 使うもの |
 | --- | --- |
 | テストを書き、ローカルと CI でレポート付きで実行する | `e2e`。[クイックスタート](/quickstart)を参照してください。 |
-| コーディングエージェントにアプリのライブセッションを渡す | [MCP サーバー](/mcp-server) |
+| コーディングエージェントにアプリのライブセッションを渡す | [MCP サーバー](/coding-agents#let-the-agent-use-the-app) |
 | 自分のプログラムからアプリを操作する（スクリプト、スクレイパー、ボット、テストデータの準備） | `@e2e-dev/core` |
 | テスト内で 2 つ目のブラウザやデバイスを開く | `@e2e-dev/core`。[テスト内でホストを開く](#open-a-host-inside-a-test)を参照してください。 |
 
@@ -59,7 +60,8 @@ await using shop = await launch(web(), { app: { url: 'https://shop.example.com' 
 for (const sku of ['A-1001', 'B-2040']) {
   await using session = await shop.newSession();
   await session.app.open(`/products/${sku}`);
-  if (await session.screen.getByText('Sold out', { exact: false, visible: true }).isVisible()) continue;
+  const soldOut = session.screen.getByText('Sold out', { exact: false, visible: true });
+  if (await soldOut.isVisible()) continue;
   const price = await session.screen.getByTestId('sale-price').textContent();
   console.log(sku, price);
 }
@@ -229,7 +231,8 @@ if (order.total <= 39_000) {
   try {
     await session.screen.getByRole('button', /pay now/i).tap();
   } catch (error) {
-    // A failed tap may still have reached the server: check the order list, never retry the payment.
+    // A failed tap may still have reached the server:
+    // check the order list, never retry the payment.
     console.error('check /my/orders');
     throw error;
   }

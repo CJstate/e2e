@@ -1,11 +1,13 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "entry": [
+    ".github/scripts/prepare-android-emulator.mjs",
     "apps/testbed/e2e.config.ts",
     "apps/testbed/e2e.*.config.ts",
     "apps/testbed/tests*/**/*.ts",
     "apps/testbed/dogfood/server.mjs",
     "apps/testbed/app/bug-garden.mjs",
+    "apps/testbed/app/resend-signup.mjs",
     "apps/web-benchmark/e2e.config.ts",
     "apps/web-benchmark/e2e.*.config.ts",
     "apps/web-benchmark/tests*/**/*.ts",
@@ -17,6 +19,10 @@
     "apps/desktop-testbed/e2e.config.ts",
     "apps/desktop-testbed/e2e.*.config.ts",
     "apps/desktop-testbed/tests*/**/*.ts",
+    "apps/electron-testbed/e2e.config.ts",
+    "apps/electron-testbed/e2e.*.config.ts",
+    "apps/electron-testbed/tests*/**/*.ts",
+    "apps/electron-testbed/app/*.{cjs,js}",
     "packages/e2e/tests/types/sdk-types.ts",
     "packages/web/tests/types/connection.ts",
     "packages/web/tests/types/init-scripts.ts",
@@ -39,7 +45,6 @@
     "packages/moli/tests/types/options.ts",
     "packages/decision/tests/types/options.ts",
     "packages/acp/tests/fixtures/scripted-agent.ts",
-    "packages/desktop/tests/helpers/fake-agent-desktop.mjs",
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
@@ -54,6 +59,8 @@
     "packages/e2e/tests/tmp-projects/**"
   ],
   "ignoreDependencies": [
+    "@e2e-dev/desktop-darwin-arm64",
+    "@e2e-dev/desktop-darwin-x64",
     "e2e",
     "@e2e-dev/web",
     "@openrouter/ai-sdk-provider",
@@ -61,7 +68,7 @@
     "@expo/repack-app",
     "@oxc-project/runtime"
   ],
-  "ignoreBinaries": ["eas", "vhs", "valgrind"],
+  "ignoreBinaries": ["eas", "vhs", "valgrind", "lsappinfo", "adb"],
   "ignoreExports": [
     {
       "file": "packages/core/src/types.ts",

@@ -1,7 +1,7 @@
 ---
 title: Hosted browsers and devices
 sidebarTitle: Overview
-description: Official integrations with hosted browser and device services, one package per service.
+description: "Run e2e tests on hosted browsers and devices with official integrations for Kernel, Cloudflare, Notte, Expo, Limrun, BrowserStack, TestMu AI, E2B, Revyl, and more."
 "og:image": "https://e2e.com/docs/images/og/integrations/index.png?v=324a20a30f"
 "twitter:image": "https://e2e.com/docs/images/og/integrations/index.png?v=324a20a30f"
 ---
@@ -45,14 +45,14 @@ Only the target's `browser` or `device` in the config changes.
     `@e2e-dev/e2b`: Android 16 sandboxes for mobile targets, and Chromium sandboxes for web targets.
   </Card>
   <Card title="Revyl" icon="/images/integrations/revyl.svg" href="/integrations/revyl">
-    `@e2e-dev/revyl`: hosted iOS simulators and Android emulators for mobile targets, with the app installed from an `https` URL.
+    `@e2e-dev/revyl`: hosted iOS simulators and Android emulators for mobile targets, with the app installed from an `https` URL, and hosted Chrome for web targets.
   </Card>
 </CardGroup>
 
 ## Use a service with no integration
 
 For any other service, write a small provider in your project: a
-[`BrowserProvider`](/browser#hosted-browsers) for the web engine, or a
+[`BrowserProvider`](/reference/web#hosted-browsers) for the web engine, or a
 [`DeviceProvider`](/mobile#hosted-devices) for the mobile engine.
 
 To run e2e on a CI service such as GitHub Actions, Expo Workflows, or Norrix, see

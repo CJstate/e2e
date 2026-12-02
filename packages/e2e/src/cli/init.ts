@@ -13,6 +13,7 @@ import {
   installCommand,
   readPackageManifest,
   runScriptCommand,
+  projectManager,
   type PackageManager,
 } from '../internal/package-manager.ts';
 import { CONFIG_NAMES, JS_CONFIG_NAMES } from '../config/names.ts';
@@ -48,6 +49,8 @@ import {
   detectMobileBuilds,
   findNodeVersionFile,
   findRepositoryRoot,
+  hasJob,
+  withoutJobNotices,
   gatewaysInConfig,
   getCiService,
   GITLAB_PIPELINE,
@@ -334,6 +337,9 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
     if (isCancelled(selectedEngines)) return cancel();
     // Preset order, whatever order they were toggled or typed in, so the config and telemetry read the same each time.
     engines = getEnginePresets().map(({ id }) => id).filter((id) => selectedEngines.includes(id));
+    for (const { label, host } of engines.map(getEnginePreset)) {
+      if (host !== undefined && host !== os.platform()) clack.log.warn(`${label} does not run on this operating system: pick the other targets here with --target`);
+    }
 
     // The gateway is a visible choice, not a runner default: the config imports
     // its provider package and constructs the model.
@@ -372,8 +378,10 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
     if (duplicates.includes(link)) clack.log.warn(describeDuplicate(link));
     else clack.log.info(`Linked to the installed e2e, not touching: ${link.dir}/${link.name}`);
   }
-  // Where the package manager links the skill, init refreshes the copies there are and adds none: pnpm would link a second skill beside a new copy.
-  const unwritten = packageLinks.length === 0 && rootLinks.length === 0 ? [] : skillDirs.filter((dir) => !holdsSkill(cwd, dir));
+  // Repair an existing copy even if it lost SKILL.md. Beside a package link, only refresh a copy that already loads as a skill.
+  const unwritten = packageLinks.length === 0 && rootLinks.length === 0 ? [] : skillDirs.filter((dir) =>
+    packageLinks.some((link) => link.dir === dir) ? !holdsSkill(cwd, dir) : !installedSkillDirs.includes(dir),
+  );
   for (const dir of unwritten.filter((missing) => !packageLinks.some((link) => link.dir === missing))) {
     clack.log.info(packageLinks.length > 0
       ? `Not copying the skill into ${dir}: the package manager links it from the installed e2e in this project; create the folder and install again to link it there`
@@ -403,11 +411,12 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   facts.mcp = mcpFiles.length > 0;
   // A workspace member takes its workspace root's manager when this machine has it, and is treated as a standalone project otherwise.
   const own = detectPackageManager(cwd, pkg.manifest.packageManager);
-  const manager = workspace.manager === own || isInstalled(workspace.manager, workspace.root) ? workspace.manager : own;
+  const project = workspace.manager === own || isInstalled(workspace.manager, workspace.root) ? workspace : projectManager(own, cwd);
+  const { manager } = project;
   if (manager !== workspace.manager) clack.log.warn(`This workspace uses ${workspace.manager}, which was not found on this machine; continuing with ${manager}`);
   let mcpRegistrations: ReturnType<typeof planMcpRegistration>['registrations'];
   try {
-    const plan = planMcpRegistration(cwd, mcpFiles, manager);
+    const plan = planMcpRegistration(cwd, mcpFiles, project);
     mcpRegistrations = plan.registrations;
     for (const link of plan.links) {
       clack.log.warn(`Symlink, not touching: ${link.relative} -> ${link.target} (e2e mcp server)`);
@@ -455,8 +464,9 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
 
   const repositoryRoot = findRepositoryRoot(cwd, root);
   // A new config's engines are the ones just chosen; an existing config's are the ones its package.json declares, those this run adds for its imports included.
+  // Only engines a pipeline has a job for: init writes none for an Electron target, which needs a display, or a macOS one, which needs a Mac with the Accessibility permission.
   const engineInstalled = existingConfig === undefined
-    ? engines.length > 0
+    ? engines.some((id) => hasJob(getEnginePreset(id).platform))
     : declaresDependency(manifest, '@e2e-dev/web') || declaresDependency(manifest, '@e2e-dev/mobile');
   // Asked once: a later run finds e2e already running in some service's pipeline and leaves the question out.
   const setUp = CI_SERVICES.some((service) => service.locate(repositoryRoot).existing);
@@ -682,7 +692,7 @@ function planWorkflow(input: {
 }): PlannedWorkflow {
   const { cwd, repositoryRoot } = input;
   // A workspace member installs and caches at the workspace root, with the root's manager.
-  const { manager, root: installRoot } = detectWorkspacePackageManager(cwd);
+  const { manager, root: installRoot, yarnBerry } = detectWorkspacePackageManager(cwd);
   const packageManagerField = readPackageManifest(installRoot)?.['packageManager'];
   const packageManager = typeof packageManagerField === 'string' ? packageManagerField : '';
   const gateways = input.existingConfigText === undefined
@@ -698,7 +708,7 @@ function planWorkflow(input: {
     ...(nodeVersionFile === undefined ? {} : { nodeVersionFile: posixRelative(repositoryRoot, nodeVersionFile) }),
     ...(nodeMajor === undefined ? {} : { nodeMajor }),
     ...(manager === 'pnpm' && !packageManager.startsWith('pnpm@') ? { pnpmVersion: localPnpmMajor() } : {}),
-    yarnBerry: existsSync(path.join(installRoot, '.yarnrc.yml')) || /^yarn@[2-9]/u.test(packageManager),
+    yarnBerry,
     // Bun before 1.2 writes the binary bun.lockb.
     ...(manager === 'bun' && !existsSync(path.join(installRoot, 'bun.lock')) && existsSync(path.join(installRoot, 'bun.lockb')) ? { lockfile: 'bun.lockb' } : {}),
     secrets,
@@ -761,12 +771,15 @@ async function writePipeline(input: {
   let jobs: CiJobs;
   if (targets !== undefined) {
     jobs = ciJobs(targets, detectMobileBuilds(cwd, input.dependsOn));
-  } else if (input.dependsOn('@e2e-dev/web') && !input.dependsOn('@e2e-dev/mobile')) {
+  } else if (input.dependsOn('@e2e-dev/web') && !input.dependsOn('@e2e-dev/mobile') && !noJobEngines().some(input.dependsOn)) {
     clack.log.warn(`The pipeline runs every target in one web job; run e2e init again once ${input.existingConfig} loads to split them`);
     jobs = { web: 'all' };
   } else {
-    clack.log.warn(`No pipeline: the mobile jobs need the config's targets; run e2e init again once ${input.existingConfig} loads`);
+    clack.log.warn(`No pipeline: the jobs are split by the config's targets; run e2e init again once ${input.existingConfig} loads`);
     return;
+  }
+  for (const notice of targets === undefined ? [] : withoutJobNotices(targets)) {
+    clack.log.warn(notice);
   }
   if (jobs.web === undefined && jobs.ios === undefined && jobs.android === undefined) {
     clack.log.warn(`No web, iOS, or Android target to run in CI, so no pipeline; see ${DOCS_URL}/ci`);
@@ -845,6 +858,11 @@ function localPnpmMajor(): string {
   return major ?? 'latest';
 }
 
+/** The engine packages whose targets the pipeline has no job for, by which a config that does not load is judged. */
+function noJobEngines(): string[] {
+  return getEnginePresets().filter((preset) => !hasJob(preset.platform)).flatMap((preset) => Object.keys(preset.dependencies));
+}
+
 /**
  * What a new config still needs before an agent command such as `e2e explore`
  * can run on it: a model, the gateway's key in the environment, and an engine
@@ -856,7 +874,7 @@ function continueSteps(engines: readonly EngineId[], model: ScaffoldModel | unde
     ...(model === undefined ? ['add a model to agents in e2e.config.ts'] : []),
     ...(keys.length > 0 && !keys.some((key) => process.env[key] !== undefined) ? [`set ${keys[0]}`] : []),
     ...(engines.length === 0 ? ['add an engine target to e2e.config.ts'] : []),
-    ...(engines.includes('mobile') ? ['point the mobile target in e2e.config.ts at your app'] : []),
+    ...engines.flatMap((id) => getEnginePreset(id).pointAtApp ?? []),
   ];
 }
 

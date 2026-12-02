@@ -1,9 +1,9 @@
-/** The contract's `press` grammar spelled as an agent-desktop key combo. */
+/** The contract's `press` grammar spelled as a native driver key combo. */
 
 import { EngineError, parseKey, type KeyModifier, type KeyName } from '@e2e-dev/core/engine';
 
 /**
- * agent-desktop's name for each contract key. Its `delete` is the key that
+ * The driver's name for each contract key. Its `delete` is the key that
  * deletes backwards, as a Mac labels it, so the forward Delete is
  * `forwarddelete`. Insert has no key on a Mac keyboard and no name there.
  */
@@ -38,7 +38,7 @@ const KEY_NAMES: Readonly<Record<KeyName, string | undefined>> = {
 };
 
 /**
- * The characters agent-desktop's macOS key map presses besides letters and
+ * The characters the driver's macOS key map presses besides letters and
  * digits. Any other one (`!`, `é`) has no key of its own there, and is
  * refused before a locator's press focuses its control. `+` is not one: the
  * combo syntax uses it as the separator.
@@ -60,10 +60,10 @@ function modifierName(modifier: KeyModifier): string {
 }
 
 /**
- * The shortcuts agent-desktop refuses to press unless forced, which the
- * engine never is: on macOS they quit, log out, force-quit, or lock the
- * session. It refuses any combo with one's key and at least its modifiers,
- * so `cmd+q` stands for `cmd+shift+q` and `ctrl+cmd+q` too.
+ * The shortcuts the engine refuses to press: on macOS they quit, log out,
+ * force-quit, or lock the session. It refuses any combo with one's key and
+ * at least its modifiers, so `cmd+q` stands for `cmd+shift+q` and
+ * `ctrl+cmd+q` too.
  */
 const REFUSED_SHORTCUTS: readonly { readonly key: string; readonly modifiers: readonly string[] }[] = [
   { key: 'q', modifiers: ['cmd'] },
@@ -72,9 +72,9 @@ const REFUSED_SHORTCUTS: readonly { readonly key: string; readonly modifiers: re
 ];
 
 /**
- * The combo agent-desktop's `press` takes for one contract key: `Enter` is
+ * The combo the driver's `press` takes for one contract key: `Enter` is
  * `return`, `ControlOrMeta+a` is `cmd+a`.
- * A key agent-desktop has no name for is `UNSUPPORTED_CAPABILITY`, and so is
+ * A key the driver has no name for is `UNSUPPORTED_CAPABILITY`, and so is
  * `+`, which its combo syntax uses as the separator, and a shortcut it
  * refuses (`REFUSED_SHORTCUTS`).
  */
@@ -87,18 +87,18 @@ export function toCombo(key: string): string {
   } else if (parsed.key.char === ' ') {
     name = 'space';
   } else if (/^[A-Za-z0-9]$/.test(parsed.key.char) || PUNCTUATION.has(parsed.key.char)) {
-    // agent-desktop lower-cases a combo and adds Shift for a lone capital letter, so a capital needs no help.
+    // The driver adds Shift for a lone capital letter, so a capital needs no help.
     name = parsed.key.char;
   }
   if (name === undefined) {
-    throw new EngineError('UNSUPPORTED_CAPABILITY', `agent-desktop cannot press "${key}" on macOS`, { retryable: false });
+    throw new EngineError('UNSUPPORTED_CAPABILITY', `the desktop engine cannot press "${key}" on macOS`, { retryable: false });
   }
+  // A capital letter under Command, Control, or Option is its key alone, as on the web: `ControlOrMeta+A` is Select All.
+  // The driver adds Shift only for a capital with no such modifier.
   const modifiers = parsed.modifiers.map(modifierName);
-  // A capital letter with other modifiers loses its case in agent-desktop's combo, so Shift says it.
-  if (parsed.key.kind === 'char' && /^[A-Z]$/.test(parsed.key.char) && modifiers.length > 0 && !modifiers.includes('shift')) modifiers.push('shift');
   const pressed = name.toLowerCase();
   if (REFUSED_SHORTCUTS.some((shortcut) => shortcut.key === pressed && shortcut.modifiers.every((modifier) => modifiers.includes(modifier)))) {
-    throw new EngineError('UNSUPPORTED_CAPABILITY', `agent-desktop refuses to press "${key}", a shortcut that quits, logs out, force-quits, or locks the session; end the app with desktop.closeApp()`, { retryable: false });
+    throw new EngineError('UNSUPPORTED_CAPABILITY', `the desktop engine refuses to press "${key}", a shortcut that quits, logs out, force-quits, or locks the session; end the app with desktop.closeApp()`, { retryable: false });
   }
   return [...modifiers, name].join('+');
 }

@@ -1,6 +1,6 @@
 {
   "name": "@e2e-dev/acp",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Run e2e agent steps on a coding agent you already use (Claude Code, Codex, Cursor, ...) over the Agent Client Protocol",
   "keywords": [
     "e2e",
@@ -51,7 +51,7 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "e2e": ">=0.25.0 <1"
+    "e2e": ">=0.25.1 <1"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",

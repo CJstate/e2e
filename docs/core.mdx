@@ -1,18 +1,27 @@
 ---
-title: "@e2e-dev/core"
-description: Drive a browser or a native app from plain code, with an optional agent and no test runner.
+title: Browser and device automation
+sidebarTitle: Automation scripts
+description: "Automate a browser, an iOS or Android app, or a Mac app from your own script with @e2e-dev/core, using the e2e engines, screen, and an optional AI agent, with no test runner."
 ---
 
-`@e2e-dev/core` drives a browser or an iOS or Android app from plain code. It
-uses the e2e engines, `screen`, and the agent, without the test runner: there
-is no config file, no report, and no `expect`.
+import { VideoCard } from './snippets/video-card.jsx';
+
+`@e2e-dev/core` drives a browser, an iOS or Android app, or a Mac app from
+plain code. It uses the e2e engines, `screen`, and the agent, without the
+test runner: there is no config file, no report, and no `expect`.
+
+<VideoCard
+  id="2YTREHZxrr4"
+  title="Agentic Browser & Mobile Automation with e2e core"
+  subtitle="Mix an AI agent with classic, deterministic automation in one script, with one API for the browser, iOS, Android, and macOS. Bring your own model, or a subscription you already pay for."
+/>
 
 ## When to use it
 
 | You want to | Use |
 | --- | --- |
 | Write tests and run them locally and in CI, with reports | `e2e`. See the [quickstart](/quickstart). |
-| Give a coding agent a live session on your app | The [MCP server](/mcp-server) |
+| Give a coding agent a live session on your app | The [MCP server](/coding-agents#let-the-agent-use-the-app) |
 | Drive an app from your own program: a script, a scraper, a bot, test data setup | `@e2e-dev/core` |
 | Open a second browser or device inside a test | `@e2e-dev/core`. See [Open a host inside a test](#open-a-host-inside-a-test). |
 
@@ -35,8 +44,9 @@ bun add @e2e-dev/core @e2e-dev/web
 </CodeGroup>
 
 Install `@e2e-dev/mobile` instead of (or alongside) `@e2e-dev/web` to drive
-mobile devices. `@e2e-dev/core` doesn't need the `e2e` test runner installed,
-and runs on Node.js 22.22.3+ or 24.8+.
+mobile devices, or `@e2e-dev/desktop` to drive Mac apps. `@e2e-dev/core`
+doesn't need the `e2e` test runner installed, and runs on Node.js 22.22.3+
+or 24.8+.
 
 <Note>
 Always import engines from their `/engine` subpath (like
@@ -59,7 +69,8 @@ await using shop = await launch(web(), { app: { url: 'https://shop.example.com' 
 for (const sku of ['A-1001', 'B-2040']) {
   await using session = await shop.newSession();
   await session.app.open(`/products/${sku}`);
-  if (await session.screen.getByText('Sold out', { exact: false, visible: true }).isVisible()) continue;
+  const soldOut = session.screen.getByText('Sold out', { exact: false, visible: true });
+  if (await soldOut.isVisible()) continue;
   const price = await session.screen.getByTestId('sale-price').textContent();
   console.log(sku, price);
 }
@@ -163,6 +174,39 @@ await session.app.open('/products/A-1001');
 The iOS simulator can stop a custom-scheme link at an "Open in ...?" prompt.
 Tap its `Open` button when it shows:
 `session.screen.getByRole('button', 'Open')`.
+
+## Drive a desktop app
+
+Pass `desktop()` and a Mac app: `appPath` for a built `.app` bundle, or
+`bundleId` for an installed app. The session holds a `desktop` fixture
+beside `screen` and `app`.
+
+```ts title="sign-in.ts"
+import { launch } from '@e2e-dev/core';
+import { desktop } from '@e2e-dev/desktop/engine';
+
+await using myApp = await launch(desktop(), { app: { appPath: 'build/MyApp.app' } });
+await using session = await myApp.newSession();
+await session.app.open();
+await session.screen.getByRole('textbox', 'Username').fill('ada');
+await session.screen.getByRole('button', 'Sign in').tap();
+const windows = await session.desktop.windows();
+console.log(await Promise.all(windows.map((window) => window.title())));
+```
+
+<Note>
+The desktop engine is [experimental](/desktop) and runs on macOS 13 or later
+only. The program that starts your script needs the Accessibility and Screen
+Recording permissions: see [Desktop](/desktop#set-up). Core doesn't need the `e2e`
+package; only the `e2e doctor` check on that page uses it.
+</Note>
+
+`app.open()` launches the app in the background, unless you pass
+`headed: true` to `launch`. An app that opens no window in the background,
+like a document-based app, needs `headed: true` or
+`desktop({ physicalInput: true })`.
+[The desktop fixture](/desktop#the-desktop-fixture) covers windows and
+keyboard input.
 
 ## Keep a signed-in state
 
@@ -277,7 +321,8 @@ if (order.total <= 39_000) {
   try {
     await session.screen.getByRole('button', /pay now/i).tap();
   } catch (error) {
-    // A failed tap may still have reached the server: check the order list, never retry the payment.
+    // A failed tap may still have reached the server:
+    // check the order list, never retry the payment.
     console.error('check /my/orders');
     throw error;
   }

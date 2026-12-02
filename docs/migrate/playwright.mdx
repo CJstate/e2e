@@ -1,6 +1,6 @@
 ---
 title: From Playwright
-description: Run e2e alongside Playwright and migrate tests one file at a time.
+description: "Migrate from Playwright to e2e by running both side by side, porting the config, and moving tests one file at a time with a map of each Playwright API."
 "og:image": "https://e2e.com/docs/images/og/migrate/playwright.png?v=e01f34cedb"
 "twitter:image": "https://e2e.com/docs/images/og/migrate/playwright.png?v=e01f34cedb"
 ---
@@ -32,7 +32,7 @@ at a time. `@e2e-dev/web` brings its own pinned `playwright-core`, so your
 
 </SetupPrompt>
 
-For a migration that spans several sessions, the [`migrate-to-e2e` skill](/coding-agents#migrate-an-existing-suite) records what moved in a progress file and keeps the old suite running until you retire each test.
+For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migrate#let-an-agent-migrate-the-suite) records what moved in a progress file and keeps the old suite running until you retire each test.
 
 ## Port the config
 
@@ -96,6 +96,28 @@ The agent does the checkout steps and adapts when the form changes. A test
 can also stay fully deterministic, with a `screen.getBy*` line for every
 `page.getBy*` line.
 
+While you port a spec, give actions a short timeout, so a locator that
+matches nothing fails in seconds instead of the default 30. Rerun a failure
+with `--last-failed`: it keeps the failed run's [results](/debugging#artifacts),
+where a plain run starts `results/` empty.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/checkout.e2e.ts --action-timeout 5000
+npx e2e run --last-failed --action-timeout 5000
+```
+
+```bash pnpm
+pnpm exec e2e run tests/checkout.e2e.ts --action-timeout 5000
+pnpm exec e2e run --last-failed --action-timeout 5000
+```
+
+```bash bun
+bunx e2e run tests/checkout.e2e.ts --action-timeout 5000
+bunx e2e run --last-failed --action-timeout 5000
+```
+</CodeGroup>
+
 ## Map each API
 
 Every row works today. For an API that is not here, check
@@ -137,6 +159,7 @@ run only in a browser, so a test that uses it declares
 | --- | --- |
 | `toBeVisible()`, `toBeHidden()`, `toBeEnabled()`, `toBeDisabled()`, `toBeChecked()`, `toBeFocused()`, `toBeAttached()`, `toBeInViewport()`, `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveAttribute()`, `toHaveCount()`, `toHaveAccessibleName()`, `toHaveRole()`, `toBeEditable()` | the same, with `{ visible }`, `{ enabled }`, `{ editable }`, `{ checked }`, `{ attached }`, `{ ratio }`, and `{ ignoreCase }`; `toBeInViewport` reads a zero-size element as outside and [differs on a device](/reference/expect#tobeinviewport) |
 | `toBeEmpty()` | the same, with `{ timeout }` |
+| `.not` on a locator or `expect(page)` matcher | the same on a locator or `expect(browser)` matcher: it passes on the first read that satisfies the negation |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`, `toHaveAttribute('class', RegExp)` |
 | `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(browser).toHaveURL()`, `toHaveTitle()` |
 | `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()` and the locator form, see [Visual comparison](/visual-testing) |
@@ -285,7 +308,6 @@ purpose. Use the workaround, or keep the test in Playwright.
 | `expect.configure()` | `{ timeout }` on each call |
 | `@axe-core/playwright` | axe-core through `browser.addInitScript({ path: 'node_modules/axe-core/axe.min.js' })`, then `axe.run()` in `browser.evaluate` |
 | `.resolves`, `.rejects`, `toThrow()`, `toStrictEqual()`, `toContainEqual()`, `toBeInstanceOf()`, `expect.closeTo()` | `await` first, or catch the error and assert on it; `toEqual`; `toContain`, which compares by deep equality; `toBeCloseTo` |
-| A `.not` locator matcher that passes on the first read | It passes after the condition holds for 1 s. The positive inverse passes on the first read: `toBeHidden()`, `toBeDisabled()`, `toBeChecked({ checked: false })` |
 | `expect.extend()` | An async helper that calls `expect` |
 
 </Accordion>
@@ -355,7 +377,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | `locator.locator(selector)` | A `screen` query inside the scope, such as `card.getByRole('button', { name: 'Close' })`, or one `browser.locator` selector, such as `'.card >> .close'` |
 | `getByTitle()` | `browser.locator('[title="Close"]')`. A title is a DOM attribute, so it has no `screen` query |
 | `page.waitForLoadState()` | An assertion on what the next page shows. A navigation waits for `load`, and each action and assertion waits for its node |
-| `npx playwright codegen`, the Inspector | [`npx e2e mcp`](/mcp-server) lets a coding agent drive the app while it writes the test; `screen.debug()` prints the tree |
+| `npx playwright codegen`, the Inspector | [`npx e2e mcp`](/coding-agents#let-the-agent-use-the-app) lets a coding agent drive the app while it writes the test; `screen.debug()` prints the tree |
 | `{ force: true }`, `{ trial: true }` | `tap({ position })` skips the actionability checks; `toBeVisible()` and `toBeEnabled()` for a trial |
 | `ariaSnapshot()`, `toMatchAriaSnapshot()`, `toMatchSnapshot()` | `expect(await screen.tree()).toContain(...)`; a fixture file and `toEqual` |
 | `keyboard.insertText()`, `inputValue()` on a `<label>` | `fill()`; the control itself, located with `getByLabel` |
@@ -409,6 +431,34 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Retries | 0 | 1 in CI, 0 locally |
 | Workers | half the CPU cores | 1 in CI, half the CPU cores locally |
 | Trace | `off` (`on-first-retry` in the scaffolded config) | `retain-on-failure` |
+
+## Electron apps
+
+A suite that drives an Electron app with Playwright's `_electron` moves to the
+[Electron engine](/electron), not the web one: a target with
+`engine: electron()` and `app: { appPath: '.' }`, and `test` from
+`@e2e-dev/electron`. `npx e2e init --yes --engine electron` writes that config and
+an example test.
+
+| Playwright | e2e |
+| --- | --- |
+| `_electron.launch({ args })` in a fixture, `electronApp.firstWindow()` | `await app.open()` in `beforeEach`. Arguments the app reads, and Chromium switches, go in the target's `app.launchArguments`, the same for every test |
+| `_electron.launch({ args, env })` with values of one test, a data directory filled before the launch | `await electron.launch({ launchArguments, env })` and `electron.userDataDir`, see [per-test arguments](/electron#launch-with-per-test-arguments). The app doesn't inherit the runner's environment: name a variable it reads, such as `PLAYWRIGHT_TEST`, in `electron({ env })` |
+| `electronApp.evaluate(fn, arg)` | `electron.evaluate(fn, arg)` |
+| `page.evaluate(fn, arg)` in the renderer, `page.reload()`, `page.url()` | `electron.activeWindow().evaluate(fn, arg)`, `reload()`, `url()` |
+| `page.keyboard`, `page.mouse` | `electron.keyboard`, `electron.mouse` |
+| `page.waitForURL(re)` | `electron.waitForURL(re)`. A string is an absolute URL: rewrite a glob or a path as a `RegExp` |
+| `page.waitForFunction(fn, arg)` | `await expect.poll(() => electron.activeWindow().evaluate(fn, arg)).toBeTruthy()` |
+| `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(electron).toHaveURL(url)`, `toHaveTitle(title)` |
+| `expect(locator).toHaveClass(cls)` | `expect(electron).toHaveClass(locator, cls)` |
+| `expect(locator).toHaveCSS(name, value)` | `expect.poll` over `electron.activeWindow().evaluate()` with `getComputedStyle` |
+| `electronApp.waitForEvent('window')` | `await electron.waitForWindow(() => screen.getByRole('button', 'Open').tap())`, which makes the new window active. For a window the app opens on its own, `await electron.window({ title: 'Settings' })` |
+| `page.on('dialog')` | `await electron.onDialog('accept')`, `'dismiss'`, or a handler |
+| `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
+| `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`, `getByLabel`, `getByTestId`, and `electron.locator(css)`, which takes CSS only: no `text=`, `:has-text()`, `:visible`, or `>>`. Use `.filter({ hasText })` and `.filter({ has })` |
+| A query for an element behind an open modal | `getByText`, `getByTestId`, or `electron.locator(css)`: the page behind a modal is `inert`, and `getByRole` and `getByLabel` leave an inert subtree out. It can be read, and `tap()` or `fill()` on it fails |
+| `page.on('console')`, `electronApp.on('console')` | Recorded in the test's trace under App log, main-process lines prefixed `[main]`. A test cannot read them |
+| `electronApp.close()` | Nothing: every test ends with the app quit |
 
 ## Next
 

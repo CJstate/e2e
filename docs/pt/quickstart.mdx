@@ -1,6 +1,6 @@
 ---
 title: Início rápido
-description: Configure o e2e com um prompt para seu agente de código, ou passo a passo.
+description: "Instale o e2e e rode seu primeiro teste end-to-end em minutos, com um prompt para um agente de código como o Claude Code ou o Cursor, ou passo a passo com npx e2e init."
 "og:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
 "twitter:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
 ---
@@ -36,8 +36,8 @@ código no diretório do seu app:
 
 </SetupPrompt>
 
-O agente instala a [skill do e2e](/coding-agents), então prompts seguintes,
-como “adicione um teste para o checkout”, não precisam de mais configuração.
+O agente instala a [skill do e2e](/coding-agents), então prompts futuros,
+como “adicione um teste para o checkout”, não precisam de configuração extra.
 
 <Note>
 Use o Node.js 24.8 ou mais recente (22.22.3 ou mais recente no Node.js 22) ou, para testes web, o [Bun](/reference/cli#bun) 1.4.3 ou mais recente. No Windows, rode dentro do WSL. Testes mobile também
@@ -153,9 +153,9 @@ test('Settings opens', async ({ app, screen }) => {
   ```
   </CodeGroup>
 
-  O e2e baixa um navegador ou faz o boot do simulador ou do emulador, verifica
-  se o app abre e exibe o resultado. O exemplo não faz chamadas ao modelo,
-  então não precisa de login nem de chave de API.
+  O e2e baixa um navegador (ou faz o boot do seu simulador ou emulador),
+  verifica se o app abre e exibe o resultado. O exemplo não chama um modelo,
+  então você ainda não precisa de login nem de chave de API.
   </Step>
 </Steps>
 
@@ -203,9 +203,8 @@ test('Settings opens', async ({ app, screen }) => {
 
 ### Adicione um passo do agente
 
-Passe um [objetivo atômico](/core-concepts#goals) por chamada para
-`agent.act` e depois verifique o resultado. Adapte o exemplo a um fluxo do
-seu app:
+Passe para `agent.act` os passos rumo a um [objetivo](/core-concepts#goals)
+e depois verifique o resultado. Adapte o exemplo a um fluxo do seu app:
 
 <Tabs>
   <Tab title="Web">
@@ -239,14 +238,14 @@ test('the agent opens General', async ({ agent, app, device }) => {
 });
 ```
 
-  `app.open()` inicia o app do zero. Sem ele, um teste começa onde o anterior
-  deixou o dispositivo. `device.locator` aceita
+  `app.open()` inicia o app do zero para que cada teste comece limpo, em vez
+  de continuar de onde o anterior parou. `device.locator` aceita
   [seletores do agent-device](/mobile#the-device-fixture).
   </Tab>
 </Tabs>
 
-Os `params` preenchem os placeholders do objetivo. `agent.assert` avalia a
-tela. `expect` verifica um valor exato.
+Os `params` preenchem os placeholders do objetivo, `agent.assert` verifica a
+tela com o modelo e `expect` verifica um valor exato.
 
 <CodeGroup>
 ```bash npm
@@ -263,28 +262,23 @@ bunx e2e run tests/agent.e2e.ts
 </CodeGroup>
 
 Se você escolheu **Skip for now** no assistente, [adicione um modelo](/models)
-primeiro. Adicione `--headed` para assistir a um teste web. Adicione
+primeiro. Passe `--headed` para assistir à execução de um teste web, ou
 `--no-cache` para chamar o modelo em vez de reproduzir ações em cache.
 
 ### Configure o projeto
 
-O `e2e.config.ts` contém as opções. Estas são as que a maioria dos projetos
-muda depois do `init`:
+O `e2e.config.ts` contém as configurações do seu projeto. A maioria dos
+projetos muda estas configurações depois do `init`:
 
-| Para | Defina | Veja |
-| --- | --- | --- |
-| apontar para seu app | `app.url`, ou `app.bundleId` no mobile | [O app em teste](/reference/config#the-app-under-test) |
-| iniciar o app junto com a execução | `app.command` | [Iniciar seu app](/web#starting-your-app) |
-| usar um modelo | `agents.default.model` | [Modelos](/models) |
-| testar vários navegadores ou dispositivos | uma entrada em `targets` para cada um, com um `name` | [targets](/reference/config#targets) |
-| dar mais tempo aos testes | `timeout`, `actionTimeout`, `assertionTimeout` | [timeout](/reference/config#timeout) |
-| tentar novamente testes que falharam | `retries`, `1` na CI | [retries](/reference/config#retries) |
-| rodar testes em paralelo | `workers`, `1` na CI | [workers](/reference/config#workers) |
-| escolher os arquivos de teste | `tests` | [tests](/reference/config#tests) |
-| manter traces e vídeos | `trace`, `video` | [Gravação](/reference/config#recording) |
-| gerar um relatório JUnit | `reporters: ['list', 'junit']` | [reporters](/reference/config#reporters) |
-| fazer login e passar chaves de API | `credentials`, `secrets` | [Autenticação](/authentication) |
-| escrever o cache de replay na CI | `cache: 'read-write'` | [Cache](/cache) |
+| Para | Defina |
+| --- | --- |
+| apontar para seu app | [`app.url`](/reference/config#the-app-under-test), ou `app.bundleId` no mobile |
+| iniciar o app junto com a execução | [`app.command`](/web#starting-your-app) |
+| usar um modelo | [`agents.default.model`](/models) |
+| testar vários navegadores ou dispositivos | uma entrada em [`targets`](/reference/config#targets) para cada um |
+
+A [referência da configuração](/reference/config) lista todas as chaves, como
+tempos limite, novas tentativas, workers, gravação e reporters.
 
 <Accordion title="Exemplo de configuração com opções comuns">
 ```ts title="e2e.config.ts"

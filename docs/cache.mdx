@@ -1,8 +1,9 @@
 ---
 title: Caching
-description: Replay verified agent actions without model calls, and let the agent take over when the app changes.
+description: "Replay verified agent actions from the replay cache with zero model calls, and let the agent take over when the UI changes."
 "og:image": "https://e2e.com/docs/images/og/cache.png?v=d035986b13"
 "twitter:image": "https://e2e.com/docs/images/og/cache.png?v=d035986b13"
+keywords: [replay cache, cost, speed]
 ---
 
 import { VideoCard } from './snippets/video-card.jsx';
@@ -64,7 +65,7 @@ In the JSON report, `step.cache.write` records what happened to the entry:
 | `kept` | Existing entry left as is. |
 | `unconfirmed` | Not saved because no verification check passed after the step. |
 | `evicted` | Deleted because the replay failed, needed repair, or wasn't confirmed before a failure. |
-| `no-change` | Not saved because no visible control or route changed (including steps that only touch a [cross-origin iframe](/browser#reach-into-an-iframe)). Such a step runs live on every run. |
+| `no-change` | Not saved because no visible control or route changed (including steps that only touch a [cross-origin iframe](/reference/web#framelocator)). Such a step runs live on every run. |
 | `not-written` | Not saved because the cache store rejected it (for example, exceeding the size limit). |
 
 If a test fails partway through, e2e still saves any earlier steps that were
@@ -187,7 +188,12 @@ Each `act` step includes cache details in the
 | `missed` | `missed` | Ran live from the start. |
 
 When a step misses or hands off, the trace shows the reason and which action
-stopped:
+stopped. A `truncated` recording never replays, so the default reporter
+also says so on the step's line, on every run until the step changes:
+
+```text
+   ✓ adds a note > agent.act "Add a note to the first row" 9.41s · 3 model calls · not replayed: truncated
+```
 
 | Reason | What happened | What to do |
 | --- | --- | --- |
@@ -328,6 +334,11 @@ Strict mode fails any recording whose UI or cache key changed with
 Alternate-key detection only applies to the built-in file store (not a
 custom `cache.store`), and steps that were never recorded yet, hit a store
 read failure, or have a `gap` or `truncated` recording still run live.
+
+A step recorded by an earlier release also runs live, with the reason
+`no-entry`, when the path to one of its `unique()` values contains `|` or
+`}}`, or ends in `}`: strict mode can't tell that its cache key changed.
+Refresh it with the steps below.
 
 To refresh a stale recording:
 

@@ -122,7 +122,7 @@ describe('e2e run argument parsing', () => {
     expect(runMock).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
     expect(written(stderrSpy)).toMatch(
-      /^error: "--headed" is a flag, not a test file\. It arrived as a file because a "--" came before it; "(?:pnpm|npm run|yarn|bun run) test:e2e -- --headed" reaches e2e as "run -- --headed" when the package manager forwards the separator\. Run the CLI directly instead: (?:pnpm exec|npm exec --|yarn|bun run) e2e run --headed\n\(add --help for usage\)\n$/u,
+      /^error: "--headed" is a flag, not a test file\. It arrived as a file because a "--" came before it; "(?:pnpm|npm run|yarn|bun run) test:e2e -- --headed" reaches e2e as "run -- --headed" when the package manager forwards the separator\. Run the CLI directly instead: (?:pnpm exec|npm exec --|yarn exec --|bun run) e2e run --headed\n\(add --help for usage\)\n$/u,
     );
   });
 
@@ -131,7 +131,7 @@ describe('e2e run argument parsing', () => {
     expect(runMock).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
     expect(written(stderrSpy)).toMatch(
-      /Run the CLI directly instead: (?:pnpm exec|npm exec --|yarn|bun run) e2e run --tag smoke tests\/b\.e2e\.ts\n/u,
+      /Run the CLI directly instead: (?:pnpm exec|npm exec --|yarn exec --|bun run) e2e run --tag smoke tests\/b\.e2e\.ts\n/u,
     );
   });
 
@@ -213,7 +213,7 @@ describe('e2e run argument parsing', () => {
     await invoke('run', '--max-failures', '3');
     expect(lastRunOptions().maxFailures).toBe(3);
     runMock.mockClear();
-    for (const value of ['0', '-1', '2.5', 'many']) {
+    for (const value of ['0', '-1', '2.5', 'many', '', '1e1']) {
       stderrSpy.mockClear();
       process.exitCode = undefined;
       await invoke('run', '--max-failures', value);
@@ -230,7 +230,7 @@ describe('e2e run argument parsing', () => {
     await invoke('run', '--max-duration', '2147483647');
     expect(lastRunOptions().maxDuration).toBe(2_147_483_647);
     runMock.mockClear();
-    for (const value of ['0', '-1', '2.5', '15m', '2147483648']) {
+    for (const value of ['0', '-1', '2.5', '15m', '2147483648', '', '0x10']) {
       stderrSpy.mockClear();
       process.exitCode = undefined;
       await invoke('run', '--max-duration', value);
@@ -467,12 +467,14 @@ describe('e2e run argument parsing', () => {
   });
 
   it('rejects negative and non-integer numeric flags with exit code 2', async () => {
-    for (const value of ['-1', '1.5', 'abc']) {
-      runMock.mockClear();
-      process.exitCode = undefined;
-      await invoke('run', '--retries', value);
-      expect(runMock).not.toHaveBeenCalled();
-      expect(process.exitCode).toBe(2);
+    for (const flag of ['--retries', '--workers']) {
+      for (const value of ['-1', '1.5', 'abc', '', ' ', '0x1', '1e1']) {
+        runMock.mockClear();
+        process.exitCode = undefined;
+        await invoke('run', flag, value);
+        expect(runMock, `${flag} '${value}'`).not.toHaveBeenCalled();
+        expect(process.exitCode, `${flag} '${value}'`).toBe(2);
+      }
     }
   });
 
@@ -597,7 +599,7 @@ describe('e2e list', () => {
     expect(process.exitCode).toBe(2);
     const stderr = written(stderrSpy);
     expect(stderr.startsWith('error: "--tag" is a flag, not a test file.')).toBe(true);
-    expect(stderr).toMatch(/Run the CLI directly instead: (?:pnpm exec|npm exec --|yarn|bun run) e2e list --tag smoke\n/u);
+    expect(stderr).toMatch(/Run the CLI directly instead: (?:pnpm exec|npm exec --|yarn exec --|bun run) e2e list --tag smoke\n/u);
     expect(stderr.endsWith('(add --help for usage)\n')).toBe(true);
   });
 
@@ -757,7 +759,7 @@ describe('e2e init argument parsing', () => {
   });
 
   it.each([
-    [['--engine', 'playwright'], 'error: --engine: unknown engine "playwright"; expected web, mobile, none'],
+    [['--engine', 'playwright'], 'error: --engine: unknown engine "playwright"; expected web, mobile, electron, desktop, none'],
     [['--engine', 'web,none'], 'error: --engine: none cannot be combined with other values'],
     [['--gateway', 'anthropic'], 'Allowed choices are vercel, openrouter, openai-compatible, chatgpt, copilot, opencode-console, grok, none.'],
     [['--example'], 'error: --example without a name asks which example, and --yes skips the prompts; name one of with-vite'],

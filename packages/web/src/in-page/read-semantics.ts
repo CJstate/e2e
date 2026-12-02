@@ -879,7 +879,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode>(
     return childrenNameOf(el, nameWalk([el, named], accessible, fromContent)).replace(/\s+/g, ' ').trim();
   };
 
-  const NAME_OPAQUE_TAGS: ReadonlySet<string> = new Set(['TEXTAREA', 'SELECT', 'INPUT', 'SCRIPT', 'STYLE']);
+  // NOSCRIPT: with scripts on, its content is raw markup that renders nothing, though its computed display is inline.
+  const NAME_OPAQUE_TAGS: ReadonlySet<string> = new Set(['TEXTAREA', 'SELECT', 'INPUT', 'SCRIPT', 'STYLE', 'NOSCRIPT']);
 
   /** Roles accname names from their content (2F), the list Playwright's role selector uses. */
   const ACCNAME_CONTENT_ROLES: ReadonlySet<string> = new Set([
@@ -1547,7 +1548,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode>(
    * origin (`data:`, `javascript:`) carries its payload as its path, a whole
    * file or script, so it is reduced to `scheme:…`. The path is whole
    * otherwise: the harness bounds what it renders after redaction, and marks
-   * what it cuts.
+   * what it cuts. The Electron engine has a copy, `originAndPath` in
+   * `packages/electron/src/fields.ts`: a change to what either hides belongs
+   * in both.
    */
   const originAndPath = (value: string, base: string): string => {
     const elided = (query: boolean, fragment: boolean): string => `${query ? '?…' : ''}${fragment ? '#…' : ''}`;

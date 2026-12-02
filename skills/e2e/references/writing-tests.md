@@ -8,6 +8,8 @@ https://e2e.com/docs/<path>.
 
 - A complete file
 - Structure: one describe, arrange-act-assert, one behavior
+- Cases: what each requirement needs
+- Review: before the suite is done
 - Registration
 - Fixtures
 - Locators
@@ -17,10 +19,10 @@ https://e2e.com/docs/<path>.
 - The browser fixture (browser only)
 - Habits
 
-Always read "A complete file" and "Structure" first. Load later API sections
-(`Registration`, `Fixtures`, `Locators`, `expect`, `Sign-in sessions`,
-`The browser fixture`) only as needed: each keeps the rules that trip
-agents up and names the docs page with the full API.
+Always read "A complete file", "Structure", "Cases", and "Review" first. Load
+later API sections (`Registration`, `Fixtures`, `Locators`, `expect`,
+`Sign-in sessions`, `The browser fixture`) only as needed: each keeps the
+rules that trip agents up and names the docs page with the full API.
 
 ## A complete file
 
@@ -181,7 +183,9 @@ Write every test so a failing title names what broke.
     and iOS simulators, reset with `app.clearState()` (plus
     `device.clearKeychain()` on iOS simulator when sign-in uses keychain; on a
     physical iPhone, `app.clearState()` is simulator-only, so reinstall with
-    `device.installApp(path, { reinstall: true })`).
+    `device.installApp(path, { reinstall: true })`). If the device provider
+    supplies a remote agent-device daemon, a path absolute on the runner can
+    name a build on that daemon.
   - **Fixture-owned server data:** create shared server records with a
     run-unique `randomUUID()` name in a `test.extend` fixture, capture the
     returned id from a 2xx response before asserting the exact status, and
@@ -223,6 +227,69 @@ Write every test so a failing title names what broke.
   `agent.waitFor` confirms preceding `agent.act` steps for the replay cache
   (`expect.poll` and plain-value `expect` confirm nothing).
 
+## Cases: what each requirement needs
+
+List the cases before writing tests: one happy path per requirement misses
+most regressions. For each sentence of the requirement, add every case below
+that applies, each as its own test with its own arrange steps.
+
+- **A limit it states:** the largest and the smallest allowed value, the
+  first value outside each end, and empty, whitespace-only, zero, and
+  negative input where a value is required.
+- **A rule that compares records** ("already exists", "at most N"): break it
+  with a record the test created, not only with seeded data.
+- **A row action:** keep the two-item minimum from "Act on the second item
+  shown" (unless the requirement is about position 1), adding a third row
+  where the list allows when both neighbors need checking. Repeat each row
+  action available in that view with each view control on that list
+  (filter, sort, search) switched on alone, acting on the second row shown
+  after the control hides or moves an earlier row.
+- **A reversible action** (tick, favorite, lock): one test does it, another
+  starts from the done state and undoes it.
+- **A sum, count, or progress line:** at least three counted items with
+  different values, plus one in an excluded state when the figure excludes
+  any.
+- **A view control** (filter, sort, search): for a filter or search, a list
+  where every item matches, one where none does, and a mixed one; for a
+  sort, create the records out of that order.
+- **A rejection** (a refused form, a failed sign-in): the message, and
+  that the state the refusal protects held, such as no record created or
+  changed, or protected content still gated. For each, add a test where a
+  valid try follows the rejected one.
+- **A state it says is kept or ended** (saved, signed out, removed): in its
+  own test, wait for confirmation, reload or reopen afresh, and check it
+  there; for a signed-out or removed state, also open the screen that
+  needed it.
+- **A fixed set** (the seeded items, the options of a select): compare the
+  whole rendered list (`toHaveText([...])` when order is promised, or
+  sorted copies when only membership is promised), and run one test per
+  member with `test.each` when each member has behavior to exercise (row
+  shape: see `Fixtures`), never only the first two.
+
+## Review: before the suite is done
+
+Reread every file as its reviewer and fix what you find.
+
+- **Setup written twice:** extract to a fixture or helper with typed
+  parameters, never `any` (per Structure).
+- **A CSS selector, test id, or `browser.evaluate` read** where a role,
+  label, or text locator and matcher can observe the state (keeping
+  `expect.poll` for computed CSS or DOM values no matcher reads): use the
+  accessible locator and matcher.
+- **An assertion another row could satisfy:** scope it to the named row or
+  card (`toHaveText`, `toBeChecked`, `toHaveCount(0)`, per Structure).
+- **A rejection checked by its message or a count alone:** verify the
+  protected state per Structure (list-form `toHaveText` when order is
+  promised, sorted copies when order can vary).
+- **A persisted change checked only on the screen that made it:** add a
+  reload or reopen test (per Structure).
+- **An opaque value the app assigns** (order number, generated id,
+  timestamp): read it from the screen rather than guessing a formula; when
+  the requirement specifies a calculation, assert the expected literal from
+  the inputs.
+- **A test that needs another to run first, or changes records another
+  test reads:** give it its own records (per Structure).
+
 ## Registration
 
 ```ts
@@ -261,10 +328,12 @@ from the spec's directory. Run that spec after adding or moving it and
 confirm the runner collects and executes the intended test.
 
 - **Destructure the first parameter.** A test body, a hook, and a fixture
-  function name what they use as `async ({ app, screen }) => {}` (a
-  `test.each` or `test.for` body takes its row first and the fixtures in
-  the parameter after it); `async (fixtures) => {}`, `async (_, use)`, and
-  a rest property are `COLLECTION_ERROR`. A fixture that needs nothing takes `({}, use)`.
+  function name what they use as `async ({ app, screen }) => {}`. For
+  `test.each`, array rows spread into leading arguments only when every row
+  is an array (otherwise each row arrives whole); `test.for` always passes
+  each row whole, and fixtures always come after the row arguments.
+  `async (fixtures) => {}`, `async (_, use)`, and a rest property are
+  `COLLECTION_ERROR`. A fixture that needs nothing takes `({}, use)`.
 - **Fixtures run on demand.** A test sets up the fixtures it, its hooks,
   and those fixtures name. One that exists for its side effect takes
   `[fn, { auto: true }]`. Naming a fixture no target provides fails at
@@ -294,7 +363,7 @@ model (else `MODEL_UNAVAILABLE`, topic `agent`); `request` for HTTP calls;
 `platform` (`web`, `ios`, `android`, or an engine's label); `services`, the
 values the config's services yield (topic `setup`); `browser` from
 `@e2e-dev/web`, `device` from `@e2e-dev/mobile`, `desktop` from
-`@e2e-dev/desktop`; `session` only in `test.setup`. `app` opens the app
+`@e2e-dev/desktop`, `electron` from `@e2e-dev/electron`; `session` only in `test.setup`. `app` opens the app
 (`open(path?)`, `back()`, `restart()`, `clearState()`), takes screenshots,
 and records video. Full reference: docs/fixtures.mdx, docs/reference/app.mdx,
 docs/reference/request.mdx.
@@ -349,8 +418,8 @@ docs/reference/screen.mdx.
 ## expect
 
 `expect(locator)` polls up to `assertionTimeout` (5 s) or `{ timeout }`;
-`.not` passes once the negation has held for 1 s. `expect(value)` is
-synchronous. `toHaveText` compares the whole normalized text,
+`.not` passes on the first read that satisfies the negation. `expect(value)`
+is synchronous. `toHaveText` compares the whole normalized text,
 `toContainText` a substring or RegExp. List forms:
 `toHaveText(['Alpha', 'Beta'])` needs exactly those matches in order;
 `toContainText(['Alpha', 'Beta'])` needs each entry in a distinct match, in
@@ -526,8 +595,11 @@ background: `waitForPopup(() => trigger)` makes it active and returns it.
   `screen` locator.
 
 Patterns use Playwright's glob grammar (`*` within one path segment, `**`
-across `/`); a relative one resolves against the base URL. Full reference:
-docs/reference/web.mdx, docs/browser.mdx.
+across `/`); a relative one resolves against the base URL. In strings that
+use glob syntax, e2e matches raw `"`, `<`, `>`, `` ` ``, `^`, `'`, and escaped `\{` and `\}`
+as the browser encodes them in paths, queries, and fragments. For example,
+a query apostrophe in an HTTP URL matches `%27`. Full reference:
+docs/reference/web.mdx.
 
 ## Habits
 

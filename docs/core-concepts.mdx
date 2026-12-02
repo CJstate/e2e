@@ -1,11 +1,13 @@
 ---
 title: Core concepts
-description: Goals, assertions, and locators, and how to structure and run tests with them.
+description: "Learn the three kinds of test steps in e2e (agent goals, AI assertions, and exact locators), when to use agentic or deterministic steps, and how to mix them in one test."
 "og:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
 "twitter:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
 ---
 
-A test mixes three kinds of steps:
+A test is built from three kinds of steps, and you choose how agentic it
+is. An agent works out a goal's interactions and judges an assertion, and a
+locator does exactly what you wrote.
 
 | Step | API | Calls a model? |
 | --- | --- | --- |
@@ -13,8 +15,26 @@ A test mixes three kinds of steps:
 | [Assertion](#assertions) | `agent.assert`, `agent.waitFor`, `agent.extract` | Yes |
 | [Locator](#locators) | `screen` and `expect` | No |
 
-If you use a [custom executor](/executors), `act` and `assert` don't need an
-LLM either.
+A test can be fully deterministic: written with locators only, it never
+calls a model and needs no API key. It can also be fully agentic, or mix
+both. Start with either and change one step at a time.
+
+A deterministic test, with no model call:
+
+```ts title="tests/add-todo.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('adds a todo', async ({ app, screen }) => {
+  await app.open('/todos');
+  await screen.getByLabel('New todo').fill('Buy milk');
+  await screen.getByRole('button', 'Add').tap();
+
+  await expect(screen.getByTestId('todo')).toHaveCount(1);
+  await expect(screen.getByText('Buy milk')).toBeVisible();
+});
+```
+
+The same app, with agent steps mixed in:
 
 ```ts title="tests/todos.e2e.ts"
 import { describe, test, expect } from 'e2e';
@@ -34,206 +54,134 @@ describe('todos', () => {
 });
 ```
 
-Each test checks one behavior with one goal: set up the starting state, act
-toward that goal, then assert the result.
-
-Name repeated locators and values with `const`, share setup with a hook or
-fixture, and use a small helper or [page object](/page-object-model) when
-several tests drive the same screen, keeping outcome checks visible in the
-test. Keep short, single-use instructions inline (or name long ones with a
-local `const`), and share recurring instructions in a TypeScript module with
-`params` for test data.
-
-Always `await` every `agent`, `screen`, and `expect.poll` call. If a test
-exits with a step still running, e2e fails it.
+Each test checks one behavior: set up the starting state, act toward one
+goal, then assert the result. Always `await` every `agent`, `screen`, and
+`expect.poll` call. If a test exits with a step still running, e2e fails it.
 
 ## Goals
 
 `agent.act` takes a natural-language instruction, performs the interactions
-needed to reach the goal, and throws if it can't. Use the field and button
-names shown on screen and specify the order when it matters (for example,
-filling shipping info, picking a delivery option, and placing the order).
-
-Start with one call for the behavior under test. Split at a meaningful
-transition when the next step needs a known state (such as the payment
-page of a long checkout), when a long flow risks `maxSteps` or
-`maxModelCalls` budgets, or when a middle failure needs its own step
-boundary. Explain why the split is needed and wait for the intermediate
-screen state before continuing. Each call has its own
-[budgets](/reference/agent#budgets) and can replay from its own recording.
-
-```ts title="Complete one checkout across two screens"
-test('places an order with a saved card', async ({ app, agent, screen }) => {
-  await app.open('/checkout');
-
-  // The saved card can load after the Payment heading appears.
-  await agent.act('Fill the Shipping address with {address}, then choose Continue to payment.', {
-    params: { address: '12 Market Street' },
-  });
-  await screen.getByRole('radio', 'Test card').waitFor();
-  await agent.act('Select the saved Test card and choose Place order.');
-
-  await expect(screen.getByText('Order confirmed')).toBeVisible();
-});
-```
-
-- **Wait after setup, assert at the end.** When setup uses `agent.act`, end
-  setup with a wait for the starting state, and check the final outcome in
-  the assert block. Any later passing wait or check confirms earlier goals
-  for the [replay cache](/cache#when-a-recording-is-written).
-- **Match the UI's wording.** Use the labels and terms that actually appear
-  on screen.
-- **Pass data in `params`.** For passwords or tokens, pass a `Secret` handle
-  so the model never sees the plaintext value. See
-  [Authentication](/authentication).
-- **Wrap dynamic values in `unique()`.** Timestamps or fresh emails change on
-  every run; wrapping them lets the [cache still replay](/cache#what-must-match):
+needed to reach the goal, and throws if it can't. You describe what the user
+wants, such as applying a discount code, and the agent works out which
+controls to use:
 
 ```ts
-import { unique } from 'e2e';
-
-const email = `ada+${Date.now()}@example.test`;
-await agent.act('sign up with email {email}', { params: { email: unique(email) } });
+await app.open('/checkout');
+await agent.act('apply the discount code SUMMER');
 ```
 
-`agent.act` automatically grabs screenshots when the text tree isn't enough,
-and on supported engines it can tap or type by coordinates. If a goal fails,
-tighten the instruction or move shared domain terminology into the agent's
-[`context`](/agents).
+Use a goal when UI changes keep forcing you to update selectors, or when a
+flow takes many interactions but is easy to describe in plain English, such
+as filling out and submitting a form. Move a button or redesign the form,
+and the agent still carries out the intention with what's on screen. Goals
+also let you monitor staging or production with real data, without seeding
+it. Use a test account there, since the model sees what's on screen. See
+[Security](/security).
+
+Once a later check in the test passes, e2e records the actions and
+[replays them](/cache) on the next run with no model call. When the UI
+changes and a recording no longer matches, the agent
+[steps in to adapt](/self-healing).
+
+Start with one call for the behavior under test, and use the names shown on
+screen. When the next step needs a known state,
+[split the flow](/agent-steps#split-a-long-flow-into-goals).
+Pass test data in `params`: a [`Secret`](/authentication) keeps a password
+away from the model, and [`unique()`](/cache#what-must-match) lets a value
+that changes on every run still replay.
 
 ## Assertions
 
-Agent assertions inspect the current screen independently. The model sees
-your statement, a redacted snapshot of the screen, the current URL or
-location, and the agent's `context`, not earlier steps or `agent.act`
-summaries.
+An agent assertion judges the current screen on its own. The model doesn't
+see earlier steps or `agent.act` summaries.
 
 - **`agent.assert`** checks the screen right now and fails if the statement
   is false or there isn't enough evidence.
-- **`agent.waitFor`** waits until a condition becomes true, calling the model
-  only when the screen or location changes.
-- **`agent.extract`** pulls structured data from the screen into any
-  [Standard Schema](https://standardschema.dev) type like Zod.
+- **`agent.waitFor`** waits until a condition becomes true.
+- **`agent.extract`** reads structured data from the screen into a schema,
+  such as a Zod object.
+
+Use one when several wordings or layouts would satisfy the same
+requirement, such as a validation message that explains the problem
+without matching one exact sentence:
 
 ```ts
-import { expect } from 'e2e';
-import { z } from 'zod';
-
-await agent.assert('the dashboard shows a trial badge');
-await agent.waitFor('a download link appears', { timeout: 120_000 });
-await agent.assert('the chart trends upward', { vision: true });
-
-const data = await agent.extract('every todo title', {
-  schema: z.object({ titles: z.array(z.string()) }),
-});
-expect(data.titles).toContain('Buy milk');
+await agent.assert('the error message explains that an email address is required');
 ```
 
-When checking text generated by the model, assert on meaning rather than
-exact wording. When exact wording matters, use a [locator](#locators).
-
-For visual checks like charts or layout alignment, pass `vision: true` (or
-`vision: 'only'` to judge the screenshot alone). Keep in mind that images add
-input tokens. See [vision options](/reference/agent#vision).
+Assert on meaning, and use a [locator](#locators) when exact wording
+matters. For a chart or a layout, pass
+[`vision: true`](/reference/agent#vision). [How agent steps work](/agent-steps)
+covers what the model sees and what a step costs.
 
 ## Locators
 
-Locators target known controls directly with no model call. Use them whenever
-you know the exact interaction or value you want to check.
+Locators target known controls directly with no model call. Use `screen` and
+`expect` when you know the exact interaction or the exact value to check:
 
 ```ts
-// Role and name first, label second, test ID last.
-await screen.getByRole('button', 'Sign in').tap();
-await screen.getByLabel('Email').fill('ada@example.test');
-
-// Scope into a row.
-const row = screen.getByRole('listitem').filter({ hasText: 'Design review' });
-await row.getByRole('button', 'Archive').tap();
-
-// Gestures and coordinates.
-await screen.swipe({ direction: 'up' });
-await screen.getByRole('image', 'Seat map').tap({ position: { x: 120, y: 48 } });
-
-// Assertions retry until they pass or time out.
-await expect(screen.getByRole('status')).toHaveText('2 remaining');
+await screen.getByLabel('Discount code').fill('SUMMER');
+await screen.getByRole('button', 'Apply').tap();
+await expect(screen.getByRole('status')).toHaveText('10% off');
 ```
 
-- Single-element actions and assertions fail if a locator matches more than
-  one control. Narrow it with `.filter()`, `.first()`, or `.nth()`.
-- Direct reads like `textContent()` wait for the element to appear, then read
-  it once without retrying for a specific value.
+Use locators for mechanics that are themselves under test, such as an empty
+submission, a keyboard shortcut, or a drag offset, for sign-in setup tests,
+and for projects that run without a model. Use `expect` when the result is
+an exact value, count, or state, or when a message must use specific
+wording.
 
-See the [screen reference](/reference/screen) and the
-[expect reference](/reference/expect#locator-matchers). For routes, cookies,
-dialogs, and downloads, see [Working with the browser](/browser).
+Query by role and name first, label second, test ID last, so the test
+refers to controls the user recognizes. An action or assertion on one
+element fails when the locator matches several, so narrow it with
+`.filter()`, `.first()`, or `.nth()`. `expect` retries until it passes or
+times out. See the [screen reference](/reference/screen) and the
+[expect reference](/reference/expect#locator-matchers), and the
+[web reference](/reference/web) for routes, cookies, dialogs, and downloads.
+
+## Combine them
+
+Choose actions and assertions independently. Let the agent find its way
+through a changing UI, then check an exact value with `expect`:
+
+```ts
+await agent.act('apply the discount code SUMMER');
+await expect(screen.getByRole('status')).toHaveText('10% off');
+```
+
+Or fill and submit a form with locators, then use `agent.assert` to check
+that its validation message explains the problem.
+
+- **A goal adapts to what you wrote.** A vague instruction can allow a
+  result you didn't intend. If a specific path matters, name it in the goal
+  or use locators for those actions. An `expect` after `agent.act` catches a
+  goal that passed the wrong way.
+- **Model calls add latency, cost, and occasional mistakes.** The
+  [replay cache](/cache) removes most of that for `agent.act`, while agent
+  assertions always run live.
 
 ## Organize tests
 
-```ts
-import { beforeEach, describe, test } from 'e2e';
-
-describe('billing', { tags: ['billing'] }, () => {
-  beforeEach(async ({ app }) => { await app.open('/billing'); });
-
-  test('upgrades', { retries: 2, timeout: 60_000 }, async ({ agent }) => {
-    await agent.act('upgrade to Pro');
-  });
-});
-
-test('needs two organizations', async ({ app }) => {
-  test.skip((await countOrganizations()) < 2, 'nothing to switch to');
-  await app.open('/organizations');
-});
-```
+Group tests with `describe`, and set `tags`, `retries`, or `timeout` on a
+group or a test. The [test reference](/reference/test) shows all options.
 
 - **Start near the screen you're testing.** Each test runs in its own
-  attempt, so skip repetitive navigation by creating data in fixtures,
-  restoring a [saved session](/authentication), opening a direct URL, or
-  using a mobile [deep link](/mobile#the-device-fixture). (Browsers start a
-  fresh context per attempt; mobile devices keep app state until you call
-  `app.open()` or `app.clearState()`.)
-- **Skip conditionally** with `test.skip(condition, reason)`.
-- **Chain dependent tests** with `{ serial: true }` on a `describe` block so
-  they run in order on one worker and retry together.
-- **Share setup and cleanup** with `test.extend`. See
-  [Writing fixtures](/fixtures).
-- **Get typed platform fixtures** by importing `test` from `@e2e-dev/web`,
-  `@e2e-dev/mobile`, or `@e2e-dev/desktop` for `browser`, `device`, or
-  `desktop`.
-
-The [test reference](/reference/test) shows all options.
-
-## Run one test
-
-<CodeGroup>
-```bash npm
-npx e2e run tests/signup.e2e.ts:12   # the test at line 12
-npx e2e run --grep checkout          # tests with a matching title
-npx e2e run --target web             # one target
-```
-
-```bash pnpm
-pnpm exec e2e run tests/signup.e2e.ts:12   # the test at line 12
-pnpm exec e2e run --grep checkout          # tests with a matching title
-pnpm exec e2e run --target web             # one target
-```
-
-```bash bun
-bunx e2e run tests/signup.e2e.ts:12   # the test at line 12
-bunx e2e run --grep checkout          # tests with a matching title
-bunx e2e run --target web             # one target
-```
-</CodeGroup>
-
-The [CLI reference](/reference/cli#e2e-run) shows all flags.
+  attempt, so create data in a [fixture](/fixtures), restore a
+  [saved session](/authentication), open a direct URL, or use a mobile
+  [deep link](/mobile#the-device-fixture).
+- **Share what repeats.** Use a `const` for a repeated locator, a hook or
+  fixture for setup, and a [page object](/page-object-model) for a screen
+  that several tests drive.
+- **Chain dependent tests** with [`{ serial: true }`](/reference/test#serial)
+  on a `describe`. They run in order on one worker and retry together.
 
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Caching" icon="box-archive" href="/cache">
-    Replay passed goals with no model calls.
-  </Card>
   <Card title="How agent steps work" icon="list-check" href="/agent-steps">
     Verdicts, exit codes, and what the model sees.
+  </Card>
+  <Card title="Self-healing tests" icon="bandage" href="/self-healing">
+    See how an agent recovers when a recorded flow changes.
   </Card>
 </CardGroup>

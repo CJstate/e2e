@@ -68,6 +68,8 @@ config imports that `package.json` lacks, unless `package.json` declares
 another `e2e` than the one running init (then run the project's own
 `e2e init` after installing). Re-run after upgrading to refresh the skill
 and MCP entries; it keeps the MCP server's environment and client settings.
+`init` can restore a missing `SKILL.md` in an existing copy when pnpm links
+the skill in another directory.
 Codex reads `.codex/config.toml` only in trusted projects; start a new
 session after installing dependencies.
 
@@ -91,7 +93,7 @@ package. Use API keys in CI.
 
 - There is no implicit default model. Without one, the first test that
   takes the built-in agent's `agent` fixture stops the run with one `MODEL_UNAVAILABLE` (exit 2); a
-  model-less custom executor fails only `waitFor` and `extract` this way; tests with no `agent.*`
+  model-less custom executor fails only `waitFor` and `extract` this way, and not when it answers them itself as `@e2e-dev/acp` does; tests with no `agent.*`
   steps need no model.
 - A model GitHub Copilot does not serve to the account (common on Copilot
   Free, which

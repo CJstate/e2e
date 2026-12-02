@@ -1,0 +1,448 @@
+---
+title: Electron
+description: "Faça testes end-to-end de um app Electron com @e2e-dev/electron."
+---
+
+`@e2e-dev/electron` inicia o seu app Electron e controla as janelas dele. Os
+testes usam as mesmas APIs `agent`, `screen` e `expect` de todas as outras
+plataformas.
+
+<Warning>
+  **O suporte a Electron é experimental.** A API e o comportamento podem mudar
+  em qualquer release, inclusive em uma release de patch. Fixe
+  `@e2e-dev/electron` em uma versão exata e leia as
+  [notas de release](https://github.com/e2e-inc/e2e/releases) antes de atualizar.
+</Warning>
+
+## Configuração
+
+Instale o runner, a engine e o Electron:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev e2e @e2e-dev/electron electron
+```
+
+```bash pnpm
+pnpm add --save-dev e2e @e2e-dev/electron electron
+```
+
+```bash bun
+bun add --dev e2e @e2e-dev/electron electron
+```
+</CodeGroup>
+
+Em um projeto ainda sem configuração do e2e, `npx e2e init --yes --engine electron`
+escreve a configuração e um teste de exemplo para você.
+`npx e2e init my-app --example with-electron` cria, em vez disso, um projeto novo
+a partir do
+[exemplo do Electron](https://github.com/e2e-inc/e2e/tree/main/examples/with-electron).
+
+A engine inicia o pacote `electron` instalado no seu projeto. Rode
+`npx e2e doctor` para verificar sua configuração.
+
+## Aponte para o seu app
+
+Defina `app.appPath` como o diretório ou o script principal do seu app. Toda
+inicialização recebe as flags de `app.launchArguments`.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { electron } from '@e2e-dev/electron';
+
+export default {
+  targets: [
+    {
+      name: 'electron',
+      engine: electron(),
+      app: { appPath: '.', launchArguments: ['--no-update-check'] },
+    },
+  ],
+  credentials: {
+    ada: { username: 'ada', password: process.env.ADA_PASSWORD ?? '' },
+  },
+} satisfies E2EConfig;
+```
+
+O bloco `credentials` define o usuário de teste que o teste de login abaixo
+usa. Veja [Credenciais](/authentication#credentials).
+
+O app não herda o ambiente do runner, então chaves de modelo e tokens de CI
+ficam fora dele. Passe o que o seu app precisar com `electron({ env })`. A
+referência lista cada [opção](/reference/electron#options), as
+[variáveis com que o app é iniciado](/reference/electron#environment) e as
+[flags que a engine adiciona](/reference/electron#launch-arguments).
+
+## Escreva um teste
+
+Importe `test` de `@e2e-dev/electron`. `app.open()` inicia o app e espera uma
+janela carregar. Todo teste começa com um diretório de dados do usuário vazio
+e encerra o app quando termina. Chame `app.restart()` para reiniciar o app com
+os mesmos dados, ou `app.clearState()` para reiniciá-lo sem dados.
+
+```ts title="tests/sign-in.e2e.ts"
+import { test } from '@e2e-dev/electron';
+import { credentials, expect } from 'e2e';
+
+test('signs in and opens settings', async ({ app, screen, electron }) => {
+  const ada = credentials.user('ada');
+  await app.open();
+  await screen.getByRole('textbox', 'Username').fill(ada.username);
+  await screen.getByRole('textbox', 'Password').fill(ada.password);
+  await screen.getByRole('button', 'Sign in').tap();
+  await expect(screen.getByTestId('status')).toContainText('Signed in as ada');
+
+  await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
+  await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
+
+  const userData = await electron.evaluate(({ app: main }) => main.getPath('userData'));
+  expect(userData).toContain('e2e-electron-');
+});
+```
+
+## A fixture electron
+
+A fixture `electron` controla o próprio app: a inicialização, as janelas, o
+processo principal, as teclas, os diálogos e os downloads. As seções abaixo
+mostram cada um. A
+[referência da engine Electron](/reference/electron#the-electron-fixture) lista
+cada membro com seus parâmetros, padrões e erros.
+
+## Inicie com argumentos por teste
+
+`electron.launch()` inicia o app como `app.open()` faz, e acrescenta
+argumentos e variáveis de ambiente deste teste aos do alvo. `cwd` define o
+diretório em que o processo começa. `app.open()`, `app.restart()` e
+`app.clearState()` mantêm esses valores até o fim do teste. Outra chamada a
+`launch()` substitui os valores.
+
+`electron.userDataDir` já existe antes de o app ser iniciado, então um teste
+pode colocar dados nele antes:
+
+```ts
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+test('opens on saved settings', async ({ electron, screen }) => {
+  writeFileSync(path.join(electron.userDataDir, 'settings.json'), '{"theme":"dark"}');
+  await electron.launch({
+    launchArguments: ['--skip-onboarding'],
+    env: { APP_DATA_PATH: electron.userDataDir },
+  });
+  await expect(screen.getByRole('heading', 'Projects')).toBeVisible();
+});
+```
+
+Para iniciar o app assim em todos os testes, chame `electron.launch()` a partir
+de uma [fixture](/fixtures).
+
+## Trabalhe com várias janelas
+
+As janelas funcionam como [abas em um teste de navegador](/reference/web#tabs).
+`screen` lê uma única janela ativa, começando pela primeira que carrega. Uma
+janela que o app abre não se torna ativa sozinha: `electron.waitForWindow()`
+roda o passo que abre a janela e torna essa janela ativa. Quando a janela ativa
+fecha, a janela que a abriu volta a ficar ativa, ou então a que estava ativa
+antes dela.
+
+```ts
+const settings = await electron.waitForWindow(() =>
+  screen.getByRole('button', 'Open settings').tap(),
+);
+await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
+
+const [main] = electron.windows();
+await main.activate();
+await settings.close();
+```
+
+Para uma janela que o app abre sozinho, como a janela principal depois de uma
+tela de abertura, encontre essa janela com `electron.window()`:
+
+```ts
+const main = await electron.window({ title: 'My App' });
+await main.activate();
+```
+
+`title` e `url` aceitam uma string exata ou um `RegExp`. O agente vê as
+janelas como abas e alterna entre elas por conta própria. Veja
+[Janelas e a janela ativa](/reference/electron#windows-and-the-active-window)
+para todos os métodos de janela, incluindo
+[`evaluate()`](#run-code-in-a-window).
+
+## Rode código no processo principal
+
+Use `electron.evaluate()` para APIs do processo principal que uma janela não
+alcança, como acionar um item de menu ou substituir um diálogo nativo por um
+stub:
+
+```ts
+// Trigger a menu item
+await electron.evaluate(({ Menu }) => {
+  Menu.getApplicationMenu()?.getMenuItemById('open-settings')?.click();
+});
+
+// Stub a native file dialog
+await electron.evaluate(({ dialog }, filePath) => {
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+}, '/tmp/report.csv');
+```
+
+`fn` é enviada como texto, então não pode capturar variáveis do teste: passe
+valores como `arg` (somente JSON simples; segredos são recusados) e retorne
+dados simples. `require` não está no escopo dentro de `fn`; use o argumento
+`electron` ou `process.getBuiltinModule('node:fs')`.
+
+## Rode código em uma janela
+
+`window.evaluate()` roda uma função na página da janela, onde ficam as
+variáveis globais do próprio app. O método segue as mesmas regras de
+`electron.evaluate()`: `fn` é enviada como texto, e `arg` e o resultado são
+JSON simples.
+
+```ts
+const window = electron.activeWindow();
+const theme = await window.evaluate((key) => localStorage.getItem(key), 'theme');
+await window.reload();
+```
+
+## Espere e faça asserções sobre a janela
+
+`expect(electron)` faz asserções sobre a janela ativa e tenta novamente até o
+tempo limite de asserção, como [`expect(browser)`](/reference/expect) faz na
+web:
+
+```ts
+await expect(electron).toHaveURL(/\/settings$/);
+await expect(electron).toHaveTitle('Settings');
+await expect(electron).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
+await expect(electron).not.toHaveTitle('Sign in');
+```
+
+- `toHaveURL` e `waitForURL` aceitam uma URL absoluta ou um `RegExp`. Um app
+  Electron não tem URL base, então uma string sem esquema, como
+  `'settings.html'` ou `'**/settings'`, é recusada com `INVALID_ARGUMENT`. Uma
+  string nunca é um glob: use um `RegExp` para um padrão.
+- `toHaveClass` recebe o localizador primeiro. Uma string é a lista inteira de
+  classes. Um elemento sem atributo `class` não corresponde a nenhuma string,
+  nem mesmo a `''`.
+- Todo matcher aceita `{ timeout }`, e `toHaveURL` também aceita
+  `{ ignoreCase }`.
+
+`electron.waitForURL()` roda a mesma espera como um passo próprio:
+
+```ts
+await electron.waitForURL(/\/workspace\/[^/]+\/debug$/);
+```
+
+Para qualquer outra condição da página, como um estilo computado, faça polling
+de [`window.evaluate()`](#run-code-in-a-window) com
+[`expect.poll`](/reference/expect#polling-a-value).
+
+## Teclado e mouse
+
+`electron.keyboard` e `electron.mouse` enviam entrada para a janela ativa,
+onde quer que estejam o foco e o ponteiro dessa janela. Prefira
+`locator.press()` e `locator.fill()` quando houver um elemento a nomear.
+
+```ts
+await electron.keyboard.press('Escape');
+await electron.keyboard.press('ControlOrMeta+P');
+await electron.keyboard.type('hello', { delay: 20 });
+await electron.mouse.move(0, 0);
+```
+
+- `keyboard` tem `press`, `down`, `up`, `type` e `insertText`. `mouse` tem
+  `move`, `down`, `up` e `wheel`. Veja
+  [`keyboard`](/reference/electron#keyboard) e
+  [`mouse`](/reference/electron#mouse).
+- Um atalho que a página trata funciona. Um acelerador de menu não funciona:
+  veja [Limites](#limits).
+- `type` nunca aceita um segredo. Preencha um segredo com `locator.fill()`.
+
+## Trate diálogos de alert e confirm
+
+`electron.onDialog()` responde aos diálogos que o app abre a partir daí, do
+mesmo jeito que [`browser.onDialog()`](/reference/web#ondialog) faz na web.
+Passe `'accept'`, `'dismiss'` ou uma função, e chame a função que o método
+retorna para deixar de responder:
+
+```ts
+const off = await electron.onDialog('accept');
+await screen.getByRole('button', 'Delete').tap();
+await off();
+
+await electron.onDialog(async (dialog) => {
+  expect(dialog.message).toBe('Discard changes?');
+  await dialog.dismiss();
+});
+```
+
+Um handler em forma de função precisa chamar `accept()` ou `dismiss()`. Um
+diálogo que nenhum handler trata é dispensado (`confirm()` retorna `false`) e
+faz o próximo passo do teste falhar, ou o próprio teste, quando o diálogo foi
+aberto pelo último passo.
+
+## Faça upload de arquivos
+
+`setInputFiles` anexa arquivos por caminho, relativo à raiz do projeto, ou
+direto da memória. Chame o método em um `<input>` de arquivo ou em um botão
+que abre um diálogo de escolha de arquivos, e passe `[]` para limpar um campo:
+
+```ts
+await screen.getByTestId('attachment').setInputFiles('fixtures/report.csv');
+await screen.getByRole('button', 'Choose file').setInputFiles('fixtures/report.csv');
+await screen.getByTestId('attachment').setInputFiles({
+  name: 'note.txt',
+  mimeType: 'text/plain',
+  buffer: Buffer.from('written in the test'),
+});
+await screen.getByTestId('attachment').setInputFiles([]);
+```
+
+## Downloads
+
+`electron.waitForDownload()` roda o passo que inicia um download e espera o
+arquivo. O arquivo é copiado para os artefatos do teste:
+
+```ts
+const file = await electron.waitForDownload(() => screen.getByRole('link', 'Export').tap());
+expect(file.suggestedFilename).toBe('report.csv');
+// file.absolutePath is the saved file
+```
+
+Os downloads vão para dentro do diretório de dados do usuário do teste, não
+para a sua própria pasta Downloads, a menos que o app escolha o caminho por
+conta própria ou que o download comece antes de a primeira janela do app
+carregar. Um nome já usado ali recebe um número, como `note (1).txt`
+([detalhes](/reference/electron#waitfordownload)).
+
+## Grave vídeo
+
+Rode com `--video on`, ou defina `video` na configuração, para gravar todos os
+testes. O vídeo acompanha a janela que `screen` lê, inclusive depois de
+`app.restart()`, e é salvo como um único `.webm` junto com os resultados do
+teste. Para gravar só parte de um teste, chame `app.startRecording()` e
+`app.stopRecording()`.
+
+A codificação precisa do ffmpeg: a engine encontra um ou baixa o ffmpeg na
+primeira gravação. Defina `E2E_FFMPEG_PATH` para usar o seu próprio.
+
+## Teste um app empacotado
+
+Para testar um build empacotado, aponte `executablePath` para o binário (não
+para o diretório `.app` no macOS) e omita `app.appPath`:
+
+```ts title="e2e.config.ts"
+{
+  name: 'electron-packaged',
+  engine: electron({
+    executablePath: 'dist/mac/MyApp.app/Contents/MacOS/MyApp',
+  }),
+}
+```
+
+No Windows, aponte para o `.exe` do app, não para a pasta do app nem para um
+atalho:
+
+```ts title="e2e.config.ts"
+{
+  name: 'electron-packaged',
+  engine: electron({
+    executablePath: 'dist/win-unpacked/MyApp.exe',
+  }),
+}
+```
+
+Um app instalado por um instalador Squirrel (`electron-winstaller`, o padrão
+do Electron Forge) mantém um inicializador de mesmo nome ao lado das pastas
+`app-<version>`. Aponte para o `.exe` dentro da pasta da versão.
+
+- Se o build desativar o fuse `EnableNodeCliInspectArguments`, `screen`,
+  `expect` e o agente continuam funcionando, mas `electron.evaluate()` e
+  `electron.waitForDownload()` falham e `electron.window({ title })` só
+  corresponde a títulos de documento. No Windows e no Linux, a captura de tela
+  de uma janela que o app escondeu com `hide()` também estoura o tempo limite, e
+  a gravação dessa janela não tem quadros.
+- No macOS, um build sem assinatura que lê o keychain (`safeStorage`) pode
+  travar em um prompt do sistema. Adicione `--use-mock-keychain` a
+  `app.launchArguments`.
+
+## Rode na CI no Linux
+
+O Electron precisa de um servidor gráfico para abrir janelas. Na CI no Linux,
+rode o e2e com `xvfb-run`:
+
+<CodeGroup>
+```bash npm
+xvfb-run --auto-servernum npx e2e run
+```
+
+```bash pnpm
+xvfb-run --auto-servernum pnpm exec e2e run
+```
+
+```bash bun
+xvfb-run --auto-servernum bunx e2e run
+```
+</CodeGroup>
+
+A engine adiciona `--no-sandbox` automaticamente no Linux.
+
+## O que muda em relação à web
+
+| Área | No Electron |
+| --- | --- |
+| Encontrar elementos | Um elemento dentro de uma subárvore `inert`, como a página atrás de um modal, não tem papel nem rótulo: `getByRole` e `getByLabel` não encontram esse elemento. `getByText`, `getByTestId` e `electron.locator()` encontram, e uma ação nesse elemento, como `tap()` ou `fill()`, falha com `it is inert` |
+| Argumentos de inicialização | A engine adiciona [flags próprias](/reference/electron#launch-arguments), como `--inspect=0` e `--user-data-dir=...`. Parsers de argumentos estritos precisam aceitar essas flags |
+| Workers paralelos | Cada teste recebe o próprio diretório de dados do usuário, então os testes rodam em paralelo. Se o seu app redefine esse diretório com `app.setPath('userData', ...)`, defina `workers: 1` |
+| Área de transferência | O app usa a área de transferência do seu sistema operacional, então o que um teste copia substitui o que você copiou. Defina `workers: 1` para testes de área de transferência |
+| Tema e idioma | `prefers-color-scheme` segue `nativeTheme` e o sistema operacional. Os textos da UI do Chromium seguem o idioma do sistema operacional; adicione `--lang=en-US` a `app.launchArguments` para fixar o inglês |
+| Toque longo | Segura por 800 ms por padrão, em vez dos 500 ms da web |
+| Seletores CSS | `electron.locator()` busca no documento da janela e nos shadow roots abertos, uma raiz por vez, e nunca entra em frames |
+| Renderers que caíram | Uma janela cujo renderer caiu faz as leituras falharem até você recarregar essa janela com `electron.evaluate()` ou reiniciar o app |
+
+[Comportamento no Electron](/reference/electron#behavior-on-electron) tem a
+lista completa.
+
+## Segurança
+
+O app roda em um ambiente isolado, os campos de senha nunca são lidos e
+aparecem pintados de preto nas capturas de tela, e uma janela que sai do
+diretório do seu app para outro arquivo local não é observada nem capturada.
+Durante cada teste, o processo principal escuta em uma porta de loopback sem
+autenticação para `electron.evaluate()`. Veja
+[Segurança](/reference/electron#security) para os detalhes.
+
+## Limites
+
+### Não disponível no Electron
+
+- **`prompt()`:** o Electron não implementa `window.prompt()`, e a chamada
+  lança um erro na página.
+- **Modo headless:** o Electron sempre abre janelas, a menos que o seu app as
+  esconda, e `--headed` não tem efeito. Use `xvfb-run` na CI no Linux.
+- **Aceleradores de menu:** os eventos de teclado vão direto para a página,
+  então os atalhos de menu e `before-input-event` não recebem esses eventos.
+  Acione itens de menu com `electron.evaluate()`.
+
+### Ainda não suportado
+
+- Conteúdo dentro de um `iframe` ou `webview` (a página convidada de um `webview` é listada como uma janela, então `electron.window()` alcança essa página)
+- Rotas e cookies (use `session.defaultSession` em `electron.evaluate()` em vez disso)
+- Salvar e restaurar sessões
+- Ler o console do app a partir de um teste
+
+## Próximos passos
+
+<CardGroup cols={2}>
+  <Card title="Referência da engine Electron" icon="book" href="/reference/electron">
+    Cada opção e cada membro da fixture `electron`, com padrões e erros.
+  </Card>
+  <Card title="Passos do agente" icon="robot" href="/agent-steps">
+    Deixe o agente preencher um formulário ou verificar a tela.
+  </Card>
+  <Card title="Engines" icon="gears" href="/engines">
+    Escreva uma engine própria.
+  </Card>
+</CardGroup>

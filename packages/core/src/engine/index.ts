@@ -35,12 +35,12 @@ export type { EngineFinishInfo, EnginePrepareInfo, EnginePrepareResult } from '.
 // semantic tree, URL matching, assertion polling, option-bag validation, the
 // JSON-value rules for data a fixture returns, and the unknown-key check
 // config options get.
-export { ConfigurationError, InfrastructureError, TestError } from '../internal/errors.ts';
+export { ConfigurationError, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
 export { rejectUnknownKeys, rejectUnknownOptions } from '../internal/options.ts';
 export { appleUserDefaults, checkLaunchArguments } from '../internal/launch-arguments.ts';
 export { validateJsonValue, type JsonValueRules } from '../internal/json-value.ts';
 export { describePattern, matchesText, toTextPattern } from '../internal/text.ts';
-export { resolveExpression, type ResolveExpressionOptions } from './resolve.ts';
+export { expressionSelectors, resolveExpression, shownText, type ResolveExpressionOptions } from './resolve.ts';
 export type { TextMatch } from '../types.ts';
 export { raceAbort } from './timing.ts';
 export { isProviderRecording, stopProviderRecording } from './recording.ts';
@@ -51,7 +51,8 @@ export type {
   ProviderRecordingStopContext,
   ProviderRecordingTarget,
 } from './recording.ts';
-export { Deadline, pollCondition, stepTimeout, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
+export { Deadline, pollCondition, ReadWindow, sleep, stepTimeout, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
+export { readPngSize } from './png.ts';
 export { isRefusedLinkScheme, sameSite, siteOf, urlMatches } from '../internal/urls.ts';
 export { obj, type WithoutUndefined } from '../internal/objects.ts';
 import type { AppPermissionState, Expectable, LaunchArgumentValues, Locator, Screen, Secret } from '../types.ts';
@@ -887,7 +888,7 @@ export interface Engine {
    * checked every field's shape.
    */
   validateApp?(app: EngineAppDeclaration, info: EngineAppCheckInfo): void;
-  /** Steering hooks: open, back, restart, reset. */
+  /** Steering hooks: open, openLink, back, resize, switchTab, closeTab, restart, reset. */
   readonly session?: EngineSession;
   /**
    * Once per run and target, in the runner process, before any worker starts
