@@ -1,5 +1,6 @@
 /** Which annotations a report shows for a test, and how a line names one. */
 
+import type { SerialAttemptRecord, SerialMemberRecord } from '@e2e-dev/core/lib/run/records';
 import type { TestAnnotation } from '@e2e-dev/core/lib/types';
 
 export interface Annotated {
@@ -12,6 +13,18 @@ export interface Annotated {
  */
 export function shownAnnotations(ran: Annotated | undefined, declared: readonly TestAnnotation[] | undefined): readonly TestAnnotation[] {
   return ran === undefined ? (declared ?? []) : (ran.annotations ?? []);
+}
+
+/**
+ * The serial member record of `testId` that holds the verdict: from the last
+ * group attempt that reached its members, so a retry cut before them does not
+ * hide what an earlier attempt's member pushed.
+ */
+export function serialVerdictMember(attempts: readonly SerialAttemptRecord[], testId: string): SerialMemberRecord | undefined {
+  return attempts
+    .filter((attempt) => !attempt.cutRetry)
+    .flatMap((attempt) => attempt.members.filter((member) => member.testId === testId))
+    .at(-1);
 }
 
 const asIs = (text: string): string => text;

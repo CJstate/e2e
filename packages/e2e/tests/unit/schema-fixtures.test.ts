@@ -43,6 +43,7 @@ describe.each(schemas)('%s schema', (name) => {
           expect.objectContaining({ keyword: 'minimum', instancePath: expect.stringMatching(/\/steps\/\d+\/parent$/) }),
           expect.objectContaining({ instancePath: '/run/results/0/annotations/0/type', keyword: 'minLength' }),
           expect.objectContaining({ instancePath: '/run/results/0/annotations/0', keyword: 'additionalProperties' }),
+          expect.objectContaining({ instancePath: '/run/results/0/annotations/1/type', keyword: 'pattern' }),
         ]),
       );
     }

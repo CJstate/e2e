@@ -1140,9 +1140,9 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    * take an array row's items in order (any other row is the one item). `%#`
    * is the row index, `%$` the row number, `%%` a percent sign. When every
    * row is an array, each row is spread into the body's arguments; otherwise
-   * every row is the first one. The fixtures come last:
+   * every row is the first one. The fixtures come next, then `TestInfo`:
    *
-   *   test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { app }) => {});
+   *   test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { app }, testInfo) => {});
    *   test.each([[1, 2, 3]])('%i + %i = %i', async (a, b, sum, { app }) => {});
    *
    * Rows must be a non-empty array. Two rows that format to the same title

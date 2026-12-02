@@ -8,6 +8,7 @@ import { describeValue } from '@e2e-dev/core/lib/config/validate';
 import { CollectionError } from '@e2e-dev/core/lib/internal/errors';
 import { validateTitle } from '@e2e-dev/core/lib/internal/ids';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
+import { redactProviderKeys, registerProviderKeys } from '@e2e-dev/core/lib/run/secrecy';
 import { registrarModuleSlot } from '../internal/registrar-modules.ts';
 import { markRunningTestExpectedToFail } from '@e2e-dev/core/lib/internal/expected-failure';
 import { setRunningTestTimeout, slowRunningTest } from '@e2e-dev/core/lib/internal/test-timeout';
@@ -211,6 +212,15 @@ class Collector {
     return title;
   }
 
+  /**
+   * Annotations are not part of a test's id, so unlike a title they also hide
+   * the provider keys: a test that never runs reports them as collected.
+   */
+  private redactAnnotation(text: string): string {
+    registerProviderKeys(process.env);
+    return redactProviderKeys(this.redactTitle(text));
+  }
+
   private assertOpen(api: string): void {
     if (this.closed) {
       throw new CollectionError(
@@ -278,7 +288,7 @@ class Collector {
       options,
       sessions,
       tags: declaredTags(chain, options),
-      annotations: declaredAnnotations(chain, options, this.redactTitle),
+      annotations: declaredAnnotations(chain, options, (text) => this.redactAnnotation(text)),
       fn,
       names: fixtureNames(namedBy?.fn ?? fn, describeUser({ kind, titlePath }), source, namedBy?.position),
       fixtures,

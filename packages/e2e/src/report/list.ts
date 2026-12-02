@@ -15,9 +15,9 @@ import { resultId } from '@e2e-dev/core/lib/internal/ids';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import type { RunEventFact, RunEventOf, RunEventResult, SetupStep } from '../run/events.ts';
 import type { AppLogRecord, StepRecord } from '@e2e-dev/core/lib/run/steps';
-import { cleanupErrorsOf, expectedFailureOf, failureBeforeSkip, memberRan, verdictAttempt, type ArtifactRecord, type AttemptRecord, type AttemptStatus, type FailureEvidence, type ResultStatus, type SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import { cleanupErrorsOf, expectedFailureOf, failureBeforeSkip, verdictAttempt, type ArtifactRecord, type AttemptRecord, type AttemptStatus, type FailureEvidence, type ResultStatus, type SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
 import type { Reporter, ReporterSummary } from '../run-types.ts';
-import { annotationLabel, shownAnnotations, type Annotated } from './annotations.ts';
+import { annotationLabel, serialVerdictMember, shownAnnotations, type Annotated } from './annotations.ts';
 import { builtin } from './builtin-id.ts';
 import { projectSource } from './build.ts';
 import { codeFrame, userFrame } from './code-frame.ts';
@@ -259,10 +259,14 @@ function serialMemberDetails(group: SerialGroupRecord, testId: string, passed: b
     appLog: appLogSummary(own?.appLog ?? []),
     cleanupErrors: cleanupErrorsOf(group.attempts),
     skipReason: neverRan ? undefined : own.skip?.reason,
-    // A member that skipped itself ran, and may have pushed annotations first.
-    annotated: own !== undefined && memberRan(own) ? own : undefined,
+    annotated: serialVerdictMember(group.attempts, testId),
     replays: replayNotices(steps, configured),
   };
+}
+
+/** `bounded` text on one line, so a multiline annotation keeps its glance line's indent and style. */
+function oneLine(text: string): string {
+  return bounded(text).replace(/\s*[\r\n]+\s*/g, ' ');
 }
 
 /** The list row's mark for a result whose `test.fail` mark covered its last attempt's failure. */
@@ -1111,7 +1115,7 @@ export class ListReporter {
     const annotations = line.annotations;
     if (annotations === undefined || annotations.length === 0) return [];
     return annotations.map((annotation) => {
-      const glance = fitColumns(annotationLabel(annotation, bounded), terminalColumns() - ERROR_GLANCE_INDENT);
+      const glance = fitColumns(annotationLabel(annotation, oneLine), terminalColumns() - ERROR_GLANCE_INDENT);
       return `     ${this.pc.dim(`${F_RIGHT} ${glance}`)}`;
     });
   }

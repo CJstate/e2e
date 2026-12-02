@@ -143,6 +143,41 @@ test('crashes', { annotation: { type: 'issue', description: 'https://example.com
     }
   });
 
+  it('redacts a provider key in the declared annotations of a test that never runs', async () => {
+    const key = 'sk-probe-Zq81xK2mWv7Lr9Tn4Hc6';
+    const previous = process.env['OPENAI_API_KEY'];
+    process.env['OPENAI_API_KEY'] = key;
+    try {
+      const { engine } = createFakeEngine();
+      const { outcome, project } = await runProject(
+        {
+          'tests/keys.e2e.ts': `import { test } from 'e2e';
+
+const annotation = { type: 'key', description: 'key ' + process.env.OPENAI_API_KEY };
+test('skipped one', { skip: true, annotation }, async () => {});
+test('ran one', { annotation }, async () => {});
+`,
+        },
+        { config: engineConfig(engine, { retries: 0 }) },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const written = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+        expect(written).not.toContain(key);
+        const byTitle = (title: string) => outcome.report.run.results.find((result) => result.titlePath.at(-1) === title)!;
+        expect(byTitle('skipped one').status).toBe('skipped');
+        for (const title of ['skipped one', 'ran one']) {
+          expect(byTitle(title).annotations).toEqual([{ type: 'key', description: 'key <secret:OPENAI_API_KEY>' }]);
+        }
+      } finally {
+        project.cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = previous;
+    }
+  });
+
   it('runs a second programmatic run while the first is still in engine init', async () => {
     const files = {
       'tests/a.e2e.ts': `import { test } from 'e2e';

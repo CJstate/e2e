@@ -7,7 +7,7 @@ import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
 import { DEFAULT_LIMITS } from '@e2e-dev/core/lib/config/agent';
 import type { ResolvedConfig, ResolvedLimits, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import type { AgentErrorCode, TestAnnotation } from '@e2e-dev/core/lib/types';
-import { shownAnnotations } from './annotations.ts';
+import { serialVerdictMember, shownAnnotations } from './annotations.ts';
 import type { ErrorCategory, ErrorDetails, ErrorPhase, HookScope, SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { resultId, timestamp } from '@e2e-dev/core/lib/internal/ids';
 import { obj } from '@e2e-dev/core/lib/internal/objects';
@@ -698,11 +698,7 @@ function resultAnnotations(
 ): readonly TestAnnotation[] {
   if (result.serialGroupId === undefined) return shownAnnotations(verdictAttempt(result.attempts), result.test.annotations);
   const group = serialGroupsById.get(result.serialGroupId);
-  const verdict = group?.attempts
-    .filter((attempt) => !attempt.cutRetry)
-    .flatMap((attempt) => attempt.members.filter((member) => member.testId === result.test.id))
-    .at(-1);
-  return shownAnnotations(verdict, result.test.annotations);
+  return shownAnnotations(serialVerdictMember(group?.attempts ?? [], result.test.id), result.test.annotations);
 }
 
 /** The result's `expectedFailure` field, from its last attempt's mark. */

@@ -25,6 +25,7 @@ import { foldLastRun } from '../../src/report/fold.ts';
 import { ListReporter } from '../../src/report/list.ts';
 import { outcome } from '../../src/report/outcome.ts';
 import type { Report1Document, ReportResult } from '../../src/report/build.ts';
+import type { TestAnnotation } from '@e2e-dev/core/lib/types';
 import { toyTestInfo } from '../helpers/suite-hooks.ts';
 
 describe('resolveOutputPath', () => {
@@ -359,6 +360,7 @@ describe('reporter rendering of annotations', () => {
             annotations: [
               { type: 'issue', description: 'https://example.com/1' },
               { type: 'smoke' },
+              { type: 'diagnostic', description: 'first line\n  second line' },
             ],
           },
         ],
@@ -366,7 +368,9 @@ describe('reporter rendering of annotations', () => {
     });
     const output = chunks.join('');
     expect(output).toContain('issue: https://example.com/1');
-    expect(output.split('\n').some((line) => line.trimEnd().endsWith(' smoke'))).toBe(true);
+    expect(chunks.some((line) => line.trimEnd().endsWith(' smoke'))).toBe(true);
+    expect(chunks.some((line) => line.trimEnd().endsWith('diagnostic: first line second line'))).toBe(true);
+    expect(output).not.toContain('\n  second line');
   });
 
   it('prints the runtime annotations of a serial member that skipped itself', () => {
@@ -443,6 +447,79 @@ describe('reporter rendering of annotations', () => {
       },
     });
     expect(chunks.join('')).toContain('pushed: before-skip');
+  });
+
+  it('prints the runtime annotations of a serial member when a later retry never reached the members', () => {
+    const chunks: string[] = [];
+    const reporter = new ListReporter({ write: (line) => chunks.push(line) }, { live: false, colors: false });
+    const declared = [{ type: 'flow', description: 'wizard' }];
+    const groupAttempt = (index: number, cutRetry: boolean, annotations: TestAnnotation[]) => ({
+      id: `group-attempt-${index}`,
+      cutRetry,
+      index,
+      status: 'failed' as const,
+      startedAt: '2026-11-24T12:00:00.000Z',
+      durationMs: 10,
+      members: [
+        {
+          id: `member-m1-${index}`,
+          index: 0,
+          testId: 'm1',
+          status: 'failed' as const,
+          startedAt: '2026-11-24T12:00:00.000Z',
+          durationMs: 10,
+          steps: [],
+          secondaryErrors: [],
+          annotations,
+        },
+      ],
+      artifacts: [],
+      secondaryErrors: [],
+      cleanup: 'complete' as const,
+    });
+    reporter.handle({
+      type: 'serial-group',
+      group: {
+        id: 'g1',
+        serialId: 'wizard',
+        declarationIndex: 0,
+        file: 'tests/a.e2e.ts',
+        titlePath: ['wizard'],
+        targetId: 'web',
+        platform: 'web',
+        agent: 'default',
+        repeat: 0,
+        memberTestIds: ['m1'],
+        status: 'failed',
+        attempts: [groupAttempt(0, false, [...declared, { type: 'pushed', description: 'first-try' }]), groupAttempt(1, true, declared)],
+      },
+    });
+    reporter.handle({
+      type: 'test-finished',
+      result: {
+        test: {
+          kind: 'test',
+          title: 'step',
+          titlePath: ['wizard', 'step'],
+          declarationIndex: 0,
+          sessions: [],
+          tags: [],
+          annotations: declared,
+          source: { file: 'tests/a.e2e.ts', line: 1, column: 1 },
+          file: 'tests/a.e2e.ts',
+          id: 'm1',
+          serialId: 'wizard',
+        },
+        target: { name: 'web', platform: 'web' },
+        agent: 'default',
+        repeat: 0,
+        status: 'failed',
+        selected: true,
+        serialGroupId: 'g1',
+        attempts: [],
+      },
+    });
+    expect(chunks.join('')).toContain('pushed: first-try');
   });
 
   it('preserves annotations across foldLastRun (both carried passes and rerun results)', () => {
