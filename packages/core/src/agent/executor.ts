@@ -107,8 +107,9 @@ export interface ExecutorObserveOptions {
 /**
  * Marks observe options whose look leaves the app log's `system` lines
  * unread, so the next look shows them: a project tool's look, whose result
- * the model may never see. Not public: a symbol key no executor writes, and
- * that a wrapper passing the options object on keeps.
+ * the model may never see, and the look between a scroll's repeats, whose
+ * result is the last look's. Not public: a symbol key no executor writes,
+ * and that a wrapper passing the options object on keeps.
  */
 export const KEEP_SYSTEM_LOG: unique symbol = Symbol('keepSystemLog');
 

@@ -78,12 +78,6 @@ export interface ScreenUpdateOptions {
    * for a plain look, which acted on nothing.
    */
   readonly keyboardNote?: boolean | undefined;
-  /**
-   * System lines from looks the action took on its way (the screens between
-   * a repeated scroll), listed before the observation's own, so no line a
-   * look read goes unshown.
-   */
-  readonly systemLog?: readonly string[] | undefined;
 }
 
 /** The screenshot the model holds newest, and the viewport it was taken of. */
@@ -220,7 +214,7 @@ export class ScreenPresenter {
    * the changed lines, or the whole screen when most of it changed.
    */
   update(observation: ExecutorObservation, options: ScreenUpdateOptions = {}): string {
-    const lines = systemLines(observation, options);
+    const lines = observation.systemLog ?? [];
     return `${this.render(observation, withSystemEffect(options, lines), 'none')}${systemLogNote(lines)}`;
   }
 
@@ -291,7 +285,7 @@ export class ScreenPresenter {
   present(observation: ExecutorObservation, options: ScreenUpdateOptions = {}): ScreenOutput {
     const compared = this.attach(observation);
     const pixels = compared === 'none' && this.pixelsDenied ? 'unavailable' : compared;
-    const lines = systemLines(observation, options);
+    const lines = observation.systemLog ?? [];
     const text = this.render(
       observation,
       {
@@ -346,11 +340,6 @@ export const SYSTEM_LOG_HEADING = 'System log (not on the screen):';
 function systemLogNote(lines: readonly string[] | undefined): string {
   if (lines === undefined || lines.length === 0) return '';
   return `\n\n${SYSTEM_LOG_HEADING}\n${lines.map((line) => `- ${line}`).join('\n')}`;
-}
-
-/** The lines an update shows: those from the action's own looks on its way, then the observation's. */
-function systemLines(observation: ExecutorObservation, options: ScreenUpdateOptions): readonly string[] {
-  return [...(options.systemLog ?? []), ...(observation.systemLog ?? [])];
 }
 
 /**

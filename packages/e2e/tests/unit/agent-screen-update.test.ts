@@ -374,13 +374,13 @@ describe('ScreenPresenter and the system log', () => {
     expect(reportsNoEffect(presenter.update(screen('s4', HOME), { lead: 'Tapped #n3.', expectChange: true }))).toBe(true);
   });
 
-  it('shows the lines on every rendering a look can get, the ones an action read on its way first', () => {
+  it('shows the lines on every rendering a look can get', () => {
     expect(textOf(new ScreenPresenter().open(screen('s1', HOME, { systemLog: [DIALOG] })))).toContain(NOTE);
     expect(new ScreenPresenter().initial(screen('s1', HOME, { systemLog: [DIALOG] }))).toContain(NOTE);
     expect(new ScreenPresenter().unlisted(screen('s1', HOME, { systemLog: [DIALOG] }))).toContain(NOTE);
     const presenter = new ScreenPresenter();
     presenter.open(screen('s1', HOME));
-    expect(presenter.update(screen('s2', HOME, { systemLog: ['second'] }), { systemLog: ['first'] })).toContain('\n- first\n- second');
+    expect(presenter.update(screen('s2', HOME, { systemLog: ['first', 'second'] }))).toContain('\n- first\n- second');
   });
 
   it('adds nothing when there is no line', () => {
