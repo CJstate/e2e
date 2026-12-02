@@ -370,10 +370,15 @@ the way a user would.
   `tests-agent/` both gate PRs; the agentic one runs from its committed
   recordings, see "Committed recordings" under Gotchas). Scenario files are
   copies: keep diffs against the source minimal so scenarios port both ways,
-  and never fix a planted bug. The one exception is Control Inventory, ours
-  like the mobile benchmark's: plain controls, one exercise per agent verb the
-  hard scenarios never reach, with one agentic test per verb in
-  `tests-agent/control-inventory.e2e.ts`.
+  and never fix a planted bug. The exceptions are ours and say so in their
+  source: Control Inventory, like the mobile benchmark's (plain controls, one
+  exercise per agent verb the hard scenarios never reach, with one agentic
+  test per verb in `tests-agent/control-inventory.e2e.ts`), and the scenarios
+  added here to make the benchmark harder (Card Fields, Support Refund, Team
+  Directory, and the bug-book Profile Settings and Audit Log). A new agentic
+  test no keyed run has passed yet is declared with `skip: UNRECORDED`
+  (`tests-agent/recordings.ts`) until one passes it and the recordings of its
+  `act` steps, when it has any, are committed.
 - `apps/mobile-benchmark` (`@e2e-dev/mobile-benchmark`, private) — an Expo
   app of hard mobile surfaces (merged or hidden accessibility trees, native
   alerts over modals, keyboard-covered submits, virtualized lists, a WebView,
@@ -400,7 +405,7 @@ the way a user would.
   window, a closed-shadow password field) and the e2e suites on
   `@e2e-dev/electron` (`tests/` deterministic, `tests-agent/` with a model).
   Its windows stay hidden unless `E2E_ELECTRON_HEADED=1`. The `electron`
-  job in `spec.yml` runs it under xvfb, after the package's integration tests
+  job in `spec.yml` runs it under xvfb, beside the package's integration tests
   (`pnpm test:electron-testbed` by hand).
 - `examples/` — standalone user-facing projects, one per technology
   (`with-vite`, `with-next`, `with-astro`, `with-angular`, `with-expo`, `with-swiftui`,
@@ -984,13 +989,18 @@ trees, on both platforms, without a device.
     enqueueing (auto-merge included) is the trust decision: review a fork's
     test, config, and engine changes before you enqueue it.
 
-- CI: `.github/workflows/spec.yml` runs lint, typecheck, and the testbed on
-  Node 26, `pnpm test` on the newest Node 22, 24, and 26 and on the
-  `engines.node` floors (22.22.3, 24.8.0), as two jobs per version
-  (`test:runner` for core and e2e, `test:packages` for the rest), the CLI on Bun 1.4.3 and the
+- CI: `.github/workflows/spec.yml` runs lint and typecheck on Node 26, the
+  testbed there as parts that run side by side (on a pull request the tests
+  Jev picks, or every test where the run has no model key, and the
+  Playwright ones; elsewhere three `--shard`s of every test), `pnpm test` on
+  the newest Node 22, 24, and 26 and on the `engines.node` floors (22.22.3,
+  24.8.0), as twelve jobs per version (eight
+  `vitest --shard`s of e2e's own suite, then the packages in four groups,
+  the last of them every package no other names; each job runs one or two of
+  the root `test:*` scripts that `pnpm test` runs in turn), the CLI on Bun 1.4.3 and the
   latest Bun, `scripts/install-smoke.ts`, a fresh install of the packed
-  packages with pnpm 11 and 12, and `native` on `blacksmith-6vcpu-macos-26`
-  (the desktop driver's `cargo fmt --check`, clippy, and `cargo test`, a
+  packages with pnpm 11 and 12, and `crates` and `native` on `blacksmith-6vcpu-macos-26`
+  (the desktop driver's `cargo fmt --check`, clippy, and `cargo test`, then a
   build for both Mac architectures with each one's architecture checked by
   `lipo`, a load of the arm64 build, also
   through the engine's loader test, and a load of the x64 build in the
