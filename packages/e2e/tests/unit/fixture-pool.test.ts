@@ -636,7 +636,7 @@ describe('worker fixtures', () => {
     it('sets the fixture up again for the overriding chain, whichever chain runs first, and shares it within each', async () => {
       for (const adminFirst of [false, true]) {
         const log: string[] = [];
-        const pool = new WorkerFixturePool(toyTarget());
+        const pool = new WorkerFixturePool(toyTarget(), toyWorkerInfo('toy'));
         const base = [logged(log, 'account', 'customer', { scope: 'worker' }), derived(log, 'client', 'account')];
         const admin = [...base, logged(log, 'account', 'admin', { scope: 'worker', layer: 1 })];
         const runs = adminFirst ? [admin, base, admin, base] : [base, admin, base, admin];
@@ -650,7 +650,7 @@ describe('worker fixtures', () => {
 
     it('reaches a fixture through the ones in between, and sets up the fixtures both chains share once', async () => {
       const log: string[] = [];
-      const pool = new WorkerFixturePool(toyTarget());
+      const pool = new WorkerFixturePool(toyTarget(), toyWorkerInfo('toy'));
       const base = [logged(log, 'region', 'eu', { scope: 'worker' }), logged(log, 'account', 'customer', { scope: 'worker' }), derived(log, 'link', 'account'), derived(log, 'client', 'link')];
       const admin = [...base, logged(log, 'account', 'admin', { scope: 'worker', layer: 1 })];
       expect((await body(pool, base, ['client', 'region'])).client).toEqual({ link: { account: 'customer' } });
@@ -660,7 +660,7 @@ describe('worker fixtures', () => {
 
     it('gives an override that hands over the very value it extends instances of its own', async () => {
       const log: string[] = [];
-      const pool = new WorkerFixturePool(toyTarget());
+      const pool = new WorkerFixturePool(toyTarget(), toyWorkerInfo('toy'));
       const shared = { id: 'customer' };
       const base = [logged(log, 'account', shared, { scope: 'worker' }), derived(log, 'client', 'account')];
       const passThrough = fixture('account', async ({ account }, use) => use(account), { scope: 'worker', layer: 1, uses: ['account'] });
@@ -674,7 +674,7 @@ describe('worker fixtures', () => {
     it("forgets only the failing chain when setup throws, keeping another chain's instance intact", async () => {
       const log: string[] = [];
       let adminClientTries = 0;
-      const pool = new WorkerFixturePool(toyTarget());
+      const pool = new WorkerFixturePool(toyTarget(), toyWorkerInfo('toy'));
       const client = fixture('client', async ({ account }, use) => {
         log.push(`setup:client:${String(account)}`);
         if (account === 'admin' && ++adminClientTries === 1) throw new Error('admin client not ready');
