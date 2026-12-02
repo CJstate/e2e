@@ -5,7 +5,7 @@
  * later, and an encode it outlives must not leave the file behind.
  */
 
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,8 +106,8 @@ describe('toHaveScreenshot cancelled while the addon works', () => {
   ])('ends as cancelled while %s', async (_title, stored, hang) => {
     const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
     const controller = new AbortController();
+    const file = storedFile(path.join(dir, 'project'));
     if (stored) {
-      const file = storedFile(path.join(dir, 'project'));
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, png);
     }
@@ -115,5 +115,8 @@ describe('toHaveScreenshot cancelled while the addon works', () => {
     const screen = screenFor(png, controller.signal, false);
     await expect(expectFixture(screen).toHaveScreenshot('home')).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(call).toHaveBeenCalledOnce();
+    // The stored screenshot is kept as it was, and nothing is written or attached beside it.
+    expect([dir].flatMap(filesUnder)).toEqual(stored ? [path.relative(dir, file)] : []);
+    if (stored) expect(readFileSync(file)).toEqual(Buffer.from(png));
   });
 });
