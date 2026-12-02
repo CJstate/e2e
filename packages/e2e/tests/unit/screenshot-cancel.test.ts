@@ -1,10 +1,11 @@
 /**
- * `toHaveScreenshot` encodes on the addon's pool before it writes a stored
- * screenshot or attaches one, so an attempt cancelled during that encode
- * must not leave the file behind: the step already ended as cancelled.
+ * `toHaveScreenshot` decodes, resamples, compares, and encodes on the addon's
+ * pool, work that cannot be stopped once it starts. An attempt cancelled
+ * while it runs ends the step as cancelled, not as what the work answers
+ * later, and an encode it outlives must not leave the file behind.
  */
 
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +15,10 @@ import { expect as expectFixture } from '../../src/expect/index.ts';
 import { encodeRgbaPng } from '../helpers/rgba-png.ts';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
-import { NativeImage } from '@e2e-dev/util';
+import { decodePng, NativeImage, processPng } from '@e2e-dev/util';
+
+// The addon's own calls, under core's image module, so the module's wait is what cancellation has to end.
+vi.mock('@e2e-dev/util', { spy: true });
 
 const VIEWPORT = { width: 2560, height: 1440 };
 const ROOT: SemanticNode = { ref: { id: 'root', revision: '' }, role: 'document' };
@@ -35,6 +39,36 @@ function filesUnder(root: string): string[] {
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)));
 }
 
+/** The path a test named `shot` keeps its `home` screenshot at, under `project`. */
+function storedFile(project: string): string {
+  return path.join(project, 'tests', 'shot.e2e.ts-snapshots', 'home-fake.png');
+}
+
+/** A screen that shows `png` and keeps screenshots under `dir`, its attempt ending when `signal` aborts. */
+function screenFor(png: Uint8Array, signal: AbortSignal, ci: boolean): ReturnType<typeof screenOver>['screen'] {
+  const project = path.join(dir, 'project');
+  const artifacts = path.join(dir, 'artifacts');
+  const { screen } = screenOver({
+    locate: (expression) => resolveExpression(expression, [ROOT]),
+    observe: () => {
+      return snapshot([ROOT], { viewport: VIEWPORT, pixels: { data: png, mediaType: 'image/png', width: VIEWPORT.width, height: VIEWPORT.height, scale: 1 } });
+    },
+    timeoutMs: 5_000,
+    signal,
+    screenshots: {
+      projectRoot: project,
+      directory: path.dirname(storedFile(project)),
+      suffix: '-fake',
+      titlePath: ['shot'],
+      update: false,
+      ci,
+      written: new WrittenScreenshots(path.join(dir, 'results')),
+      artifacts: { dir: artifacts, register: (_kind, relativePath) => relativePath, link: (url) => url },
+    },
+  });
+  return screen;
+}
+
 describe('toHaveScreenshot cancelled while it encodes', () => {
   it.each([
     ['writes no stored screenshot', false],
@@ -42,35 +76,44 @@ describe('toHaveScreenshot cancelled while it encodes', () => {
   ])('%s', async (_title, ci) => {
     const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
     const controller = new AbortController();
-    // The addon's own encode, under core's image module, so the module's wait is what cancellation has to end.
     const encode = vi.spyOn(NativeImage.prototype, 'encode');
     encode.mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       controller.abort();
       return png;
     });
-    const project = path.join(dir, 'project');
-    const artifacts = path.join(dir, 'artifacts');
-    const { screen } = screenOver({
-      locate: (expression) => resolveExpression(expression, [ROOT]),
-      observe: () => {
-        return snapshot([ROOT], { viewport: VIEWPORT, pixels: { data: png, mediaType: 'image/png', width: VIEWPORT.width, height: VIEWPORT.height, scale: 1 } });
-      },
-      timeoutMs: 5_000,
-      signal: controller.signal,
-      screenshots: {
-        projectRoot: project,
-        directory: path.join(project, 'tests', 'shot.e2e.ts-snapshots'),
-        suffix: '-fake',
-        titlePath: ['shot'],
-        update: false,
-        ci,
-        written: new WrittenScreenshots(path.join(dir, 'results')),
-        artifacts: { dir: artifacts, register: (_kind, relativePath) => relativePath, link: (url) => url },
-      },
-    });
+    const screen = screenFor(png, controller.signal, ci);
     await expect(expectFixture(screen).toHaveScreenshot('home')).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(encode).toHaveBeenCalledOnce();
     expect([dir].flatMap(filesUnder)).toEqual([]);
+  });
+});
+
+describe('toHaveScreenshot cancelled while the addon works', () => {
+  /** A call that never answers and cancels the attempt once it has started. */
+  function hangAndCancel(controller: AbortController): () => Promise<never> {
+    return () => {
+      setImmediate(() => controller.abort());
+      return new Promise<never>(() => undefined);
+    };
+  }
+
+  it.each([
+    // A cancelled read of a good stored screenshot must not report it as a broken PNG to delete.
+    ['decoding the stored screenshot', true, (controller: AbortController) => vi.mocked(decodePng).mockImplementationOnce(hangAndCancel(controller))],
+    ['resampling the capture', false, (controller: AbortController) => vi.mocked(processPng).mockImplementationOnce(hangAndCancel(controller))],
+    ['comparing the capture', true, (controller: AbortController) => vi.spyOn(NativeImage.prototype, 'compare').mockImplementationOnce(hangAndCancel(controller))],
+  ])('ends as cancelled while %s', async (_title, stored, hang) => {
+    const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
+    const controller = new AbortController();
+    if (stored) {
+      const file = storedFile(path.join(dir, 'project'));
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, png);
+    }
+    const call = hang(controller);
+    const screen = screenFor(png, controller.signal, false);
+    await expect(expectFixture(screen).toHaveScreenshot('home')).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(call).toHaveBeenCalledOnce();
   });
 });
