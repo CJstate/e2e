@@ -246,6 +246,8 @@ customExecutorObservation.keyboardVisible satisfies boolean | undefined;
 ({ targets: [{ engine, grep: /smoke/, grepInvert: [/slow/, /flaky/] }] }) satisfies E2EConfig;
 // @ts-expect-error a target's grep is a RegExp, not a string
 ({ targets: [{ engine, grep: 'smoke' }] }) satisfies E2EConfig;
+// @ts-expect-error a target's grepInvert is a RegExp, not a string
+({ targets: [{ engine, grepInvert: 'slow' }] }) satisfies E2EConfig;
 ({ targets, toPass: { timeout: 200, intervals: [10, 20] } }) satisfies E2EConfig;
 // @ts-expect-error Only timeout and intervals are valid in toPass config.
 ({ targets, toPass: { timeout: 200, interval: 10 } }) satisfies E2EConfig;
