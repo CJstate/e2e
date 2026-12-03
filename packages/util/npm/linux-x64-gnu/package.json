@@ -37,6 +37,7 @@
   "main": "util.linux-x64-gnu.node",
   "files": [
     "util.linux-x64-gnu.node",
+    "util.linux-x64-gnu.source",
     "NOTICE",
     "THIRD_PARTY_LICENSES.md"
   ],

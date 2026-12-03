@@ -34,6 +34,7 @@
   "main": "util.darwin-arm64.node",
   "files": [
     "util.darwin-arm64.node",
+    "util.darwin-arm64.source",
     "NOTICE",
     "THIRD_PARTY_LICENSES.md"
   ],

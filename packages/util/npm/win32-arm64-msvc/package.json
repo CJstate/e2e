@@ -34,6 +34,7 @@
   "main": "util.win32-arm64-msvc.node",
   "files": [
     "util.win32-arm64-msvc.node",
+    "util.win32-arm64-msvc.source",
     "NOTICE",
     "THIRD_PARTY_LICENSES.md"
   ],

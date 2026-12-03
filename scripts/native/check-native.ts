@@ -18,6 +18,13 @@ if (!existsSync(main)) {
   process.stderr.write(`${name}@${version}: ${main} is missing; build it with \`node scripts/native/build-native.ts ${addon.name} --target <triple> --out <this package>\` first\n`);
   process.exit(1);
 }
+// What the addon was built from, which a checkout reads to take this package's build instead of compiling
+// (`build-native.ts`); `place-native.ts` writes it.
+const sourcesStamp = main.replace(/\.node$/, '.source');
+if (addon.sources !== undefined && !existsSync(sourcesStamp)) {
+  process.stderr.write(`${name}@${version}: ${sourcesStamp} is missing; place the addon with \`node scripts/native/place-native.ts ${addon.name} <builds>\` first\n`);
+  process.exit(1);
+}
 // The addon links MIT and Apache-2.0 crates, whose notices must go with every copy (`native-licenses.ts`).
 if (!existsSync('THIRD_PARTY_LICENSES.md')) {
   process.stderr.write(`${name}@${version}: THIRD_PARTY_LICENSES.md is missing; write it with \`node scripts/native/native-licenses.ts ${addon.name}\`\n`);

@@ -1,2 +1,3 @@
 util.win32-x64-msvc.node
 .build.json
+util.win32-x64-msvc.source

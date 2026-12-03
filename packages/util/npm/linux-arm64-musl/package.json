@@ -37,6 +37,7 @@
   "main": "util.linux-arm64-musl.node",
   "files": [
     "util.linux-arm64-musl.node",
+    "util.linux-arm64-musl.source",
     "NOTICE",
     "THIRD_PARTY_LICENSES.md"
   ],

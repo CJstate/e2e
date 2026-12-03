@@ -34,6 +34,7 @@
   "main": "util.darwin-x64.node",
   "files": [
     "util.darwin-x64.node",
+    "util.darwin-x64.source",
     "NOTICE",
     "THIRD_PARTY_LICENSES.md"
   ],

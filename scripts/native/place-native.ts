@@ -8,7 +8,8 @@
  * An addon with `sources` (`addons.ts`) is taken only from builds of this checkout's sources: each build comes with
  * the stamp `build-native.ts` or the workflow wrote beside it (`<file>.<platform>.source`), and a build stamped with
  * another hash, or with none, is refused, so a release never ships an addon of another commit's Rust code with
- * this commit's JavaScript.
+ * this commit's JavaScript. The stamp goes into the platform package with the addon, so the published package says
+ * what it was built from, and `build-native.ts` in a checkout can take it in place of a compile.
  *
  * Usage: `node scripts/native/place-native.ts <addon> <directory with the addon's .node files>`. A file may also sit
  * one directory down, the way `gh run download` leaves each artifact of a run in a directory of its own. With
@@ -46,6 +47,7 @@ for (const platform of Object.values(addon.targets)) {
   const target = platformPackageDir(addon, platform);
   // Given the platform packages' own directory, the file is already in place, and replacing it would delete it.
   if (path.resolve(file) !== path.resolve(target, fileName)) replaceAddon(file, path.join(target, fileName));
+  if (expected !== undefined) writeFileSync(path.join(target, stampFile(addon, platform)), `${expected}\n`);
   const { version } = JSON.parse(readFileSync(path.join(target, 'package.json'), 'utf8')) as { version: string };
   writeFileSync(path.join(target, '.build.json'), `${JSON.stringify({ version })}\n`);
   process.stdout.write(`placed ${file} in ${target} for ${version}\n`);

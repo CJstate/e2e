@@ -49,7 +49,7 @@ naming these.
 ## Development
 
 ```bash
-pnpm --filter @e2e-dev/util build:native   # cargo build --release, places util.<platform>.node here
+pnpm --filter @e2e-dev/util build:native   # places util.<platform>.node here; see below
 pnpm --filter @e2e-dev/util build          # the TypeScript
 pnpm --filter @e2e-dev/util test           # the addon against the JavaScript it replaced, byte for byte
 pnpm --filter @e2e-dev/util bench          # the addon against that JavaScript: time, event-loop stalls, memory
@@ -57,9 +57,18 @@ pnpm --filter @e2e-dev/util licenses:native   # the crates' notices in each plat
 cargo test -p e2e-util                     # the crate alone
 ```
 
+`build:native` hashes the Rust sources the addon is built from
+(`scripts/native/source-hash.ts`) and compiles only when it has to. It keeps
+the `util.<platform>.node` already here when its stamp
+(`util.<platform>.source`) names that hash. Otherwise it takes the addon of
+the newest published `@e2e-dev/util-<platform>` built from those sources,
+checked against the registry's integrity. Only when neither exists does it
+run `cargo build --release`, which needs `rustup`.
+`E2E_NATIVE_FROM_SOURCE=1` always compiles.
+
 A release builds the eight addons in `.github/workflows/util-native.yml`
-and puts them in the platform packages (`packages/util/npm/<platform>`)
-before it publishes.
+and puts them in the platform packages (`packages/util/npm/<platform>`),
+each with its stamp, before it publishes.
 
 The tests and the benchmark render browser screenshots with Chromium on
 first use and keep them in `.cache/`.

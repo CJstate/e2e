@@ -10,6 +10,15 @@
  * that package's version, which its `prepublishOnly` checks. Needs a Rust
  * toolchain (`rustup`). A macOS target builds on macOS only.
  *
+ * Built for this machine (no `--target`, `--out`, or `--types`), an addon
+ * with `sources` (`addons.ts`, `util`) is taken from elsewhere when its
+ * sources have not changed: kept as it is when the build already here is
+ * stamped with their hash, else the published platform package of the
+ * newest release, nightly, or canary built from them (`fetch-native.ts`),
+ * checked against the registry's integrity. Only when neither has them does
+ * cargo compile, so a checkout that leaves the Rust alone needs no Rust
+ * toolchain. `E2E_NATIVE_FROM_SOURCE=1` always compiles.
+ *
  * `--types` also writes the addon's TypeScript types (`types` in `addons.ts`)
  * from the crate's `#[napi]` items, the way `napi build --dts` does. The file
  * is committed, and CI fails when a build changes it. Only this flag needs the
@@ -23,7 +32,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { findAddon, addonFile, hostPlatform, replaceAddon, scriptArgs } from './addons.ts';
 import { cargo } from './cargo.ts';
-import { sourceHash, stampFile } from './source-hash.ts';
+import { findPublished } from './fetch-native.ts';
+import { readStamp, sourceHash, stampFile } from './source-hash.ts';
 
 /** The oldest macOS an addon runs on. */
 const DEPLOYMENT_TARGET = '13.0';
@@ -39,6 +49,8 @@ if (target.endsWith('-apple-darwin') && process.platform !== 'darwin') throw new
 
 // Hashed before the build, so the stamp names the sources the build read even if they change while it runs.
 const sources = sourceHash(addon);
+const reusable = values.target === undefined && values.out === undefined && !values.types && process.env.E2E_NATIVE_FROM_SOURCE !== '1';
+if (reusable && sources !== undefined && (await reuse(sources, platform))) process.exit(0);
 const crate = addon.crateDir;
 const run = cargo(crate);
 const env: NodeJS.ProcessEnv = { ...run.env, MACOSX_DEPLOYMENT_TARGET: DEPLOYMENT_TARGET };
@@ -97,4 +109,29 @@ function library(crateName: string, triple: string): string {
   if (triple.includes('-apple-')) return `lib${base}.dylib`;
   if (triple.includes('-windows-')) return `${base}.dll`;
   return `lib${base}.so`;
+}
+
+/**
+ * Puts a build of `hash` in place without compiling, when there is one: the
+ * one already here, or a published one. Returns whether it did; says why not
+ * when it looked on the registry and found none.
+ */
+async function reuse(hash: string, forPlatform: string): Promise<boolean> {
+  const placed = path.join(addon.packageDir, addonFile(addon, forPlatform));
+  const placedStamp = path.join(addon.packageDir, stampFile(addon, forPlatform));
+  if (existsSync(placed) && readStamp(placedStamp) === hash) {
+    process.stdout.write(`kept ${placed}: it is a build of these sources\n`);
+    return true;
+  }
+  const found = await findPublished(addon, forPlatform, hash, { registry: process.env.npm_config_registry, cacheDir: path.join(addon.packageDir, '.cache') });
+  if ('missing' in found) {
+    process.stdout.write(`no published build of these sources (${found.missing}); building with cargo\n`);
+    return false;
+  }
+  // A new file, never one overwritten in place (`replaceAddon`).
+  rmSync(placed, { force: true });
+  writeFileSync(placed, found.addon, { mode: 0o755 });
+  writeFileSync(placedStamp, `${hash}\n`);
+  process.stdout.write(`took ${placed} from ${found.name}@${found.version}, built from these sources\n`);
+  return true;
 }

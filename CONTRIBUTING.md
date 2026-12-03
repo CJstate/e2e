@@ -179,9 +179,13 @@ pnpm install
 ```
 
 Build first; nearly everything downstream consumes `dist`. The build starts
-with `@e2e-dev/util`'s Rust addon, so install
-[rustup](https://rustup.rs) first; it installs the toolchain that
-`rust-toolchain.toml` pins on the first build:
+with `@e2e-dev/util`'s Rust addon. While you leave its Rust sources alone,
+the build takes the addon of the newest published release, nightly, or
+canary built from the same sources, from npm, and compiles nothing. Once you
+change them, or when no published build matches, it compiles the addon, which
+needs [rustup](https://rustup.rs); rustup installs the toolchain that
+`rust-toolchain.toml` pins on the first build. Set `E2E_NATIVE_FROM_SOURCE=1`
+to always compile:
 
 ```sh
 pnpm build

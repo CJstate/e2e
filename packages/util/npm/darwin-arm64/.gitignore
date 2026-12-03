@@ -1,2 +1,3 @@
 util.darwin-arm64.node
 .build.json
+util.darwin-arm64.source

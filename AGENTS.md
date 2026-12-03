@@ -111,7 +111,11 @@ the way a user would.
   binding dependency, tested with `cargo test` alone, and its Node binding,
   which only converts types, schedules work off the JavaScript thread, and
   maps errors. `pnpm --filter @e2e-dev/util build:native` (the `util` entry
-  in `scripts/native/addons.ts`) builds `packages/util/util.<platform>.node`.
+  in `scripts/native/addons.ts`) puts `packages/util/util.<platform>.node`
+  in place: kept when the one there is stamped with the hash of the current
+  Rust sources (`scripts/native/source-hash.ts`, the `sources` of the entry),
+  else taken from the newest published `@e2e-dev/util-<platform>` built from
+  them, else compiled.
 - `packages/util` - `@e2e-dev/util`, the loader and TypeScript API over
   `e2e-util-napi`: PNG decode and encode, box resampling, crop, box
   painting, and a port of pixelmatch 8 (bit-exact with it on Node 24 and
@@ -528,8 +532,12 @@ the way a user would.
 ## Commands
 
 Build first — nearly everything downstream consumes `dist`. The build starts
-with `@e2e-dev/util`'s Rust addon, so it needs `rustup`, which installs the
-toolchain `rust-toolchain.toml` pins.
+with `@e2e-dev/util`'s Rust addon. When its Rust sources are the ones a
+published release, nightly, or canary was built from, the build takes that
+platform package's addon from npm (`scripts/native/fetch-native.ts`) and
+compiles nothing; otherwise it compiles, which needs `rustup` (it installs the
+toolchain `rust-toolchain.toml` pins). `E2E_NATIVE_FROM_SOURCE=1` always
+compiles.
 
 ```bash
 pnpm check          # lint -> check:dead-code -> typecheck -> docs:check-errors -> check:peer-ranges -> check:changeset-bumps -> check:examples -> check:benchmark-coverage -> check:install-scripts -> plugins:check -> mcp-server:check -> docs:check (full gate)

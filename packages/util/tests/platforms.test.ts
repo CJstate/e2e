@@ -33,7 +33,7 @@ describe('platform packages', () => {
     expect(Object.keys(util.optionalDependencies ?? {}).toSorted()).toEqual(packages.map((platform) => `@e2e-dev/util-${platform}`));
   });
 
-  it.each(packages)('%s installs only where its name says, with its addon as main, at the version of @e2e-dev/util', (platform) => {
+  it.each(packages)('%s installs only where its name says, with its addon as main and the hash of its sources beside it, at the version of @e2e-dev/util', (platform) => {
     const manifest = read(`npm/${platform}/package.json`);
     const [os, cpu, abi] = platform.split('-');
     expect(manifest.name).toBe(`@e2e-dev/util-${platform}`);
@@ -42,7 +42,7 @@ describe('platform packages', () => {
     expect(manifest.cpu).toEqual([cpu]);
     expect(manifest.libc).toEqual(abi === 'gnu' ? ['glibc'] : abi === 'musl' ? ['musl'] : undefined);
     expect(manifest.main).toBe(`util.${platform}.node`);
-    expect(manifest.files).toEqual([`util.${platform}.node`, 'NOTICE', 'THIRD_PARTY_LICENSES.md']);
+    expect(manifest.files).toEqual([`util.${platform}.node`, `util.${platform}.source`, 'NOTICE', 'THIRD_PARTY_LICENSES.md']);
   });
 });
 

@@ -37,6 +37,7 @@
   "main": "util.linux-x64-musl.node",
   "files": [
     "util.linux-x64-musl.node",
+    "util.linux-x64-musl.source",
     "NOTICE",
     "THIRD_PARTY_LICENSES.md"
   ],
