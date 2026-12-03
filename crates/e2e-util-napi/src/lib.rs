@@ -62,10 +62,8 @@ pub struct CancelToken {
 
 #[napi]
 impl CancelToken {
-    /// A token no call has been cancelled with. A factory, as `NativeImage.fromRgba` is: the glue NAPI-RS writes
-    /// for a `constructor` returns a null `napi_value` on one path, which CodeQL reads as an invalid pointer.
-    #[napi(factory)]
-    pub fn create() -> Self {
+    #[napi(constructor)]
+    pub fn new() -> Self {
         Self::default()
     }
 

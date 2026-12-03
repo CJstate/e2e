@@ -36,7 +36,7 @@ export interface CallOptions {
 async function cancellable<T>(signal: AbortSignal | undefined, call: (cancel: CancelTokenHandle | undefined) => Promise<T>): Promise<T> {
   if (signal === undefined) return call(undefined);
   signal.throwIfAborted();
-  const token = binding().CancelToken.create();
+  const token = new (binding().CancelToken)();
   const cancel = (): void => token.cancel();
   signal.addEventListener('abort', cancel, { once: true });
   try {
