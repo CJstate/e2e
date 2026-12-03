@@ -23,6 +23,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { findAddon, addonFile, hostPlatform, replaceAddon, scriptArgs } from './addons.ts';
 import { cargo } from './cargo.ts';
+import { sourceHash, stampFile } from './source-hash.ts';
 
 /** The oldest macOS an addon runs on. */
 const DEPLOYMENT_TARGET = '13.0';
@@ -36,6 +37,8 @@ const platform = Object.hasOwn(addon.targets, target) ? addon.targets[target] : 
 if (platform === undefined) throw new Error(`no ${addon.name} addon build for ${target}; one of ${Object.keys(addon.targets).join(', ')}`);
 if (target.endsWith('-apple-darwin') && process.platform !== 'darwin') throw new Error(`${target} builds on macOS only`);
 
+// Hashed before the build, so the stamp names the sources the build read even if they change while it runs.
+const sources = sourceHash(addon);
 const crate = addon.crateDir;
 const run = cargo(crate);
 const env: NodeJS.ProcessEnv = { ...run.env, MACOSX_DEPLOYMENT_TARGET: DEPLOYMENT_TARGET };
@@ -73,6 +76,10 @@ if (typeGenerator !== undefined && typesFile !== undefined) {
 }
 const name = addonFile(addon, platform);
 replaceAddon(built, path.join(addon.packageDir, name));
+// The sources the build was made from, beside it (`source-hash.ts`); with no hash, an older stamp would lie.
+const stamp = path.join(addon.packageDir, stampFile(addon, platform));
+if (sources === undefined) rmSync(stamp, { force: true });
+else writeFileSync(stamp, `${sources}\n`);
 if (values.out !== undefined) {
   mkdirSync(values.out, { recursive: true });
   replaceAddon(built, path.join(values.out, name));

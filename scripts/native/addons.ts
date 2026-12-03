@@ -38,6 +38,16 @@ interface AddonSpec {
    * attributes name, which the package writes by hand.
    */
   readonly typeImports?: readonly string[];
+  /**
+   * Every path, relative to the repository root, whose content a build of
+   * the addon depends on: its crates, the workspace's Cargo files and
+   * toolchain, and the scripts and workflow that build it. Their hash
+   * (`source-hash.ts`) names what a build was made from, so a release takes
+   * only builds of the commit it ships, CI reuses a build of the same
+   * sources, and a checkout takes the published build of its sources instead
+   * of compiling. Absent for an addon that uses none of that (`desktop`).
+   */
+  readonly sources?: readonly string[];
 }
 
 const ADDONS: Readonly<Record<string, AddonSpec>> = {
@@ -63,6 +73,19 @@ const ADDONS: Readonly<Record<string, AddonSpec>> = {
       'x86_64-pc-windows-msvc': 'win32-x64-msvc',
       'aarch64-pc-windows-msvc': 'win32-arm64-msvc',
     },
+    sources: [
+      'crates/e2e-util',
+      'crates/e2e-util-napi',
+      'Cargo.toml',
+      'Cargo.lock',
+      'rust-toolchain.toml',
+      '.cargo/config.toml',
+      'scripts/native/build-native.ts',
+      'scripts/native/cargo.ts',
+      '.github/scripts/build-glibc.sh',
+      '.github/scripts/build-musl.sh',
+      '.github/workflows/util-native.yml',
+    ],
   },
 };
 

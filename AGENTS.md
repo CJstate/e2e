@@ -1091,7 +1091,9 @@ trees, on both platforms, without a device.
   nothing else catches one left on an old version.
 - Canaries are hand-run, never from CI: `pnpm run canary` with `GITHUB_TOKEN`
   set, and `UTIL_NATIVE_DIR` naming the `util-native-*` artifacts of a CI run
-  (a Mac cannot build all eight; CONTRIBUTING.md has the download), versions
+  (a Mac cannot build all eight; CONTRIBUTING.md has the download; each is
+  stamped with the hash of its Rust sources, and `place-native.ts` refuses
+  one that is not this checkout's), versions
   and builds every public package as a changesets snapshot, and
   `pnpm run canary:publish` publishes them to the `canary` dist-tag, then runs
   `scripts/restore-peer-ranges.ts`. Publishing

@@ -347,7 +347,11 @@ native driver for both Mac architectures included: run it on a Mac with
 addon for Linux and Windows, so the script takes all eight builds from a CI
 run instead: the `util-native-*` artifacts of the `spec` run on the commit
 you are cutting, which `gh run download` fetches (they are kept three days).
-It puts them in the platform packages (`pnpm run place:util-native`). The second publishes
+It puts them in the platform packages (`pnpm run place:util-native`), and
+refuses any build whose stamp (`util.<platform>.source`, the hash of the Rust
+sources it was built from, `scripts/native/source-hash.ts`) is not the hash of
+your checkout's: a run on another commit whose Rust sources differ does not
+pass. The second publishes
 with `--tag canary`; it is a separate step because npm's two-factor prompt
 (a hardware key, for instance) has to be answered at the terminal. Bumping all
 of them together is what keeps the engines installable: their peer ranges are
