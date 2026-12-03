@@ -123,6 +123,11 @@ describe('toHaveScreenshot cancelled while the addon works', () => {
 });
 
 describe('toHaveScreenshot whose image work answers after its timeout', () => {
+  // Long enough that decoding and resampling a real capture finishes on a loaded machine, so only the work a test delays is late.
+  const TIMEOUT = 1_500;
+  /** When delayed work answers: well past the read window, which is the timeout plus the slowest read. */
+  const LATE = 4_000;
+
   /** A stored screenshot of `png` under the project, and a screen that shows `png` too. */
   function storedScreen(png: Uint8Array): ReturnType<typeof screenFor> {
     const file = storedFile(path.join(dir, 'project'));
@@ -135,10 +140,10 @@ describe('toHaveScreenshot whose image work answers after its timeout', () => {
     const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
     // The comparison waits behind other screenshots on the addon's pool and answers "match" well after the timeout.
     const compare = vi.spyOn(NativeImage.prototype, 'compare').mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({ kind: 'match', diffPixels: 0 }), 400)),
+      () => new Promise((resolve) => setTimeout(() => resolve({ kind: 'match', diffPixels: 0 }), LATE)),
     );
     const screen = storedScreen(png);
-    await expect(expectFixture(screen).toHaveScreenshot('home', { timeout: 100 })).rejects.toMatchObject({
+    await expect(expectFixture(screen).toHaveScreenshot('home', { timeout: TIMEOUT })).rejects.toMatchObject({
       code: 'ASSERTION_FAILED',
       message: expect.stringContaining('comparing the last screenshot ran past the timeout'),
     });
@@ -159,7 +164,7 @@ describe('toHaveScreenshot whose image work answers after its timeout', () => {
     const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
     vi.spyOn(NativeImage.prototype, 'compare').mockImplementation(() => new Promise<never>(() => undefined));
     const screen = storedScreen(png);
-    await expect(expectFixture(screen).not.toHaveScreenshot('home', { timeout: 100 })).rejects.toMatchObject({
+    await expect(expectFixture(screen).not.toHaveScreenshot('home', { timeout: TIMEOUT })).rejects.toMatchObject({
       code: 'ASSERTION_FAILED',
       message: expect.stringContaining('comparing the last screenshot ran past the timeout'),
     });
