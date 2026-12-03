@@ -36,6 +36,7 @@ const requests: string[] = [];
 let server: Server;
 let registry: string;
 let lying = false;
+let broken = false;
 
 before(async () => {
   server = createServer((request, response) => {
@@ -50,6 +51,7 @@ before(async () => {
     }
     const version = /^\/tarballs\/(.+)\.tgz$/.exec(request.url ?? '')?.[1];
     if (version !== undefined && version in tarballs) {
+      if (broken && version === '2.0.0') response.statusCode = 500;
       response.end(tarballs[version]);
       return;
     }
@@ -91,6 +93,19 @@ describe('findPublished', () => {
       assert.equal(found.version, '1.0.0');
     } finally {
       lying = false;
+    }
+  });
+
+  it('looks at an older version when a newer one cannot be fetched, and says so when none matches', async () => {
+    broken = true;
+    try {
+      const found = await findPublished(util, 'linux-x64-gnu', HASH, { registry, cacheDir: path.join(scratch, 'cache-e') });
+      assert.ok('addon' in found, JSON.stringify(found));
+      assert.equal(found.version, '1.0.0');
+      const none = await findPublished(util, 'linux-x64-gnu', 'c'.repeat(64), { registry, cacheDir: path.join(scratch, 'cache-f') });
+      assert.deepEqual(none, { missing: `none of ${NAME}'s 4 newest versions was built from these sources; ${NAME}@2.0.0 could not be read (answered 500)` });
+    } finally {
+      broken = false;
     }
   });
 

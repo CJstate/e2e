@@ -70,29 +70,35 @@ export async function findPublished(addon: Addon, platform: string, hash: string
   const versions = Object.keys(packument.versions ?? {})
     .toSorted((a, b) => Date.parse(packument.time?.[b] ?? '') - Date.parse(packument.time?.[a] ?? ''))
     .slice(0, CANDIDATES);
+  let failure: string | undefined;
   try {
     for (const version of versions) {
       const key = `${name}@${version}`;
       if (key in known && known[key] !== hash) continue;
       const dist = packument.versions?.[version]?.dist;
       if (dist?.tarball === undefined || dist.integrity === undefined) continue;
-      const response = await get(dist.tarball, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      if (!response.ok) continue;
-      const tarball = new Uint8Array(await response.arrayBuffer());
-      // The registry's own record of the tarball: a body that differs from it is not the published package.
-      if (!matchesIntegrity(tarball, dist.integrity)) continue;
-      const entries = untar(gunzipSync(tarball));
+      // One version that cannot be fetched or read does not end the search: an older one may still match.
+      let entries: Map<string, Uint8Array>;
+      try {
+        const response = await get(dist.tarball, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        if (!response.ok) throw new Error(`answered ${response.status}`);
+        const tarball = new Uint8Array(await response.arrayBuffer());
+        // The registry's own record of the tarball: a body that differs from it is not the published package.
+        if (!matchesIntegrity(tarball, dist.integrity)) throw new Error('does not match the integrity the registry records');
+        entries = untar(gunzipSync(tarball));
+      } catch (cause) {
+        failure = `${key} could not be read (${cause instanceof Error ? cause.message : String(cause)})`;
+        continue;
+      }
       const stamp = entries.get(`package/${stampFile(addon, platform)}`);
       known[key] = stamp === undefined ? null : Buffer.from(stamp).toString('utf8').trim();
       const file = entries.get(`package/${addonFile(addon, platform)}`);
       if (known[key] === hash && file !== undefined) return { name, version, addon: file };
     }
-  } catch (cause) {
-    return { missing: `${registry} could not be read (${cause instanceof Error ? cause.message : String(cause)})` };
   } finally {
     writeKnown(options.cacheDir, known);
   }
-  return { missing: `none of ${name}'s ${versions.length} newest versions was built from these sources` };
+  return { missing: `none of ${name}'s ${versions.length} newest versions was built from these sources${failure === undefined ? '' : `; ${failure}`}` };
 }
 
 /** Whether `bytes` match an SRI string the registry gives (`sha512-<base64>`; any algorithm it names that Node has). */
