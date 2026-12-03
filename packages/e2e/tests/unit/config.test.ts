@@ -121,6 +121,22 @@ describe('resolveConfig', () => {
     );
   });
 
+  it('takes a provider key only the supplied env holds out of a config error', () => {
+    // No process variable holds it: a host that passes its own environment, as `doctor` and `launch` do.
+    const key = `gw-${'p7Xw'.repeat(10)}`;
+    expect(process.env.AI_GATEWAY_API_KEY).not.toBe(key);
+    let thrown: unknown;
+    try {
+      resolveProjectConfig({ targets: [{ ...WEB, tests: [`!${key}/**`] }] }, { projectRoot: ROOT, env: { ...BASE_ENV, AI_GATEWAY_API_KEY: key } });
+    } catch (cause) {
+      thrown = cause;
+    }
+    expect(thrown).toBeInstanceOf(ConfigurationError);
+    const { message } = thrown as ConfigurationError;
+    expect(message).not.toContain(key);
+    expect(message).toContain('!<secret:AI_GATEWAY_API_KEY>/**');
+  });
+
   it('takes a provider key out of a config error, like a secret the config declares', () => {
     const key = `gw-${'k9Zq'.repeat(10)}`;
     vi.stubEnv('AI_GATEWAY_API_KEY', key);

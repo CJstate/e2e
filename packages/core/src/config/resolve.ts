@@ -18,7 +18,7 @@ import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOpti
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
 import { credentialNamed, credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
-import { staticOutputLedger } from '../run/secrecy.ts';
+import { registerProviderKeys, staticOutputLedger } from '../run/secrecy.ts';
 import { normalizeTests, titlePatterns } from './test-globs.ts';
 
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
@@ -239,8 +239,8 @@ export function resolveProjectConfig(
 }
 
 /**
- * A config error with the config's own secret values and the process's
- * provider keys taken out. These errors quote config text (a glob, a path, an
+ * A config error with the config's own secret values and the provider keys
+ * of the process and of `env` taken out. These errors quote config text (a glob, a path, an
  * output directory) and come before the run registers the config's secrets,
  * so nothing else would redact them for a caller that is not the CLI. The
  * secret values are those the config makes available; when even those cannot
@@ -258,6 +258,8 @@ function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.Pro
       ? secretError
       : new ConfigurationError(cause.code, 'the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first');
   }
+  // A key only the supplied environment holds, as a host's own `env` does: the ledger redacts the keys the process knows.
+  registerProviderKeys(env);
   const message = staticOutputLedger(secrets).redact(cause.message);
   return message === cause.message ? cause : new ConfigurationError(cause.code, message);
 }
