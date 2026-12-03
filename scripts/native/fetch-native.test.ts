@@ -41,7 +41,7 @@ let broken = false;
 before(async () => {
   server = createServer((request, response) => {
     requests.push(request.url ?? '');
-    if (request.url === `/${NAME.replace('/', '%2f')}`) {
+    if (request.url === `/${NAME.replaceAll('/', '%2f')}`) {
       const versions = Object.fromEntries(Object.entries(tarballs).map(([version, bytes]) => [version, {
         dist: { tarball: `${registry}tarballs/${version}.tgz`, integrity: integrity(lying && version === '2.0.0' ? new Uint8Array(1) : bytes) },
       }]));

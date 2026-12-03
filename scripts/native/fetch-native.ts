@@ -59,7 +59,7 @@ export async function findPublished(addon: Addon, platform: string, hash: string
   const get = options.fetch ?? fetch;
   let packument: Packument;
   try {
-    const response = await get(`${registry}${name.replace('/', '%2f')}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const response = await get(`${registry}${name.replaceAll('/', '%2f')}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (response.status === 404) return { missing: `${name} is not on ${registry}` };
     if (!response.ok) return { missing: `${registry} answered ${response.status} for ${name}` };
     packument = (await response.json()) as Packument;
