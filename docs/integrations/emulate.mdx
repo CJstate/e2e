@@ -1,23 +1,18 @@
 ---
 title: Emulate third-party APIs with emulate
 sidebarTitle: emulate
-description: Run a local emulator for APIs like GitHub, Stripe, or Resend as an e2e service, and point your app at it instead of the real API.
+description: Run local emulators for third-party APIs as e2e services and point your app at them instead of the real API.
 ---
 
-[emulate](https://emulate.dev) runs local emulators for third-party APIs like
-GitHub, Stripe, Google, Slack, and Resend. Each emulator keeps state like the
-real API and needs no API keys or network access. Start one as a
-[service](/services) before your app starts, then point your app at it instead
-of the real API.
-
-This page has examples for Resend, GitHub, Stripe, Google, Twilio, Slack, and AI
-providers. Choose a service in the dropdown under
-[Start the emulator](#start-the-emulator), and every example on the page
-switches to it.
+[emulate](https://emulate.dev) runs local emulators for third-party APIs,
+including Resend, GitHub, Stripe, Google, Twilio, Slack, and AI providers. Each
+one keeps state like the real API and doesn't need an account or network access.
+Start an emulator as a [service](/services) before your app starts, then point
+your app at it instead of the real API.
 
 ## Installation
 
-To install emulate, run:
+Install emulate as a dev dependency:
 
 <CodeGroup>
 ```bash npm
@@ -35,15 +30,14 @@ bun add -d emulate
 
 ## Start the emulator
 
-Start an emulator with `createEmulator` in a service, and don't yield the
-whole emulator object. If you do, any test can call its `close()` and stop
-the emulator for every worker. Instead, yield only what tests need (like its
-`url`):
+Call `createEmulator` inside a service and yield only the fields your tests
+need, such as `url`. Avoid yielding the full emulator object, because any test
+could then call `close()` and shut it down for every worker:
 
 <Tabs dropdown label="Service">
   <Tab title="Resend">
 
-Emulates sending email, domains, API keys, audiences, and contacts, with an inbox of the sent emails.
+Emulates sending email, domains, API keys, audiences, and contacts, and keeps an inbox of every email sent.
 
 ```ts title="services/resend.ts"
 import { createEmulator } from 'emulate';
@@ -65,7 +59,7 @@ See [Resend](https://emulate.dev/docs/resend) in the emulate docs.
   </Tab>
   <Tab title="GitHub">
 
-Emulates the REST API (repositories, issues, pull requests, Actions, checks, and webhooks), OAuth apps, and GitHub Apps. The seed adds a user, a repository, and a token for them.
+Emulates the REST API (repositories, issues, pull requests, Actions, checks, and webhooks), OAuth apps, and GitHub Apps. The seed adds a user, a repository, and a token for that user.
 
 ```ts title="services/github.ts"
 import { createEmulator } from 'emulate';
@@ -145,7 +139,7 @@ See [Google](https://emulate.dev/docs/google) in the emulate docs.
   </Tab>
   <Tab title="Twilio">
 
-Emulates Programmable Messaging, Verify, Voice calls, Conversations, and signed webhooks. It starts with a test account and a Verify service, and the service yields their credentials.
+Emulates Programmable Messaging, Verify, Voice calls, Conversations, and signed webhooks. It comes with a test account and a Verify service, so it needs no seed, and the service yields their credentials.
 
 ```ts title="services/twilio.ts"
 import { createEmulator } from 'emulate';
@@ -198,7 +192,7 @@ See [Slack](https://emulate.dev/docs/slack) in the emulate docs.
   </Tab>
   <Tab title="AI providers">
 
-Emulates the OpenAI, Anthropic, and Gemini APIs and the Vercel AI Gateway. Replies come from rules, so they are the same on every run. The seed's rule answers every request with one reply.
+Emulates the OpenAI, Anthropic, and Gemini APIs and the Vercel AI Gateway. Replies come from rules, so every run gets the same output. The seed adds one rule that answers every request.
 
 ```ts title="services/ai.ts"
 import { createEmulator } from 'emulate';
@@ -230,8 +224,8 @@ See [AI providers](https://emulate.dev/docs/ai) in the emulate docs.
 
 ## Configure e2e
 
-Add the service under `services` in your config and pass the emulator's URL
-to your app through an `env` function:
+Add the service under `services` in your config, then pass the emulator's URL
+to your app with an `env` function:
 
 <Tabs follow label="Service">
   <Tab title="Resend">
@@ -265,7 +259,7 @@ export default defineConfig({
 });
 ```
 
-Because the app sends emails to the emulator, any API key works.
+Point your app's Resend client at `RESEND_BASE_URL` instead of `https://api.resend.com`. Any API key works.
 
   </Tab>
   <Tab title="GitHub">
@@ -299,7 +293,7 @@ export default defineConfig({
 });
 ```
 
-Your app sends its GitHub API requests to `GITHUB_API_URL` instead of `https://api.github.com`, with the token from the seed.
+Point your app's GitHub client at `GITHUB_API_URL` instead of `https://api.github.com`, and give it the seeded token from `GITHUB_TOKEN`.
 
   </Tab>
   <Tab title="Stripe">
@@ -333,7 +327,7 @@ export default defineConfig({
 });
 ```
 
-Your app sends its Stripe API requests to `STRIPE_API_URL` instead of `https://api.stripe.com`. Any secret key works.
+Point your app's Stripe client at `STRIPE_API_URL` instead of `https://api.stripe.com`. Any secret key works.
 
   </Tab>
   <Tab title="Google">
@@ -368,7 +362,7 @@ export default defineConfig({
 });
 ```
 
-Your app reads Google's endpoints from `GOOGLE_ISSUER` instead of `https://accounts.google.com`, through its `/.well-known/openid-configuration` document. With no OAuth clients in the seed, any client ID and secret work.
+Point your app's sign-in client at `GOOGLE_ISSUER` instead of `https://accounts.google.com`. It finds the endpoints in the emulator's `/.well-known/openid-configuration` document. The seed adds no OAuth clients, so any client ID and secret work.
 
   </Tab>
   <Tab title="Twilio">
@@ -404,7 +398,7 @@ export default defineConfig({
 });
 ```
 
-Your app sends its Twilio API requests to `TWILIO_API_URL` instead of `https://api.twilio.com`. The emulator serves Verify under `/verify`, so Verify requests go to `${TWILIO_API_URL}/verify` instead of `https://verify.twilio.com`.
+Point your app's Twilio client at `TWILIO_API_URL` instead of `https://api.twilio.com`. The emulator serves Verify under `/verify`, so send Verify requests to `${TWILIO_API_URL}/verify` instead of `https://verify.twilio.com`.
 
   </Tab>
   <Tab title="Slack">
@@ -438,7 +432,7 @@ export default defineConfig({
 });
 ```
 
-Your app sends its Web API requests to `SLACK_API_URL` instead of `https://slack.com/api`. Any token works.
+Point your app's Slack client at `SLACK_API_URL` instead of `https://slack.com/api`. Any token works.
 
   </Tab>
   <Tab title="AI providers">
@@ -477,7 +471,8 @@ The OpenAI SDK reads `OPENAI_BASE_URL` and `OPENAI_API_KEY` on its own. Any API 
   </Tab>
 </Tabs>
 
-Pass your config's type to `test.extend` to type the `services` fixture:
+Pass your config's type to `test.extend` so the `services` fixture is typed in
+your tests:
 
 ```ts title="tests/fixtures.ts"
 import { test as base } from 'e2e';
@@ -491,7 +486,7 @@ export const test = base.extend<{}, {}, typeof config>({});
 <Tabs follow label="Service">
   <Tab title="Resend">
 
-Sign up with a unique address, then read the sent emails from the emulator's Resend API:
+Sign up with a unique email address, then check the emulator's Resend API for the welcome email:
 
 ```ts title="tests/signup.e2e.ts"
 import { randomUUID } from 'node:crypto';
@@ -518,7 +513,7 @@ test('signing up sends a welcome email through Resend', async ({ app, screen, se
   </Tab>
   <Tab title="GitHub">
 
-Report a bug, then read the repository's issues from the emulator's GitHub API:
+Report a bug, then check the emulator's GitHub API for the new issue:
 
 ```ts title="tests/report-bug.e2e.ts"
 import { expect } from 'e2e';
@@ -541,7 +536,7 @@ test('reporting a bug opens a GitHub issue', async ({ app, screen, services }) =
   </Tab>
   <Tab title="Stripe">
 
-Subscribe with a unique address, then look up the customer in the emulator's Stripe API:
+Subscribe with a unique email address, then look up the customer in the emulator's Stripe API:
 
 ```ts title="tests/subscribe.e2e.ts"
 import { randomUUID } from 'node:crypto';
@@ -568,7 +563,7 @@ test('subscribing creates a Stripe customer', async ({ app, screen, services }) 
   </Tab>
   <Tab title="Google">
 
-Sign in, choose the seeded user on the emulator's sign-in page, then check the name the app read from Google:
+Sign in as the seeded user on the emulator's sign-in page, then check that the app shows their name:
 
 ```ts title="tests/sign-in.e2e.ts"
 import { expect } from 'e2e';
@@ -586,7 +581,7 @@ test('signing in with Google shows the account name', async ({ app, screen }) =>
   </Tab>
   <Tab title="Twilio">
 
-Send a code to a phone number, read the code from the emulator, then enter it in the app:
+Request a code for a phone number, read it from the emulator, then enter it in the app:
 
 ```ts title="tests/verify-phone.e2e.ts"
 import { expect } from 'e2e';
@@ -615,7 +610,7 @@ test('verifying a phone number checks the code Twilio sent', async ({ app, scree
   </Tab>
   <Tab title="Slack">
 
-Send feedback, then read the `#feedback` channel's messages from the emulator's Slack API:
+Send feedback, then check the emulator's Slack API for the message in `#feedback`:
 
 ```ts title="tests/send-feedback.e2e.ts"
 import { randomUUID } from 'node:crypto';
@@ -651,7 +646,7 @@ test('sending feedback posts it to #feedback', async ({ app, screen, services })
   </Tab>
   <Tab title="AI providers">
 
-Summarize an article, then check that the page shows the reply from the seed's rule:
+Summarize an article, then check that the page shows the seeded rule's reply:
 
 ```ts title="tests/summarize.e2e.ts"
 import { expect } from 'e2e';
