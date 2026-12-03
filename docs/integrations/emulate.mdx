@@ -30,9 +30,8 @@ bun add -d emulate
 
 ## Start the emulator
 
-Call `createEmulator` inside a service and yield only the fields your tests
-need, such as `url`. Avoid yielding the full emulator object, because any test
-could then call `close()` and shut it down for every worker:
+Start the emulator with `createEmulator` in a service, and yield what your
+tests need, such as its `url`:
 
 <Tabs dropdown label="Service">
   <Tab title="Resend">
@@ -221,6 +220,9 @@ See [AI providers](https://emulate.dev/docs/ai) in the emulate docs.
 
   </Tab>
 </Tabs>
+
+Don't yield the whole emulator object. Any test could then call its `close()`
+and stop it for every worker.
 
 ## Configure e2e
 
