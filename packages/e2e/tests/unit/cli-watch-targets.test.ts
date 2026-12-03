@@ -178,6 +178,46 @@ describe('watchSession with target tests globs', () => {
     await expect(session).resolves.toBe(0);
   });
 
+  it('watches again when only an unselected target\'s globs move, so a save in its new directory reruns the selection', async () => {
+    for (const dir of ['a', 'b', 'c']) mkdirSync(path.join(root, 'tests', dir));
+    writeFileSync(path.join(root, 'tests', 'c', 'x.e2e.ts'), '');
+    const listeners = new Map<string, (event: string, filename: string | null) => void>();
+    const runs: RunOptions[] = [];
+    const withTargets = (targets: readonly { name: string; tests: string[] }[]): RunOutcome['config'] => ({ ...(loaded() as object), targets }) as unknown as RunOutcome['config'];
+    // The selected api keeps tests/b; only ui, which the session does not run, moves from tests/a to tests/c.
+    const api = { name: 'api', tests: ['tests/b/**/*.e2e.ts'] };
+    const run = async (options: RunOptions): Promise<RunOutcome> => {
+      runs.push(options);
+      return outcome(0, withTargets([{ name: 'ui', tests: [runs.length === 1 ? 'tests/a/**/*.e2e.ts' : 'tests/c/**/*.e2e.ts'] }, api]));
+    };
+    const signals = new SignalLadder();
+    const session = watchSession({
+      base: { files: [], configPath: undefined, targetIds: ['api'] },
+      cwd: root,
+      signals,
+      run,
+      stdin: undefined,
+      write: () => undefined,
+      writeError: () => undefined,
+      pc,
+      clear: true,
+      watch: fakeWatch(listeners),
+    });
+    await settle();
+    expect(listeners.has(path.join(root, 'tests', 'c'))).toBe(false);
+    listeners.get(root)!('change', 'e2e.config.ts');
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    await settle();
+    expect(runs).toHaveLength(2);
+    expect(listeners.has(path.join(root, 'tests', 'c'))).toBe(true);
+    listeners.get(path.join(root, 'tests', 'c'))!('change', 'x.e2e.ts');
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(runs).toHaveLength(3);
+    expect(runs[2]!.files).toEqual([]);
+    signals.escalate(() => undefined);
+    await expect(session).resolves.toBe(0);
+  });
+
   it('reads a save that waited out the config rerun with the globs that rerun loaded', async () => {
     mkdirSync(path.join(root, 'tests', 'a'));
     mkdirSync(path.join(root, 'tests', 'b'));
