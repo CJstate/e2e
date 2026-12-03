@@ -79,7 +79,7 @@ function runIt(created: FixtureProject, runOptions: Parameters<typeof runExistin
 
 /** A test that fails until `marker` exists beside it. */
 const failsUntil = (title: string, marker: string): string =>
-  `import { existsSync } from 'node:fs';\nimport { test } from 'e2e';\ntest(${JSON.stringify(title)}, async () => { if (!existsSync(new URL(${JSON.stringify(`./${marker}`)}, import.meta.url))) throw new Error('not yet'); });\n`;
+  `import { existsSync } from 'node:fs';\nimport { test } from 'e2e';\ntest(${JSON.stringify(title)}, async () => { if (!existsSync(new URL('./${marker}', import.meta.url))) throw new Error('not yet'); });\n`;
 
 function project(files: Readonly<Record<string, string>>): FixtureProject {
   const created = createProject(files);
