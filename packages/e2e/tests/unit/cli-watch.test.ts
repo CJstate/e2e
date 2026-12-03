@@ -528,6 +528,56 @@ describe('watchSession', () => {
     await expect(session).resolves.toBe(0);
   });
 
+  it('reads a save that waited out the config rerun with the globs that rerun loaded', async () => {
+    mkdirSync(path.join(root, 'tests', 'a'));
+    mkdirSync(path.join(root, 'tests', 'b'));
+    writeFileSync(path.join(root, 'tests', 'b', 'x.e2e.ts'), '');
+    const [a, b] = ['tests/a/**/*.e2e.ts', 'tests/b/**/*.e2e.ts'];
+    const withTargets = (targets: readonly { name: string; tests: string[] }[]): RunOutcome['config'] => ({ ...(loaded() as object), targets }) as unknown as RunOutcome['config'];
+    const before = withTargets([{ name: 'ui', tests: [a] }, { name: 'api', tests: [b] }]);
+    const moved = withTargets([{ name: 'ui', tests: [a] }, { name: 'api', tests: [a] }, { name: 'web', tests: [b] }]);
+    /** The third run's files: a config change, then a save of tests/b/x.e2e.ts while the rerun it started is in flight. */
+    const filesAfter = async (reloaded: RunOutcome['config']): Promise<readonly string[] | undefined> => {
+      const listeners = new Map<string, (event: string, filename: string | null) => void>();
+      const runs: RunOptions[] = [];
+      let finish: (() => void) | undefined;
+      const run = async (options: RunOptions): Promise<RunOutcome> => {
+        runs.push(options);
+        if (runs.length === 2) await new Promise<void>((resolve) => (finish = resolve));
+        return outcome(0, runs.length === 1 ? before : reloaded);
+      };
+      const signals = new SignalLadder();
+      const session = watchSession({
+        base: { files: [], configPath: undefined, targetIds: ['api'] },
+        cwd: root,
+        signals,
+        run,
+        stdin: undefined,
+        write: () => undefined,
+        writeError: () => undefined,
+        pc,
+        clear: true,
+        watch: fakeWatch(listeners),
+      });
+      await settle();
+      listeners.get(root)!('change', 'e2e.config.ts');
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+      listeners.get(path.join(root, 'tests', 'b'))!('change', 'x.e2e.ts');
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+      expect(runs).toHaveLength(2);
+      finish!();
+      await settle();
+      expect(runs).toHaveLength(3);
+      signals.escalate(() => undefined);
+      await expect(session).resolves.toBe(0);
+      return runs[2]!.files;
+    };
+    // The save was read as api's file under the old globs. The rerun moved api to tests/a, so the selection reruns, as a save after it does.
+    expect(await filesAfter(moved)).toEqual([]);
+    // With the globs unchanged, the file is still api's and runs alone.
+    expect(await filesAfter(before)).toEqual(['tests/b/x.e2e.ts']);
+  });
+
   it('a config change reruns the selection; a config that then fails to load swaps the watcher for the config file alone', async () => {
     const listeners = new Map<string, (event: string, filename: string | null) => void>();
     const closed: string[] = [];

@@ -628,6 +628,9 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
       }
 
       const changed = rescope(scopeOf(outcome.config, options.cwd, options.base));
+      // A save that waited for this run was read with the scope it replaced, which may have moved the file to
+      // another target or out of every list: the selection reruns, as a source change does.
+      if (changed && pending?.kind === 'files') pending = { kind: 'source', files: pending.files };
       if ((changed || count === 1) && watched.length === 0) {
         if (keyboard === undefined) {
           options.write(`${pc.yellow('nothing to watch')}: no test directory or config file to watch, and no terminal for the keys\n`);
