@@ -121,6 +121,23 @@ describe('resolveConfig', () => {
     );
   });
 
+  it('names the type of a wrong credential field, never its value, which may be the text of a secret', () => {
+    // The error about the declaration stands in when the secrets cannot be read, so nothing redacts it.
+    const digits = 1234567890123;
+    for (const [credentials, message] of [
+      [{ admin: { username: digits, password: String(digits) } }, 'credential "admin" username must be a string, got a number; only password may be a provider function'],
+      [{ admin: digits }, 'credential "admin" must be an object of { username, password }, got a number'],
+    ] as const) {
+      let thrown: unknown;
+      try {
+        resolveProjectConfig({ targets: TARGETS, tests: [], credentials } as never, { projectRoot: ROOT, env: BASE_ENV });
+      } catch (cause) {
+        thrown = cause;
+      }
+      expect(thrown).toEqual(new ConfigurationError('INVALID_CONFIG', message));
+    }
+  });
+
   it('takes a provider key only the supplied env holds out of a config error', () => {
     // No process variable holds it: a host that passes its own environment, as `doctor` and `launch` do.
     const key = `gw-${'p7Xw'.repeat(10)}`;

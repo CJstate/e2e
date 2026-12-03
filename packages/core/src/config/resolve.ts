@@ -13,7 +13,7 @@ import { isStepExecutor } from '../agent/executor.ts';
 import { compileGlob, literalPrefix } from '../internal/globs.ts';
 import { isPlainObject, rejectUnknownKeys } from '../internal/options.ts';
 import { isRecord } from './command.ts';
-import { boundedInt, checkIntervals, DEFAULT_PASS_OPTIONS, describeValue, optionalBoolean, timerMs } from './validate.ts';
+import { boundedInt, checkIntervals, DEFAULT_PASS_OPTIONS, describeType, describeValue, optionalBoolean, timerMs } from './validate.ts';
 import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
@@ -887,7 +887,7 @@ function checkCredentialShape(name: string, credential: unknown): void {
     throw new ConfigurationError(
       'INVALID_CONFIG',
       // A string here is most likely the password itself: name its type, never the value.
-      `credential "${name}" must be an object of { username, password }, got ${typeof credential === 'string' ? 'a string' : describeValue(credential)}`,
+      `credential "${name}" must be an object of { username, password }, got ${describeType(credential)}`,
     );
   }
   for (const key of Object.keys(credential)) {
@@ -902,7 +902,7 @@ function checkCredentialShape(name: string, credential: unknown): void {
   if (username !== undefined && typeof username !== 'string') {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `credential "${name}" username must be a string, got ${describeValue(username)}; only password may be a provider function`,
+      `credential "${name}" username must be a string, got ${describeType(username)}; only password may be a provider function`,
     );
   }
 }
