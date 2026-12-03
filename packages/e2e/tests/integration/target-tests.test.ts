@@ -543,6 +543,18 @@ test.describe('flow', { serial: true }, () => {
     expect(rerun.report.run.carried?.results.map((result) => result.titlePath.join(' > ')) ?? []).toEqual([]);
   });
 
+  it('reruns a failed serial member the target grep keeps off with --last-failed, beside the member that brings it', async () => {
+    const created = project({
+      'tests/flow.e2e.ts': "import { existsSync } from 'node:fs';\nimport { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test('step b', async () => { if (!existsSync(new URL('./fixed', import.meta.url))) throw new Error('not yet'); });\n});\n",
+      'e2e.config.ts': configSource([fakeTarget('g', ', grep: /step a/')]),
+    });
+    expect((await runIt(created)).results.map((result) => [result.test.title, result.status])).toEqual([['step a', 'passed'], ['step b', 'failed']]);
+    writeFileSync(path.join(created.dir, 'tests/fixed'), '');
+    const rerun = await runIt(created, { lastFailed: true });
+    expect(rerun.results.map((result) => [result.test.title, result.status])).toEqual([['step a', 'passed'], ['step b', 'passed']]);
+    expect(rerun.report.run.carried?.results ?? []).toEqual([]);
+  });
+
   it('cuts a serial group the target grep takes one member of alike on every shard, so the shards merge', () => {
     const created = project({
       'tests/flow.e2e.ts': "import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test('step b', async () => {});\n});\n",

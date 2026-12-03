@@ -5,6 +5,7 @@
 
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { resultId } from '@e2e-dev/core/lib/internal/ids';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest } from './collect.ts';
 
 /** What of a test's resolved options says whether it can run on a target. */
@@ -99,6 +100,34 @@ export function runsOnPairs(
   return targets.flatMap((target) =>
     [...testsTargetRuns(target, collection.tests, targetsOf, (test) => runnableOn(target, options.get(test.id)!))].map((testId) => ({ testId, target: target.name })),
   );
+}
+
+/**
+ * `lastFailed` widened by the members that bring a failed serial sibling onto
+ * its target: a member the target's `grep` keeps off runs only beside one the
+ * target takes, so rerunning it reruns those members of its group.
+ */
+export function withSerialBringers(
+  lastFailed: ReadonlySet<string>,
+  tests: readonly CollectedTest[],
+  targets: readonly ResolvedTarget[],
+  isSibling: (target: ResolvedTarget, test: CollectedTest) => boolean,
+  brings: (target: ResolvedTarget, test: CollectedTest) => boolean,
+  optionsByTest: ReadonlyMap<string, { readonly agents: readonly string[] }>,
+): ReadonlySet<string> {
+  const widened = new Set(lastFailed);
+  for (const target of targets) {
+    for (const test of tests) {
+      if (test.serialId === undefined || !isSibling(target, test)) continue;
+      for (const agent of optionsByTest.get(test.id)!.agents) {
+        if (!lastFailed.has(resultId(test.id, target.name, agent))) continue;
+        for (const member of tests) {
+          if (member.serialId === test.serialId && brings(target, member)) widened.add(resultId(member.id, target.name, agent));
+        }
+      }
+    }
+  }
+  return widened;
 }
 
 /** At most this many file names are spelled out in a `NO_TESTS` message. */

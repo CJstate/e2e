@@ -11,7 +11,7 @@ import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from
 import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
-import { describeOffTarget, describeTargetTests, grepText, nameFiles, runnableOn, takesOwn, testsTargetRuns } from './target-tests.ts';
+import { describeOffTarget, describeTargetTests, grepText, nameFiles, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
 import { groupChain } from './registry.ts';
 import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -343,7 +343,17 @@ export function select(
   const pairFilters =
     filters.lastFailed === undefined
       ? filters
-      : { ...filters, lastFailed: withSetupConsumers(filters.lastFailed, collection.tests, targets, optionsByTest, sessionProducers) };
+      : {
+          ...filters,
+          lastFailed: withSerialBringers(
+            withSetupConsumers(filters.lastFailed, collection.tests, targets, optionsByTest, sessionProducers),
+            collection.tests,
+            targets,
+            (target, test) => runsOn.get(target.name)!.has(test.id) && !takesOwn(target, test, targetsOfFile),
+            (target, test) => takesOwn(target, test, targetsOfFile) && runnableOn(target, optionsByTest.get(test.id)!),
+            optionsByTest,
+          ),
+        };
 
   // One pair per target, test, and agent the test runs as, in that order,
   // so a persona sweep reports its variants side by side. A test whose file
