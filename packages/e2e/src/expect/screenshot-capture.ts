@@ -6,9 +6,9 @@
  */
 
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
-import { ConfigurationError, InfrastructureError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { clipBox, decodePng, pngSize, processPng, type Image, type ImageBox } from '@e2e-dev/core/lib/internal/image';
-import type { ReadWindow } from '@e2e-dev/core/lib/internal/time';
+import { cancelledError, type ReadWindow } from '@e2e-dev/core/lib/internal/time';
 import { isNodeVisible } from '@e2e-dev/core/lib/locator/engine';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { ScreenContext } from '@e2e-dev/core/lib/locator/screen';
@@ -37,8 +37,8 @@ export const PAST_WINDOW: unique symbol = Symbol('past the read window');
  * aborting fails the work as itself.
  */
 export async function withinWindow<T>(reads: ReadWindow, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T | typeof PAST_WINDOW> {
-  // An E2EError, so the image module's wait rejects with this very reason, which tells it from a cancellation.
-  const closed = new InfrastructureError('OPERATION_TIMEOUT', 'the image work ran past the read window');
+  // An E2EError, so the image module's wait rejects with this very reason; its identity tells it from the caller's cancellation, and it never leaves this function.
+  const closed = cancelledError();
   const window = new AbortController();
   const timer = setTimeout(() => window.abort(closed), reads.timeoutMs());
   try {
