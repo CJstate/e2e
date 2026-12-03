@@ -121,6 +121,31 @@ describe('resolveConfig', () => {
     );
   });
 
+  it('takes a provider key out of a config error, like a secret the config declares', () => {
+    const key = `gw-${'k9Zq'.repeat(10)}`;
+    vi.stubEnv('AI_GATEWAY_API_KEY', key);
+    try {
+      for (const raw of [{ targets: [{ ...WEB, tests: [`!${key}/**`] }] }, { targets: TARGETS, tests: [`!${key}/**`] }]) {
+        let thrown: unknown;
+        try {
+          resolveProjectConfig(raw, { projectRoot: ROOT, env: BASE_ENV });
+        } catch (cause) {
+          thrown = cause;
+        }
+        expect(thrown).toBeInstanceOf(ConfigurationError);
+        const { message } = thrown as ConfigurationError;
+        expect(message).not.toContain(key);
+        expect(message).toContain('!<secret:AI_GATEWAY_API_KEY>/**');
+      }
+      // A declared secret beside it is still taken out, and a message that quotes neither is the error as thrown.
+      expect(() => resolveProjectConfig({ targets: [{ ...WEB, tests: [`!${key}-zz-declared-1/**`] }], secrets: { tok: 'zz-declared-1' } }, { projectRoot: ROOT, env: BASE_ENV })).toThrow(
+        '!<secret:AI_GATEWAY_API_KEY>-<secret:tok>/**',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("resolves a target's own tests in place of the config's, and keeps the digest of a config with none", () => {
     const config = resolve({ tests: 'tests/**/*.e2e.ts', targets: [{ ...WEB, tests: ['api/**/*.e2e.ts', '!api/wip/**'] }, { name: 'ui', engine: stubEngine('web') }] });
     expect(config.targets.map((target) => target.tests)).toEqual([['api/**/*.e2e.ts', '!api/wip/**'], ['tests/**/*.e2e.ts']]);

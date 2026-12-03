@@ -18,7 +18,7 @@ import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOpti
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
 import { credentialNamed, credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
-import { staticSecretLedger } from '../run/secrecy.ts';
+import { staticOutputLedger } from '../run/secrecy.ts';
 
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
 export type { ResolvedApp } from './app.ts';
@@ -238,11 +238,12 @@ export function resolveProjectConfig(
 }
 
 /**
- * A config error with the config's own secret values taken out. These errors
- * quote config text (a glob, a path, an output directory) and come before the
- * run registers the config's secrets, so nothing else would redact them. The
- * values are those the config makes available; when even those cannot be
- * read, the error about the secrets themselves stands in for it.
+ * A config error with the config's own secret values and the process's
+ * provider keys taken out. These errors quote config text (a glob, a path, an
+ * output directory) and come before the run registers the config's secrets,
+ * so nothing else would redact them for a caller that is not the CLI. The
+ * secret values are those the config makes available; when even those cannot
+ * be read, the error about the secrets themselves stands in for it.
  */
 function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.ProcessEnv): unknown {
   // A config that is not an object declares no secrets, and its error quotes nothing of it.
@@ -256,7 +257,7 @@ function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.Pro
       ? secretError
       : new ConfigurationError(cause.code, 'the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first');
   }
-  const message = staticSecretLedger(secrets).redact(cause.message);
+  const message = staticOutputLedger(secrets).redact(cause.message);
   return message === cause.message ? cause : new ConfigurationError(cause.code, message);
 }
 
