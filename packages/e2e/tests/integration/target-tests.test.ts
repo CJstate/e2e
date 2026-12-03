@@ -31,7 +31,7 @@ const FILES = {
 
 /** A fake target with `extra` keys spliced in, as config source. */
 const fakeTarget = (name: string, extra = ''): string =>
-  `{ name: '${name}', platform: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP${extra} }`;
+  `{ name: '${name}', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP${extra} }`;
 
 /** A file-backed config on the fake engine with `targets` as source. */
 const configSource = (targets: readonly string[], extra = ''): string => `import type { E2EConfig } from 'e2e';

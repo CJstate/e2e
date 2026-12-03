@@ -1021,7 +1021,7 @@ function checkEngineSecrets(
   credentials: ResolvedConfig['credentials'],
 ): void {
   for (const target of targets) {
-    for (const secret of target.engine?.secrets ?? []) {
+    for (const secret of target.engine.secrets ?? []) {
       if (secrets.has(secret.name)) continue;
       const credential = credentialNamed(secret.name, credentials);
       const hint = credential === undefined

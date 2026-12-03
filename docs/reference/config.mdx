@@ -375,8 +375,7 @@ targets: [
 | Option | Type | Default |
 | --- | --- | --- |
 | [`name`](#name) | `string` | the platform |
-| [`platform`](#platform) | `string` | the engine's platform |
-| [`engine`](#engine) | `EngineHandle` | - |
+| [`engine`](#engine) | `EngineHandle` | required |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
@@ -436,17 +435,6 @@ name: 'chromium', // default: the platform
   path segments).
 - Unique across targets. Two targets on one platform need names.
 
-#### `platform`
-
-The platform label.
-
-```ts
-platform: 'web', // default: inherited from the engine
-```
-
-- Required for a target without an engine.
-- When the target and its engine both name one, they must agree.
-
 #### `engine`
 
 The engine driving the surface: `web(...)`, `mobile(...)`, or any
@@ -456,9 +444,7 @@ The engine driving the surface: `web(...)`, `mobile(...)`, or any
 engine: web({ browser: 'firefox' }),
 ```
 
-A target without an engine runs through agent tools and
-[`request`](/reference/request) calls to absolute URLs. A target with `app`
-and no engine is `INVALID_CONFIG`.
+Each target uses the platform its engine declares.
 
 ### The app under test
 
@@ -873,11 +859,13 @@ overrides it for one run.
 | `report-with-reruns.json` | Written by a `--last-failed` rerun: the first run and every rerun since as one report, with the same run id as `report.json`. A run without `--last-failed` removes it |
 | `results/` | One directory per test: its [trace page](/debugging#traces), `trace.md`, when the [`trace`](#trace) mode keeps one, and its screenshots, videos, downloads, and logs, one `attempt-<n>/` per attempt. Cleared once a run's tests start. A `--last-failed` rerun keeps the files the runs before it name and writes its own attempts under each test's `rerun-<n>/` |
 | `sessions/` | The run's encrypted `test.setup` sessions, deleted when it ends |
+| `since-last-run.json` | Written by a [`--since-last-run`](/reference/cli#since-last-run) run, even when it leaves every test out: every test that passed or skipped itself, with the working tree it did so against. A run without the flag takes out the tests it saw fail, did not reach, or whose cleanup failed |
 | `videos/<session>/` | [`e2e mcp`](/reference/mcp#recording) session recordings |
 
 - A run that stops before its tests start writes nothing here: `NO_TESTS`, a
   collection error, `UNSUPPORTED_ARTIFACT`, `NO_LAST_RUN`, an app command
-  that fails to start, or an interrupt. The previous run's `report.json`,
+  that fails to start, or an interrupt. Only `since-last-run.json` is still
+  written. The previous run's `report.json`,
   `ai-trace.json`, and `results/` stay as they were, so `--last-failed` still
   reads the last run that executed.
 - An `e2e mcp` session writes its attempt's artifacts under `results/mcp/` and
@@ -1909,8 +1897,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
 ```ts
 export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
-  platform?: string;
-  engine?: EngineHandle;
+  engine: EngineHandle;
   app?: TargetApp<Services>;
   trace?: RecordingMode;
   video?: RecordingMode;

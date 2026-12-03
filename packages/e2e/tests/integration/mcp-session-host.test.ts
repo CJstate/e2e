@@ -42,7 +42,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function engines(...behaviors: FakeEngineBehavior[]): { readonly next: () => FakeEngineHandle; readonly made: FakeEngineHandle[] } {
   const made: FakeEngineHandle[] = [];
   const next = (): FakeEngineHandle => {
-    const handle = createFakeEngine(behaviors[Math.min(made.length, behaviors.length - 1)] ?? {});
+    const handle = createFakeEngine({ platform: 'kiosk', ...behaviors[Math.min(made.length, behaviors.length - 1)] });
     made.push(handle);
     return handle;
   };
@@ -87,7 +87,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
         options.evaluate?.(configPath);
         const config = resolveConfig(
           {
-            targets: [{ name: 'kiosk', platform: 'kiosk', engine: engine().engine, app: options.app ?? FAKE_APP }],
+            targets: [{ name: 'kiosk', engine: engine().engine, app: options.app ?? FAKE_APP }],
             credentials: { admin: { username: 'admin', password: 'kiosk-pw' } },
             ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
             ...(options.video === undefined ? {} : { video: options.video }),
@@ -99,7 +99,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       },
       loadEngineConfig: async (session) => {
         options.onEngineSession?.(session);
-        return resolveConfig({ targets: [{ platform: 'kiosk', engine: engine().engine, ...(session.app === undefined ? {} : { app: session.app }) }] } as never, { projectRoot: dir, env: {} });
+        return resolveConfig({ targets: [{ engine: engine().engine, ...(session.app === undefined ? {} : { app: session.app }) }] } as never, { projectRoot: dir, env: {} });
       },
       env: {},
       headed: options.headed ?? false,
@@ -580,6 +580,21 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await counted.close('done', id);
     }
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
+  });
+
+  it('answers UNKNOWN_TOOL for a name every object inherits', async () => {
+    const signal = new AbortController().signal;
+    const sessions = host(engines().next);
+    const id = sessionId(await sessions.open({}));
+    try {
+      for (const name of ['constructor', 'toString', '__proto__']) {
+        const unknown = expect.objectContaining({ code: 'UNKNOWN_TOOL' });
+        expect(() => sessions.call(id, name, {}, { signal })).toThrow(unknown);
+        expect(() => sessions.catalog(id, name)).toThrow(unknown);
+      }
+    } finally {
+      await sessions.close('done', id);
+    }
   });
 
   it('reports one summary per open: its calls by tool, its failures by code, and how it ended', async () => {

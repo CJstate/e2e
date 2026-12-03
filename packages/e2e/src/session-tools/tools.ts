@@ -21,7 +21,7 @@ import { loadAiSdk, loadAiSdkIfInstalled, loadedAiSdk } from '@e2e-dev/core/lib/
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import type { ExecutorObservation } from '@e2e-dev/core/lib/agent/executor';
 import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
-import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
+import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { codedMessage, ConfigurationError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { describeIssue } from '@e2e-dev/core/lib/internal/standard-schema';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
@@ -91,6 +91,19 @@ export function redactResult(result: McpToolResult, redact: (text: string) => st
   };
 }
 
+/** What a folded screen says under its listing about the nodes it leaves out. */
+const FOLDED_NODES =
+  'Lines that start with … stand for nodes not listed. They keep their ids, and action results report their changes; read them with run_code: a locator\'s allTextContents() or count(), or screen.tree().';
+
+/**
+ * The presenter of a coding agent's session: whole screens folded, since
+ * `run_code` reads what folding leaves out, and a large screen listed whole
+ * is resent with every later turn.
+ */
+export function sessionScreen(): ScreenPresenter {
+  return new ScreenPresenter({ fold: { more: FOLDED_NODES } });
+}
+
 /**
  * What a session's opening says of its first screen: which one it is, that
  * later results are changes against it, and the tool that shows it.
@@ -158,6 +171,14 @@ export function toolSignature(name: string, tool: ToolSet[string]): string {
   const required = new Set(schema.required ?? []);
   const args = Object.keys(schema.properties ?? {}).map((key) => (required.has(key) ? key : `${key}?`));
   return args.length === 0 ? name : `${name} {${args.join(', ')}}`;
+}
+
+/**
+ * The catalog tool `call` and `tools` name, or undefined. An own-property
+ * lookup: a name the tool object inherits (`constructor`, `toString`) is no tool.
+ */
+export function catalogTool(catalog: { readonly tools: ToolSet }, name: string): ToolSet[string] | undefined {
+  return Object.hasOwn(catalog.tools, name) ? catalog.tools[name] : undefined;
 }
 
 /** Explains why a name cannot be called on this target. */
