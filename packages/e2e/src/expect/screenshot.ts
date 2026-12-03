@@ -47,6 +47,9 @@ const COMPARING_PAST_WINDOW = 'comparing the last screenshot ran past the timeou
 /** The line a failure built from an earlier comparison adds when a later one ran past the window. */
 const LATER_PAST_WINDOW = 'comparing a later screenshot ran past the timeout, so this is the last comparison that finished';
 
+/** The line an unsettled screen's failure adds when the comparison of its last two screenshots ran past the window. */
+const LAST_PAIR_PAST_WINDOW = 'comparing the last two screenshots ran past the timeout, so whether they were the same is not known';
+
 /**
  * Compares two images within the read window (`withinWindow`): a comparison
  * that would answer after the matcher's timeout returns `PAST_WINDOW`, so a
@@ -197,10 +200,8 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
       }
       const message = captures < 2
         ? `took ${captures} screenshot${captures === 1 ? '' : 's'} before the timeout and needs two the same; give it a longer timeout`
-        : late
-          ? `no two of ${captures} screenshots in a row were found the same: ${COMPARING_PAST_WINDOW}`
-          : `the screen never held still: no two of ${captures} screenshots in a row were the same`;
-      return failure(run.heading, [message, ...images].join('\n'), run.stored, 'no stable screenshot', cause);
+        : `the screen never held still: no two of ${captures} screenshots in a row were the same`;
+      return failure(run.heading, [message, ...(late ? [LAST_PAIR_PAST_WINDOW] : []), ...images].join('\n'), run.stored, 'no stable screenshot', cause);
     },
   });
   return settled;

@@ -171,7 +171,7 @@ describe('toHaveScreenshot whose image work answers after its timeout', () => {
     await expect(failed).rejects.toMatchObject({ message: expect.stringContaining('comparing a later screenshot ran past the timeout') });
   });
 
-  it('does not call a screen unsettled when the comparison that would tell ran past the timeout', async () => {
+  it('says the comparison of the last two screenshots ran past the timeout when the screen did not settle', async () => {
     const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
     // The screen differs once, then every comparison waits behind other screenshots; the one the failure's own diff makes still answers.
     vi.spyOn(NativeImage.prototype, 'compare')
@@ -179,8 +179,8 @@ describe('toHaveScreenshot whose image work answers after its timeout', () => {
       .mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ kind: 'pixels', diffPixels: 7, ratio: 0.0001 }), LATE)));
     const screen = screenFor(png, new AbortController().signal, false);
     const failed = expectFixture(screen).toHaveScreenshot('home', { timeout: TIMEOUT });
-    await expect(failed).rejects.toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('were found the same: comparing the last screenshot ran past the timeout') });
-    await expect(failed).rejects.not.toMatchObject({ message: expect.stringContaining('never held still') });
+    await expect(failed).rejects.toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('never held still') });
+    await expect(failed).rejects.toMatchObject({ message: expect.stringContaining('comparing the last two screenshots ran past the timeout, so whether they were the same is not known') });
   });
 
   it('fails .not as out of time when the comparison never answers, rather than waiting on it', async () => {
