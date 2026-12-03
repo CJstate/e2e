@@ -7,7 +7,10 @@ name: util native
 # Node, the Intel Mac build under Rosetta. Each build is uploaded as the
 # artifact `util-native-<platform>`, with `util.<platform>.source` beside it:
 # the hash of the sources it was built from (scripts/native/source-hash.ts),
-# which place-native.ts checks against the checkout it ships from.
+# which place-native.ts checks against the checkout it ships from. The same
+# hash keys a cache of the build: a run whose Rust sources a finished run
+# already built, checked, and loaded takes that build and skips all three, so
+# a push that changes no Rust waits on no compile.
 #
 # Called by spec.yml, so every pull request builds and loads all eight; by
 # release.yml, whose publishing jobs put the artifacts in the platform
@@ -58,18 +61,30 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-      - if: ${{ !matrix.alpine && !matrix.manylinux }}
+      - name: Hash the sources
+        id: sources
+        run: |
+          hash=$(node scripts/native/source-hash.ts util)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      # Saved only when the job succeeds, so a build that failed its check or its load is never reused.
+      - name: Reuse a build of these sources
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/util/util.${{ matrix.platform }}.node
+          key: util-native-${{ matrix.platform }}-${{ steps.sources.outputs.hash }}
+      - if: ${{ steps.cache.outputs.cache-hit != 'true' && !matrix.alpine && !matrix.manylinux }}
         uses: ./.github/actions/rust-toolchain
       - name: Build
-        if: ${{ !matrix.alpine && !matrix.manylinux }}
+        if: ${{ steps.cache.outputs.cache-hit != 'true' && !matrix.alpine && !matrix.manylinux }}
         run: |
           node scripts/native/build-native.ts util --target "${{ matrix.target }}"
           node scripts/native/check-build.ts util "${{ matrix.target }}"
       - name: Build in Alpine
-        if: ${{ matrix.alpine }}
+        if: ${{ steps.cache.outputs.cache-hit != 'true' && matrix.alpine }}
         run: docker run --rm -v "$PWD:/work" -w /work "$ALPINE_NODE" sh .github/scripts/build-musl.sh util "${{ matrix.target }}"
       - name: Build and load in manylinux
-        if: ${{ matrix.manylinux }}
+        if: ${{ steps.cache.outputs.cache-hit != 'true' && matrix.manylinux }}
         env:
           IMAGE: ${{ matrix.manylinux }}
         run: >-
@@ -77,20 +92,21 @@ jobs:
           sh .github/scripts/build-glibc.sh util "${{ matrix.target }}"
           scripts/native/probe-util.ts "packages/util/util.${{ matrix.platform }}.node"
       - name: Load the addon
-        if: ${{ !matrix.alpine && !matrix.manylinux && !matrix.rosetta }}
+        if: ${{ steps.cache.outputs.cache-hit != 'true' && !matrix.alpine && !matrix.manylinux && !matrix.rosetta }}
         run: node scripts/native/probe-util.ts "packages/util/util.${{ matrix.platform }}.node"
       - name: Load the addon in Alpine
-        if: ${{ matrix.alpine }}
+        if: ${{ steps.cache.outputs.cache-hit != 'true' && matrix.alpine }}
         run: docker run --rm -v "$PWD:/work" -w /work "$ALPINE_NODE" node scripts/native/probe-util.ts "packages/util/util.${{ matrix.platform }}.node"
-      - if: ${{ matrix.rosetta }}
+      - if: ${{ steps.cache.outputs.cache-hit != 'true' && matrix.rosetta }}
         uses: ./.github/actions/load-x64-addon
         with:
           addon: packages/util/util.${{ matrix.platform }}.node
           probe: scripts/native/probe-util.ts
-      # On the runner, after the build: a container may have no git to hash with, and the stamp must name the sources
-      # this checkout holds.
+      # The hash taken on the runner, where git is: a container may have none to hash with.
       - name: Stamp the build with its sources
-        run: node scripts/native/source-hash.ts util > "packages/util/util.${{ matrix.platform }}.source"
+        env:
+          SOURCES: ${{ steps.sources.outputs.hash }}
+        run: echo "$SOURCES" > "packages/util/util.${{ matrix.platform }}.source"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: util-native-${{ matrix.platform }}
@@ -99,3 +115,23 @@ jobs:
             packages/util/util.${{ matrix.platform }}.source
           if-no-files-found: error
           retention-days: 3
+
+  # The eight stamps against the hash a Linux checkout computes, the way the
+  # release jobs check them before they publish (place-native.ts): a stamp a
+  # Windows runner wrote must match, line endings and all, or the release
+  # would refuse it after the merge.
+  stamps:
+    needs: build
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: util-native-*
+          path: ${{ runner.temp }}/util-native
+      - name: Check every build is stamped with these sources
+        run: node scripts/native/place-native.ts util "$RUNNER_TEMP/util-native" --dry-run

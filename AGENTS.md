@@ -131,7 +131,10 @@ the way a user would.
   container, so 2.28 is the floor, as for Node 22 and 24; musl in Alpine;
   Windows on GitHub-hosted runners), checks it
   with `scripts/native/check-build.ts`, and loads it there; `spec.yml`,
-  `release.yml`, and `examples.yml` call it. After a dependency change, run
+  `release.yml`, and `examples.yml` call it. Each build is stamped with the
+  hash of its Rust sources (`scripts/native/source-hash.ts`), which keys an
+  Actions cache, so a run whose Rust sources an earlier run built reuses that
+  build and compiles nothing. After a dependency change, run
   `pnpm --filter @e2e-dev/util licenses:native`, which CI checks.
 - `packages/web` — the published `@e2e-dev/web` package: the
   browser engine, built with the public `defineEngine`, contributing the
