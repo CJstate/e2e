@@ -6,12 +6,12 @@ import { resultId } from '@e2e-dev/core/lib/internal/ids';
 import { expectedFailureOption } from '@e2e-dev/core/lib/internal/expected-failure';
 import { didYouMean, suggestionNote } from '@e2e-dev/core/lib/internal/suggest';
 import { sameTests } from '@e2e-dev/core/lib/config/targets';
-import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from '@e2e-dev/core/lib/internal/recording-modes';
 import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
+import { describeOffTarget, describeTargetTests, grepText, nameFiles, runnableOn, takesOwn, testsTargetRuns } from './target-tests.ts';
 import { groupChain } from './registry.ts';
 import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -266,75 +266,6 @@ function matchesTags(declared: readonly string[], tags: readonly string[] | unde
   return tagMode === 'all' ? tags.every(has) : tags.some(has);
 }
 
-/**
- * The text `--grep` and `--grep-invert` match: the describe titles and the
- * test title joined by one space (`checkout pays`). The file is not part of
- * it, positionals select files; nor are tags, `--tag` selects those.
- */
-function grepText(test: Pick<CollectedTest, 'titlePath'>): string {
-  return test.titlePath.join(' ');
-}
-
-/**
- * The tests `target` runs among `tests`, by id. A test is run when the
- * target's `tests` globs found its file, and, for an ordinary test in a
- * discovered file, its title path matches one of the target's `grep`
- * patterns and none of its `grepInvert` ones. A file with no entry in
- * `targetsOfFile` (the in-memory goal of `e2e explore`) is found by every
- * target and never title-filtered. Setup tests are kept for the sessions
- * their consumers need, and a serial group the target keeps one member of
- * that is `runnable` (not skipped, and on the target's platform) is kept
- * whole, as `--grep` keeps it: its members run in order.
- */
-export function testsTargetRuns(
-  target: ResolvedTarget,
-  tests: readonly CollectedTest[],
-  targetsOfFile: ReadonlyMap<string, ReadonlySet<string>>,
-  runnable: (test: CollectedTest) => boolean,
-): ReadonlySet<string> {
-  const kept = new Set<string>();
-  const keptGroups = new Set<string>();
-  for (const test of tests) {
-    if (!takesOwn(target, test, targetsOfFile)) continue;
-    kept.add(test.id);
-    // Only a member that can run keeps its group, as for --grep: a skipped match does not pull its siblings in.
-    if (test.serialId !== undefined && runnable(test)) keptGroups.add(test.serialId);
-  }
-  for (const test of tests) {
-    // A serial group lives in one file, which the target's globs found when they kept a member.
-    if (test.serialId !== undefined && keptGroups.has(test.serialId)) kept.add(test.id);
-  }
-  return kept;
-}
-
-/**
- * Whether `target` takes `test` by its own settings, not only as a sibling
- * in a serial group it keeps: its `tests` globs found the file and, for an
- * ordinary test in a discovered file, its `grep` and `grepInvert` keep the
- * title.
- */
-function takesOwn(target: ResolvedTarget, test: CollectedTest, targetsOfFile: ReadonlyMap<string, ReadonlySet<string>>): boolean {
-  if (targetsOfFile.get(test.file)?.has(target.name) === false) return false;
-  return test.kind !== 'test' || !targetsOfFile.has(test.file) || titleKept(target, test);
-}
-
-/** Whether a test with these options can run on the target at all: not skipped, and on its platform. */
-export function runnableOn(target: Pick<ResolvedTarget, 'platform'>, options: Pick<ResolvedTestOptions, 'skipReason' | 'platforms'>): boolean {
-  return options.skipReason === undefined && (options.platforms === undefined || options.platforms.includes(target.platform));
-}
-
-/**
- * Whether a test's title path passes a target's `grep` and `grepInvert`.
- * The patterns are matched through compiled copies, so a frozen RegExp or
- * a global one's `lastIndex` is never touched.
- */
-function titleKept(target: Pick<ResolvedTarget, 'grep' | 'grepInvert'>, test: CollectedTest): boolean {
-  const text = grepText(test);
-  const any = (patterns: readonly RegExp[]): boolean => patterns.some((pattern) => testPattern(pattern.source, pattern.flags, text));
-  if (target.grep !== undefined && !any(target.grep)) return false;
-  return target.grepInvert === undefined || !any(target.grepInvert);
-}
-
 /** Whether any of the patterns matches the text; none given matches nothing, so callers guard for the filter being absent. */
 function matchesAny(patterns: readonly RegExp[], text: string): boolean {
   // A global or sticky pattern remembers where its last match ended; every test is matched from the start.
@@ -490,15 +421,6 @@ export function repeatEach(selection: Selection, times: number): Selection {
   };
 }
 
-/** At most this many file names are spelled out in a `NO_TESTS` message. */
-const MAX_NAMED_FILES = 3;
-
-function nameFiles(files: readonly string[]): string {
-  const shown = files.slice(0, MAX_NAMED_FILES).join(', ');
-  const rest = files.length - MAX_NAMED_FILES;
-  return rest > 0 ? `${shown} and ${rest} more` : shown;
-}
-
 /**
  * Why nothing is runnable, told from the most upstream cause: a `!` entry
  * excluding the file a positional names, the globs matched no file (naming
@@ -637,71 +559,6 @@ function describeNoTests(
   }
   const summary = [...reasons].map(([reason, ids]) => `${ids.size} ${reason}`).join(', ');
   return `${tests.length} tests were collected but none is runnable: ${summary}`;
-}
-
-/**
- * Why no selected file runs on the selected targets, when that is why: each
- * selected file is found only by other targets' `tests` globs. Names the
- * target that runs each file, and the `!` entry that leaves it out of a
- * selected target's globs when one does. Undefined when a selected file
- * pairs with a selected target, or nothing is selected.
- */
-function describeOffTarget(collection: Collection, projectRoot: string, targets: readonly ResolvedTarget[]): string | undefined {
-  const selected = collection.files.filter((file) => file.selected);
-  const onTarget = (file: Collection['files'][number]): boolean => file.targets === undefined || targets.some((target) => file.targets!.has(target.name));
-  if (selected.length === 0 || selected.some(onTarget)) return undefined;
-  const names = targets.map((target) => `"${target.name}"`).join(', ');
-  const which = `target${targets.length === 1 ? '' : 's'} ${names}`;
-  if (collection.narrowed !== true) {
-    const globs = targetGlobLists(targets).map((list) => list.tests.map((glob) => JSON.stringify(glob)).join(', ')).join('; ');
-    return `${which} run${targets.length === 1 ? 's' : ''} no test file: ${globs} match${targets.length === 1 ? 'es' : ''} none of the files the other targets run; set tests on ${which}`;
-  }
-  const explained = selected.map((file) => {
-    const runners = [...(file.targets ?? [])].map((name) => `"${name}"`).join(', ');
-    const entry = targetGlobLists(targets)
-      .map((list) => excludingEntry(projectRoot, list.tests, file.file))
-      .find((found) => found !== undefined);
-    return `${file.file} (run by target${file.targets?.size === 1 ? '' : 's'} ${runners}${entry === undefined ? '' : `; excluded by the tests entry ${JSON.stringify(entry)}`})`;
-  });
-  return `${nameFiles(explained)} ${selected.length === 1 ? 'is' : 'are'} not in the tests globs of ${which}; run it on the target that runs it, or add it to the tests of ${which}`;
-}
-
-/**
- * Why no selected test runs on the selected targets when their files do:
- * the files the targets run register no ordinary test, or the targets'
- * `grep` and `grepInvert` keep every one of them off. `takes` is what
- * selection asked: whether a target takes a test by its own settings.
- * Names only the targets whose globs found a selected file. Undefined when
- * a selected test pairs with a selected target.
- */
-function describeTargetTests(
-  collection: Collection,
-  targets: readonly ResolvedTarget[],
-  takes: (target: ResolvedTarget, test: CollectedTest) => boolean,
-): string | undefined {
-  const runsFile = (target: ResolvedTarget, file: Collection['files'][number]): boolean => file.targets === undefined || file.targets.has(target.name);
-  const files = collection.files.filter((file) => file.selected && targets.some((target) => runsFile(target, file)));
-  if (files.length === 0) return undefined;
-  if (files.every((file) => file.tests.length === 0)) {
-    return `${nameFiles(files.map((file) => file.file))} registered no tests; import { test } from 'e2e' (or from the engine package) and call test() at the top level of the module`;
-  }
-  // Setup tests alone, and a test a file:line positional left out, are told by the summary below.
-  const tests = files.flatMap((file) => file.tests).filter((test) => test.kind === 'test' && test.selected);
-  if (tests.length === 0) return undefined;
-  if (tests.some((test) => targets.some((target) => takes(target, test)))) return undefined;
-  const blamed = targets.filter((target) => files.some((file) => runsFile(target, file)));
-  const which = `target${blamed.length === 1 ? '' : 's'} ${blamed.map((target) => `"${target.name}"`).join(', ')}`;
-  const patterns = blamed.map((target) => `${titlePatternsOf(target)} (target "${target.name}")`).join('; ');
-  return `${which} pair${blamed.length === 1 ? 's' : ''} with none of the selected tests: ${patterns} leave${blamed.length === 1 ? 's' : ''} none of their titles; change the target's grep or grepInvert`;
-}
-
-/** A target's title patterns as a message names them: `grep /a/, grepInvert /b/`, or `no grep` when it sets none. */
-export function titlePatternsOf(target: Pick<ResolvedTarget, 'grep' | 'grepInvert'>): string {
-  const parts = [
-    ...(target.grep === undefined ? [] : [`grep ${target.grep.map(String).join(', ')}`]),
-    ...(target.grepInvert === undefined ? [] : [`grepInvert ${target.grepInvert.map(String).join(', ')}`]),
-  ];
-  return parts.length === 0 ? 'no grep' : parts.join(', ');
 }
 
 /**

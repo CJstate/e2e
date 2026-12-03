@@ -7,14 +7,12 @@ import { isCiMode, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve'
 import { resolveConfig, type ResolvedRunConfig, type RunCliOverrides } from '../config/resolve-run.ts';
 import { collect, collectInMemory, collectSetups, targetsOfFiles, type Collection } from '../collect/collect.ts';
 import type { ModuleRegistration } from '../collect/registry.ts';
+import { emptyTargetNotices, runsOnPairs } from '../collect/target-tests.ts';
 import {
   repeatEach,
   select,
   selectTargets,
-  testsTargetRuns,
   resolveOptions,
-  runnableOn,
-  titlePatternsOf,
   type Selection,
   type SelectionFilters,
   type Shard,
@@ -1007,7 +1005,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             testIds: new Set(collection.tests.map((test) => test.id)),
             uncollectedFiles: new Set(collection.uncollected.map((skipped) => skipped.file)),
             // Only a --last-failed run reads history, so only it pays for every pair.
-            ...(lastRun === undefined ? {} : { targetsOf: targetsOfFiles(collection), runsOn: runsOnPairs(config, collection) }),
+            ...(lastRun === undefined ? {} : { targetsOf: targetsOfFiles(collection), runsOn: rerunPairKeys(config, collection) }),
           };
           if (lastRun !== undefined) {
             const history = (await readWithReruns(outputLayout(config.output).withReruns, lastRun)) ?? lastRun;
@@ -1392,37 +1390,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   }
 }
 
-/**
- * Every test and target pair the config can run, as `rerunPairKey` keys: what
- * `--last-failed` history keeps a collected test's result on. A target the
- * config no longer declares runs nothing.
- */
-function runsOnPairs(config: ResolvedRunConfig, collection: Collection): ReadonlySet<string> {
-  const targetsOf = targetsOfFiles(collection);
-  const options = new Map(collection.tests.map((test) => [test.id, resolveOptions(test, config)] as const));
-  return new Set(
-    config.targets.flatMap((target) =>
-      [...testsTargetRuns(target, collection.tests, targetsOf, (test) => runnableOn(target, options.get(test.id)!))].map((testId) => rerunPairKey(testId, target.name)),
-    ),
-  );
-}
-
-/**
- * One notice per selected target that pairs with no collected test: its own
- * `tests` globs found none of the files, which a mistyped glob does too, the
- * files they found register none, or its `grep` keeps every test off it. The run goes on with the other
- * targets. A glob is config text, so the caller redacts the message.
- */
-function emptyTargetNotices(selection: Selection): string[] {
-  return selection.perTarget
-    // Only a target with its own tests or grep can pair with nothing while the config's globs find tests;
-    // a setup test is no test of its own, so a target whose globs find only setup files runs none.
-    .filter(({ target }) => target.ownTests || target.grep !== undefined || target.grepInvert !== undefined)
-    .filter(({ pairs }) => !pairs.some((pair) => pair.test.kind === 'test'))
-    .map(({ target }) => {
-      const grep = target.grep === undefined && target.grepInvert === undefined ? '' : ` and ${titlePatternsOf(target)}`;
-      return `target "${target.name}" runs no test: its tests globs (${target.tests.map((glob) => JSON.stringify(glob)).join(', ')})${grep} pair with none of the collected tests`;
-    });
+/** Every test and target pair the config can run (`runsOnPairs`), as the `rerunPairKey` keys `--last-failed` history is kept on. */
+function rerunPairKeys(config: ResolvedRunConfig, collection: Collection): ReadonlySet<string> {
+  return new Set(runsOnPairs(config.targets, collection, (test) => resolveOptions(test, config)).map(({ testId, target }) => rerunPairKey(testId, target)));
 }
 
 /**

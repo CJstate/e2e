@@ -1,0 +1,197 @@
+/**
+ * A target's own `tests` globs and `grep` patterns: which collected tests it
+ * runs, and what a run says when a selected target pairs with none.
+ */
+
+import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
+import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest } from './collect.ts';
+
+/** What of a test's resolved options says whether it can run on a target. */
+interface Runnability {
+  readonly skipReason: string | undefined;
+  readonly platforms: readonly string[] | undefined;
+}
+
+/**
+ * The text `--grep`, `--grep-invert`, and a target's `grep` and
+ * `grepInvert` match: the describe titles and the test title joined by one
+ * space (`checkout pays`). The file is not part of it, positionals select
+ * files; nor are tags, `--tag` selects those.
+ */
+export function grepText(test: Pick<CollectedTest, 'titlePath'>): string {
+  return test.titlePath.join(' ');
+}
+
+/**
+ * The tests `target` runs among `tests`, by id. A test is run when the
+ * target's `tests` globs found its file, and, for an ordinary test in a
+ * discovered file, its title path matches one of the target's `grep`
+ * patterns and none of its `grepInvert` ones. A file with no entry in
+ * `targetsOfFile` (the in-memory goal of `e2e explore`) is found by every
+ * target and never title-filtered. Setup tests are kept for the sessions
+ * their consumers need, and a serial group the target keeps one member of
+ * that is `runnable` (not skipped, and on the target's platform) is kept
+ * whole, as `--grep` keeps it: its members run in order.
+ */
+export function testsTargetRuns(
+  target: ResolvedTarget,
+  tests: readonly CollectedTest[],
+  targetsOfFile: ReadonlyMap<string, ReadonlySet<string>>,
+  runnable: (test: CollectedTest) => boolean,
+): ReadonlySet<string> {
+  const kept = new Set<string>();
+  const keptGroups = new Set<string>();
+  for (const test of tests) {
+    if (!takesOwn(target, test, targetsOfFile)) continue;
+    kept.add(test.id);
+    // Only a member that can run keeps its group, as for --grep: a skipped match does not pull its siblings in.
+    if (test.serialId !== undefined && runnable(test)) keptGroups.add(test.serialId);
+  }
+  for (const test of tests) {
+    // A serial group lives in one file, which the target's globs found when they kept a member.
+    if (test.serialId !== undefined && keptGroups.has(test.serialId)) kept.add(test.id);
+  }
+  return kept;
+}
+
+/**
+ * Whether `target` takes `test` by its own settings, not only as a sibling
+ * in a serial group it keeps: its `tests` globs found the file and, for an
+ * ordinary test in a discovered file, its `grep` and `grepInvert` keep the
+ * title.
+ */
+export function takesOwn(target: ResolvedTarget, test: CollectedTest, targetsOfFile: ReadonlyMap<string, ReadonlySet<string>>): boolean {
+  if (targetsOfFile.get(test.file)?.has(target.name) === false) return false;
+  return test.kind !== 'test' || !targetsOfFile.has(test.file) || titleKept(target, test);
+}
+
+/** Whether a test with these options can run on the target at all: not skipped, and on its platform. */
+export function runnableOn(target: Pick<ResolvedTarget, 'platform'>, options: Runnability): boolean {
+  return options.skipReason === undefined && (options.platforms === undefined || options.platforms.includes(target.platform));
+}
+
+/**
+ * Whether a test's title path passes a target's `grep` and `grepInvert`.
+ * The patterns are matched through compiled copies, so a frozen RegExp or
+ * a global one's `lastIndex` is never touched.
+ */
+function titleKept(target: Pick<ResolvedTarget, 'grep' | 'grepInvert'>, test: CollectedTest): boolean {
+  const text = grepText(test);
+  const any = (patterns: readonly RegExp[]): boolean => patterns.some((pattern) => testPattern(pattern.source, pattern.flags, text));
+  if (target.grep !== undefined && !any(target.grep)) return false;
+  return target.grepInvert === undefined || !any(target.grepInvert);
+}
+
+/**
+ * Every test and target pair `targets` can run: what `--last-failed` history
+ * keeps a collected test's result on. `optionsOf` resolves a test's options,
+ * once per test. A target the config no longer declares is not among
+ * `targets`, so it runs nothing.
+ */
+export function runsOnPairs(
+  targets: readonly ResolvedTarget[],
+  collection: Collection,
+  optionsOf: (test: CollectedTest) => Runnability,
+): readonly { readonly testId: string; readonly target: string }[] {
+  const targetsOf = targetsOfFiles(collection);
+  const options = new Map(collection.tests.map((test) => [test.id, optionsOf(test)] as const));
+  return targets.flatMap((target) =>
+    [...testsTargetRuns(target, collection.tests, targetsOf, (test) => runnableOn(target, options.get(test.id)!))].map((testId) => ({ testId, target: target.name })),
+  );
+}
+
+/** At most this many file names are spelled out in a `NO_TESTS` message. */
+const MAX_NAMED_FILES = 3;
+
+/** The first few of `files`, and how many more there are. */
+export function nameFiles(files: readonly string[]): string {
+  const shown = files.slice(0, MAX_NAMED_FILES).join(', ');
+  const rest = files.length - MAX_NAMED_FILES;
+  return rest > 0 ? `${shown} and ${rest} more` : shown;
+}
+
+/**
+ * Why no selected file runs on the selected targets, when that is why: each
+ * selected file is found only by other targets' `tests` globs. Names the
+ * target that runs each file, and the `!` entry that leaves it out of a
+ * selected target's globs when one does. Undefined when a selected file
+ * pairs with a selected target, or nothing is selected.
+ */
+export function describeOffTarget(collection: Collection, projectRoot: string, targets: readonly ResolvedTarget[]): string | undefined {
+  const selected = collection.files.filter((file) => file.selected);
+  const onTarget = (file: Collection['files'][number]): boolean => file.targets === undefined || targets.some((target) => file.targets!.has(target.name));
+  if (selected.length === 0 || selected.some(onTarget)) return undefined;
+  const names = targets.map((target) => `"${target.name}"`).join(', ');
+  const which = `target${targets.length === 1 ? '' : 's'} ${names}`;
+  if (collection.narrowed !== true) {
+    const globs = targetGlobLists(targets).map((list) => list.tests.map((glob) => JSON.stringify(glob)).join(', ')).join('; ');
+    return `${which} run${targets.length === 1 ? 's' : ''} no test file: ${globs} match${targets.length === 1 ? 'es' : ''} none of the files the other targets run; set tests on ${which}`;
+  }
+  const explained = selected.map((file) => {
+    const runners = [...(file.targets ?? [])].map((name) => `"${name}"`).join(', ');
+    const entry = targetGlobLists(targets)
+      .map((list) => excludingEntry(projectRoot, list.tests, file.file))
+      .find((found) => found !== undefined);
+    return `${file.file} (run by target${file.targets?.size === 1 ? '' : 's'} ${runners}${entry === undefined ? '' : `; excluded by the tests entry ${JSON.stringify(entry)}`})`;
+  });
+  return `${nameFiles(explained)} ${selected.length === 1 ? 'is' : 'are'} not in the tests globs of ${which}; run it on the target that runs it, or add it to the tests of ${which}`;
+}
+
+/**
+ * Why no selected test runs on the selected targets when their files do:
+ * the files the targets run register no ordinary test, or the targets'
+ * `grep` and `grepInvert` keep every one of them off. `takes` is what
+ * selection asked: whether a target takes a test by its own settings.
+ * Names only the targets whose globs found a selected file. Undefined when
+ * a selected test pairs with a selected target.
+ */
+export function describeTargetTests(
+  collection: Collection,
+  targets: readonly ResolvedTarget[],
+  takes: (target: ResolvedTarget, test: CollectedTest) => boolean,
+): string | undefined {
+  const runsFile = (target: ResolvedTarget, file: Collection['files'][number]): boolean => file.targets === undefined || file.targets.has(target.name);
+  const files = collection.files.filter((file) => file.selected && targets.some((target) => runsFile(target, file)));
+  if (files.length === 0) return undefined;
+  if (files.every((file) => file.tests.length === 0)) {
+    return `${nameFiles(files.map((file) => file.file))} registered no tests; import { test } from 'e2e' (or from the engine package) and call test() at the top level of the module`;
+  }
+  // Setup tests alone, and a test a file:line positional left out, are told by the summary below.
+  const tests = files.flatMap((file) => file.tests).filter((test) => test.kind === 'test' && test.selected);
+  if (tests.length === 0) return undefined;
+  if (tests.some((test) => targets.some((target) => takes(target, test)))) return undefined;
+  const blamed = targets.filter((target) => files.some((file) => runsFile(target, file)));
+  const which = `target${blamed.length === 1 ? '' : 's'} ${blamed.map((target) => `"${target.name}"`).join(', ')}`;
+  const patterns = blamed.map((target) => `${titlePatternsOf(target)} (target "${target.name}")`).join('; ');
+  return `${which} pair${blamed.length === 1 ? 's' : ''} with none of the selected tests: ${patterns} leave${blamed.length === 1 ? 's' : ''} none of their titles; change the target's grep or grepInvert`;
+}
+
+/** A target's title patterns as a message names them: `grep /a/, grepInvert /b/`, or `no grep` when it sets none. */
+function titlePatternsOf(target: Pick<ResolvedTarget, 'grep' | 'grepInvert'>): string {
+  const parts = [
+    ...(target.grep === undefined ? [] : [`grep ${target.grep.map(String).join(', ')}`]),
+    ...(target.grepInvert === undefined ? [] : [`grepInvert ${target.grepInvert.map(String).join(', ')}`]),
+  ];
+  return parts.length === 0 ? 'no grep' : parts.join(', ');
+}
+
+/**
+ * One notice per selected target that pairs with no collected test: its own
+ * `tests` globs found none of the files, which a mistyped glob does too, the
+ * files they found register none, or its `grep` keeps every test off it. The run goes on with the other
+ * targets. A glob is config text, so the caller redacts the message.
+ */
+export function emptyTargetNotices(selection: {
+  readonly perTarget: readonly { readonly target: ResolvedTarget; readonly pairs: readonly { readonly test: Pick<CollectedTest, 'kind'> }[] }[];
+}): string[] {
+  return selection.perTarget
+    // Only a target with its own tests or grep can pair with nothing while the config's globs find tests;
+    // a setup test is no test of its own, so a target whose globs find only setup files runs none.
+    .filter(({ target }) => target.ownTests || target.grep !== undefined || target.grepInvert !== undefined)
+    .filter(({ pairs }) => !pairs.some((pair) => pair.test.kind === 'test'))
+    .map(({ target }) => {
+      const grep = target.grep === undefined && target.grepInvert === undefined ? '' : ` and ${titlePatternsOf(target)}`;
+      return `target "${target.name}" runs no test: its tests globs (${target.tests.map((glob) => JSON.stringify(glob)).join(', ')})${grep} pair with none of the collected tests`;
+    });
+}
