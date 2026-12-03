@@ -155,7 +155,10 @@ export function describeOffTarget(collection: Collection, projectRoot: string, t
   const which = `target${targets.length === 1 ? '' : 's'} ${names}`;
   if (collection.narrowed !== true) {
     const globs = targetGlobLists(targets).map((list) => list.tests.map((glob) => JSON.stringify(glob)).join(', ')).join('; ');
-    return `${which} run${targets.length === 1 ? 's' : ''} no test file: ${globs} match${targets.length === 1 ? 'es' : ''} none of the files the other targets run; set tests on ${which}`;
+    // A target on the config's globs has two places to fix: its own tests, or the config's.
+    const inherit = targets.filter((target) => !target.ownTests).map((target) => `"${target.name}"`);
+    const config = inherit.length === 0 ? '' : `, or change tests in the config, which target${inherit.length === 1 ? '' : 's'} ${inherit.join(', ')} run${inherit.length === 1 ? 's' : ''}`;
+    return `${which} run${targets.length === 1 ? 's' : ''} no test file: ${globs} match${targets.length === 1 ? 'es' : ''} none of the files the other targets run; set tests on ${which}${config}`;
   }
   const explained = selected.map((file) => {
     const runners = [...(file.targets ?? [])].map((name) => `"${name}"`).join(', ');

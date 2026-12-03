@@ -678,6 +678,16 @@ test.describe('flow', { serial: true }, () => {
     const empty = cli(created.dir, ['list', '--target', 'empty']);
     expect(empty.status).toBe(2);
     expect(empty.stderr).toContain('NO_TESTS: target "empty" runs no test file: "nowhere/**/*.e2e.ts" matches none of the files the other targets run; set tests on target "empty"');
+    // A target on the config's globs is told where those are set too: its own tests would fix it, and so would the config's.
+    const inherited = project({
+      ...FILES,
+      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('ui')]).replace("tests: 'tests/**/*.e2e.ts'", "tests: 'nowhere/**/*.e2e.ts'"),
+    });
+    const onConfig = cli(inherited.dir, ['list', '--target', 'ui']);
+    expect(onConfig.status).toBe(2);
+    expect(onConfig.stderr).toContain(
+      'NO_TESTS: target "ui" runs no test file: "nowhere/**/*.e2e.ts" matches none of the files the other targets run; set tests on target "ui", or change tests in the config, which target "ui" runs',
+    );
     const elsewhere = cli(created.dir, ['list', '--target', 'ui', 'tests/api/users.e2e.ts']);
     expect(elsewhere.status).toBe(2);
     expect(elsewhere.stderr).toContain(
