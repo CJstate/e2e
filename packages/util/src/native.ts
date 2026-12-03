@@ -73,7 +73,7 @@ export interface CancelTokenHandle {
 /** What the addon exports. */
 export interface Binding {
   readonly NativeImage: { fromRgba(data: Uint8Array, width: number, height: number): NativeImageHandle };
-  readonly CancelToken: new () => CancelTokenHandle;
+  readonly CancelToken: { create(): CancelTokenHandle };
   pngSize(bytes: Uint8Array): ImageSize | null;
   decodePng(bytes: Uint8Array, cancel?: CancelTokenHandle): Promise<NativeImageHandle>;
   processPng(bytes: Uint8Array, steps: ProcessSteps, cancel?: CancelTokenHandle): Promise<NativeImageHandle>;
