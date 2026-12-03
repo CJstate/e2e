@@ -10,8 +10,9 @@ real API and needs no API keys or network access. Start one as a
 [service](/services) before your app starts, then point your app at it instead
 of the real API.
 
-This page has examples for Resend, GitHub, Stripe, Slack, and AI providers.
-Choose a service in any of the dropdowns, and every example switches to it.
+This page has examples for Resend, GitHub, Stripe, Google, Twilio, Slack, and AI
+providers. Choose a service in any of the dropdowns, and every example switches
+to it.
 
 ## Installation
 
@@ -113,6 +114,59 @@ export const stripe = defineService({
 ```
 
 See [Stripe](https://emulate.dev/docs/stripe) in the emulate docs.
+
+  </Tab>
+  <Tab title="Google">
+
+Emulates Google sign-in (OAuth 2.0 and OpenID Connect) and the Gmail, Calendar, and Drive APIs. The seed adds a user, who appears on the emulator's sign-in page.
+
+```ts title="services/google.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const google = defineService({
+  async *start() {
+    const emulator = await createEmulator({
+      service: 'google',
+      port: 0,
+      seed: { google: { users: [{ email: 'ada@example.com', name: 'Ada Lovelace' }] } },
+    });
+
+    yield { url: emulator.url };
+
+    await emulator.close();
+  },
+});
+```
+
+See [Google](https://emulate.dev/docs/google) in the emulate docs.
+
+  </Tab>
+  <Tab title="Twilio">
+
+Emulates Programmable Messaging, Verify, Voice calls, Conversations, and signed webhooks. It starts with a test account and a Verify service, and the service yields their credentials.
+
+```ts title="services/twilio.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const twilio = defineService({
+  async *start() {
+    const emulator = await createEmulator({ service: 'twilio', port: 0 });
+
+    yield {
+      url: emulator.url,
+      accountSid: 'AC00000000000000000000000000000000',
+      authToken: 'twilio_test_auth_token',
+      verifyServiceSid: 'VA00000000000000000000000000000000',
+    };
+
+    await emulator.close();
+  },
+});
+```
+
+See [Twilio](https://emulate.dev/docs/twilio) in the emulate docs.
 
   </Tab>
   <Tab title="Slack">
@@ -281,6 +335,77 @@ export default defineConfig({
 Your app sends its Stripe API requests to `STRIPE_API_URL` instead of `https://api.stripe.com`. Any secret key works.
 
   </Tab>
+  <Tab title="Google">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { google } from './services/google.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.accounts',
+  services: { google },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            GOOGLE_CLIENT_ID: 'test-client-id',
+            GOOGLE_CLIENT_SECRET: 'test-client-secret',
+            GOOGLE_ISSUER: services.google.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+Your app reads Google's endpoints from `GOOGLE_ISSUER` instead of `https://accounts.google.com`, through its `/.well-known/openid-configuration` document. With no OAuth clients in the seed, any client ID and secret work.
+
+  </Tab>
+  <Tab title="Twilio">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { twilio } from './services/twilio.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.phone',
+  services: { twilio },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            TWILIO_ACCOUNT_SID: services.twilio.accountSid,
+            TWILIO_AUTH_TOKEN: services.twilio.authToken,
+            TWILIO_VERIFY_SERVICE_SID: services.twilio.verifyServiceSid,
+            TWILIO_API_URL: services.twilio.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+Your app sends its Twilio API requests to `TWILIO_API_URL` instead of `https://api.twilio.com`. The emulator serves Verify under `/verify`, so Verify requests go to `${TWILIO_API_URL}/verify` instead of `https://verify.twilio.com`.
+
+  </Tab>
   <Tab title="Slack">
 
 ```ts title="e2e.config.ts"
@@ -436,6 +561,53 @@ test('subscribing creates a Stripe customer', async ({ app, screen, services }) 
   const { data } = await response.json();
 
   expect(data).toEqual([expect.objectContaining({ email })]);
+});
+```
+
+  </Tab>
+  <Tab title="Google">
+
+Sign in, choose the seeded user on the emulator's sign-in page, then check the name the app read from Google:
+
+```ts title="tests/sign-in.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('signing in with Google shows the account name', async ({ app, screen }) => {
+  await app.open('/');
+  await screen.getByRole('link', { name: 'Sign in with Google' }).click();
+  await screen.getByRole('button', { name: /ada@example\.com/ }).click();
+
+  await expect(screen.getByRole('heading', { name: 'Signed in as Ada Lovelace' })).toBeVisible();
+});
+```
+
+  </Tab>
+  <Tab title="Twilio">
+
+Send a code to a phone number, read the code from the emulator, then enter it in the app:
+
+```ts title="tests/verify-phone.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('verifying a phone number checks the code Twilio sent', async ({ app, screen, services }) => {
+  const phone = '+15550002222';
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Phone number' }).fill(phone);
+  await screen.getByRole('button', { name: 'Send code' }).click();
+  await expect(screen.getByRole('textbox', { name: 'Code' })).toBeVisible();
+
+  const { url, accountSid, authToken } = services.twilio;
+  const response = await fetch(`${url}/_twilio/simulate/verification-code?To=${encodeURIComponent(phone)}`, {
+    headers: { authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}` },
+  });
+  const { code } = await response.json();
+
+  await screen.getByRole('textbox', { name: 'Code' }).fill(code);
+  await screen.getByRole('button', { name: 'Verify' }).click();
+  await expect(screen.getByRole('heading', { name: 'Phone verified' })).toBeVisible();
 });
 ```
 
