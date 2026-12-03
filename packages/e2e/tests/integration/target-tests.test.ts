@@ -573,6 +573,18 @@ test.describe('flow', { serial: true }, () => {
     ]);
   });
 
+  it('names only the targets whose files hold a selected test when their grep leaves no title, not one whose files hold only setups', () => {
+    const created = project({
+      'tests/api/setup.e2e.ts': SETUP,
+      'tests/ui/home.e2e.ts': test('home'),
+      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'tests/api/**/*.e2e.ts'"), fakeTarget('ui', ", tests: 'tests/ui/**/*.e2e.ts', grep: /checkout/")]),
+    });
+    const listed = cli(created.dir, ['list']);
+    expect(listed.status).toBe(2);
+    expect(listed.stderr).toContain('NO_TESTS: target "ui" pairs with none of the selected tests: grep /checkout/ (target "ui") leaves none of their titles');
+    expect(listed.stderr).not.toContain('no grep');
+  });
+
   it('says which files of the selected target register no test', () => {
     const created = project({
       'tests/api/users.e2e.ts': test('api users'),

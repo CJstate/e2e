@@ -190,7 +190,9 @@ export function describeTargetTests(
   const tests = files.flatMap((file) => file.tests).filter((test) => test.kind === 'test' && test.selected);
   if (tests.length === 0) return undefined;
   if (tests.some((test) => targets.some((target) => takes(target, test)))) return undefined;
-  const blamed = targets.filter((target) => files.some((file) => runsFile(target, file)));
+  // A target whose files hold only setups or skipped lines left no title out.
+  const testFiles = new Set(tests.map((test) => test.file));
+  const blamed = targets.filter((target) => files.some((file) => testFiles.has(file.file) && runsFile(target, file)));
   const which = `target${blamed.length === 1 ? '' : 's'} ${blamed.map((target) => `"${target.name}"`).join(', ')}`;
   const patterns = blamed.map((target) => `${titlePatternsOf(target)} (target "${target.name}")`).join('; ');
   return `${which} pair${blamed.length === 1 ? 's' : ''} with none of the selected tests: ${patterns} leave${blamed.length === 1 ? 's' : ''} none of their titles; change the target's grep or grepInvert`;
