@@ -99,9 +99,11 @@ them.
 
 The matcher takes screenshots until one matches, or until the assertion
 timeout (`assertionTimeout`, 5 s) ends. A comparison counts only if it
-finishes before the timeout: a match that comes later, because the
-comparison waited behind other screenshots, fails the call. On a mismatch, the failure gives the
-number of different pixels and three images in the test's results: `-diff`
+finishes in the time a screen read gets: the timeout, plus the time of the
+slowest screen read of the call so a slow last read can still finish. A
+match that comes later, because the comparison waited behind other
+screenshots, fails the call. On a mismatch, the failure gives the number
+of different pixels and three images in the test's results: `-diff`
 with the changed pixels in red, `-actual`, and `-expected`.
 
 ```text
