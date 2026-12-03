@@ -250,9 +250,12 @@ Then each test, one at a time:
   `timeout` when a locator names that state or the config has no model.
   Never port the duration.
 - A per-platform branch becomes `{ platforms: [...] }` on a test, or an `if`
-  on the `platform` fixture inside one. Playwright's `projects[].testMatch`,
-  `testDir`, and `testIgnore` become `tests` globs on each target, so a
-  target runs only its own files, and `projects[].grep` and `grepInvert`
+  on the `platform` fixture inside one. Playwright's `projects[].testMatch`
+  and `testDir` become `tests` globs on each target, and each `testIgnore`
+  entry becomes a `!` entry in the same list, as in
+  `tests: ['tests/**/*.e2e.ts', '!tests/wip/**']`, so a target runs only
+  its own files. `tests` takes glob strings only, so rewrite a RegExp
+  `testMatch` or `testIgnore` as globs. `projects[].grep` and `grepInvert`
   become `grep` and `grepInvert` on the target. They match the title path
   only, so a project `grep: /@smoke/` that picked tests by tag becomes
   `tags` on the tests and `--target <name> --tag smoke`. Never route targets by calling

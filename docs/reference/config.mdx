@@ -397,8 +397,8 @@ targets: [
   and the test's own, joined by spaces. A test whose title matches none of
   `grep`, or any of `grepInvert`, has no result on that target. A serial
   group runs whole on a target when a member it keeps runs, as with
-  `--grep`, so a `--tag` or `--grep-invert` that leaves that member out
-  leaves the group out. Setup tests are not filtered, and `--grep` filters
+  `--grep`, so a `--tag` or `--grep-invert` that leaves out every member it
+  keeps leaves the group out. Setup tests are not filtered, and `--grep` filters
   further.
 - A `test.setup` that a selected test depends on must be in a file that
   test's target matches, or selection fails with `COLLECTION_ERROR`. When
