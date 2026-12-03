@@ -170,6 +170,15 @@ describe('a target with its own tests', () => {
     expect(outcome.report.run.errors.map((error) => error.message).join('\n')).toContain(
       'no setup test produces it; no collected setup test declares a session; target "api" runs its own tests globs ("tests/api/**/*.e2e.ts"), so a setup test is collected for it only from a file they match',
     );
+    // The note is for a target that declares tests, the config's globs written again included; a target on the config's says nothing of globs.
+    const errorsOf = async (extra: string): Promise<string> => {
+      const lone = project({ 'tests/api/users.e2e.ts': test('api users', "{ session: 'member' }"), 'e2e.config.ts': configSource([fakeTarget('api', extra)]) });
+      return (await runIt(lone)).report.run.errors.map((error) => error.message).join('\n');
+    };
+    expect(await errorsOf(", tests: 'tests/**/*.e2e.ts'")).toContain('; target "api" runs its own tests globs ("tests/**/*.e2e.ts")');
+    const inherited = await errorsOf('');
+    expect(inherited).toContain('no setup test produces it; no collected setup test declares a session');
+    expect(inherited).not.toContain('runs its own tests globs');
   });
 
   it('refuses a session consumer whose setup file only another target matches', async () => {

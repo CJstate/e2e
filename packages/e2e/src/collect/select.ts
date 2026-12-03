@@ -542,10 +542,9 @@ function describeNoTests(
         : lists.map((list) => `${quoted(list.tests)} (target${list.targets.length === 1 ? '' : 's'} ${list.targets.map((name) => `"${name}"`).join(', ')})`).join('; ');
     const where = `no test file matched ${globs} under ${config.projectRoot}`;
     // Where the globs that matched nothing are set: on a target that declares
-    // its own (even the config's globs again), or in the config, which a
-    // target without `tests` shares as the very same list.
-    const ownGlobs = config.targets.filter((target) => target.tests !== config.tests).map((target) => target.name);
-    const onConfig = config.targets.some((target) => target.tests === config.tests);
+    // its own (even the config's globs again), or in the config.
+    const ownGlobs = config.targets.filter((target) => target.ownTests).map((target) => target.name);
+    const onConfig = config.targets.some((target) => !target.ownTests);
     const setting = [
       ...(ownGlobs.length === 0 ? [] : [`tests on target${ownGlobs.length === 1 ? '' : 's'} ${ownGlobs.map((name) => `"${name}"`).join(', ')}`]),
       ...(onConfig ? ['tests in the config'] : []),
@@ -1042,7 +1041,7 @@ function applySessionSelection(
           ? '; no collected setup test declares a session'
           : `; setup tests declare ${declared.map((name) => `"${name}"`).join(', ')}${didYouMean(pair.options.session, declared)}`;
       // A target with its own globs collects a setup only from a file they match.
-      const own = sameTests(pair.target.tests, config.tests)
+      const own = !pair.target.ownTests
         ? ''
         : `; target "${pair.target.name}" runs its own tests globs (${pair.target.tests.map((glob) => JSON.stringify(glob)).join(', ')}), so a setup test is collected for it only from a file they match`;
       throw new CollectionError(

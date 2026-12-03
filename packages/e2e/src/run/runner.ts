@@ -1077,7 +1077,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
     for (const message of options.tests?.notices ?? []) notice('run', message);
     for (const message of recordingNotices(selection.perTarget, grades, { explore: options.tests?.explore !== undefined })) notice('run', message);
-    for (const message of emptyTargetNotices(selection, config)) notice('run', staticOutputLedger(config.allSecrets).redact(message));
+    for (const message of emptyTargetNotices(selection)) notice('run', staticOutputLedger(config.allSecrets).redact(message));
 
     // Workers re-load the config module themselves, so a file-backed config
     // runs across processes. A supplied `rawConfig` cannot cross a process
@@ -1413,11 +1413,11 @@ function runsOnPairs(config: ResolvedRunConfig, collection: Collection): Readonl
  * files they found register none, or its `grep` keeps every test off it. The run goes on with the other
  * targets. A glob is config text, so the caller redacts the message.
  */
-function emptyTargetNotices(selection: Selection, config: Pick<ResolvedRunConfig, 'tests'>): string[] {
+function emptyTargetNotices(selection: Selection): string[] {
   return selection.perTarget
     // Only a target with its own tests or grep can pair with nothing while the config's globs find tests;
     // a setup test is no test of its own, so a target whose globs find only setup files runs none.
-    .filter(({ target }) => target.tests !== config.tests || target.grep !== undefined || target.grepInvert !== undefined)
+    .filter(({ target }) => target.ownTests || target.grep !== undefined || target.grepInvert !== undefined)
     .filter(({ pairs }) => !pairs.some((pair) => pair.test.kind === 'test'))
     .map(({ target }) => {
       const grep = target.grep === undefined && target.grepInvert === undefined ? '' : ` and ${titlePatternsOf(target)}`;

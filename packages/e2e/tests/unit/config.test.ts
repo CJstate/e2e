@@ -150,7 +150,11 @@ describe('resolveConfig', () => {
     const config = resolve({ tests: 'tests/**/*.e2e.ts', targets: [{ ...WEB, tests: ['api/**/*.e2e.ts', '!api/wip/**'] }, { name: 'ui', engine: stubEngine('web') }] });
     expect(config.targets.map((target) => target.tests)).toEqual([['api/**/*.e2e.ts', '!api/wip/**'], ['tests/**/*.e2e.ts']]);
     expect(config.tests).toEqual(['tests/**/*.e2e.ts']);
-    expect(resolve({ targets: [{ ...WEB, tests: 'tests/**/*.e2e.ts' }] }).configDigest).toBe(resolve({}).configDigest);
+    expect(config.targets.map((target) => target.ownTests)).toEqual([true, false]);
+    // A target that writes the config's globs again declares its own, and keeps the digest: the two ask different questions.
+    const restated = resolve({ targets: [{ ...WEB, tests: 'tests/**/*.e2e.ts' }] });
+    expect(restated.targets.map((target) => [target.ownTests, target.tests])).toEqual([[true, ['tests/**/*.e2e.ts']]]);
+    expect(restated.configDigest).toBe(resolve({}).configDigest);
     // A target on the config's globs adds nothing to the digest, so a config with no target tests keeps the digest it had.
     expect(digestTargets(config.targets, config.tests).map((target) => 'tests' in target)).toEqual([true, false]);
     // A target's title patterns enter the digest, so shards that pick different tests do not merge.

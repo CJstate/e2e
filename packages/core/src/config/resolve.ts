@@ -302,6 +302,7 @@ function resolveUnredacted(
       video: targetRecording(recordings.video, target.video, `${where} video`, 'video'),
       fullyParallel: cli.fullyParallel ?? own ?? fullyParallel ?? false,
       tests: target.tests === undefined ? tests : normalizeTests(target.tests, options.projectRoot, `${where} tests`),
+      ownTests: target.tests !== undefined,
       grep: titlePatterns(target.grep, `${where} grep`),
       grepInvert: titlePatterns(target.grepInvert, `${where} grepInvert`),
     };
