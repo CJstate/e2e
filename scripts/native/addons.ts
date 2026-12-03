@@ -41,7 +41,8 @@ interface AddonSpec {
   /**
    * Every path, relative to the repository root, whose content a build of
    * the addon depends on: its crates, the workspace's Cargo files and
-   * toolchain, and the scripts and workflow that build it. Their hash
+   * toolchain, and the scripts, actions, and workflow that build, check,
+   * and load it. Their hash
    * (`source-hash.ts`) names what a build was made from, so a release takes
    * only builds of the commit it ships, CI reuses a build of the same
    * sources, and a checkout takes the published build of its sources instead
@@ -80,8 +81,14 @@ const ADDONS: Readonly<Record<string, AddonSpec>> = {
       'Cargo.lock',
       'rust-toolchain.toml',
       '.cargo/config.toml',
+      'scripts/native/addons.ts',
       'scripts/native/build-native.ts',
       'scripts/native/cargo.ts',
+      // A build CI reuses skips its checks and its load, so the scripts that run them count too.
+      'scripts/native/check-build.ts',
+      'scripts/native/probe-util.ts',
+      '.github/actions/rust-toolchain',
+      '.github/actions/load-x64-addon',
       '.github/scripts/build-glibc.sh',
       '.github/scripts/build-musl.sh',
       '.github/workflows/util-native.yml',
