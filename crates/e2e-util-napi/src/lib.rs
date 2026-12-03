@@ -2,16 +2,21 @@
 //! schedules work off the JavaScript thread, and maps errors; the logic is `e2e-util`'s.
 //!
 //! Every call that touches pixels runs on a blocking thread of NAPI-RS's tokio runtime and resolves a Promise. At
-//! most one call per core runs at once, so a burst of screenshots queues instead of spawning a thread each. A
-//! decoded image stays on the native side as a [`NativeImage`], which tells V8 how much memory it holds.
+//! most one call per core runs at once, so a burst of screenshots queues instead of spawning a thread each. A call
+//! given a [`CancelToken`] that is cancelled while it waits in that queue is dropped with its input and rejects;
+//! one already running finishes, since the work cannot be stopped. A decoded image stays on the native side as a
+//! [`NativeImage`], which tells V8 how much memory it holds.
 
 #![allow(unsafe_code)]
 
 use e2e_util::image::{self as img, Rgba};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::{Arc, LazyLock};
-use tokio::sync::Semaphore;
+use std::task::Poll;
+use tokio::sync::{Semaphore, watch};
 
 /// NAPI-RS's runtime, with one scheduler thread where its default starts one per core: the futures here only wait
 /// for a permit and a blocking thread, and loading the addon (as `@e2e-dev/mobile` does on import) should not start a
@@ -25,10 +30,75 @@ fn init_runtime() {
 /// One permit per core: pixel work is CPU-bound, so more threads than cores only add switching.
 static PERMITS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map(std::num::NonZero::get).unwrap_or(4)));
 
-/// Runs `work` on a blocking thread once a permit is free.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    let _permit = PERMITS.acquire().await.map_err(|error| Error::from_reason(error.to_string()))?;
+/// Runs `work` on a blocking thread once a permit is free. When `cancel` fires first, `work` is dropped unrun, and
+/// with it the input it owns, and the call fails with `Status::Cancelled`.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static, cancel: Option<Cancel>) -> Result<T> {
+    let acquire = pin!(PERMITS.acquire());
+    let permit = match cancel {
+        None => acquire.await,
+        Some(cancel) => {
+            let mut cancelled = pin!(cancel.cancelled());
+            let mut acquire = acquire;
+            poll_fn(|context| {
+                if cancelled.as_mut().poll(context).is_ready() {
+                    return Poll::Ready(Err(Error::new(Status::Cancelled, "the call was cancelled before it started")));
+                }
+                acquire.as_mut().poll(context).map(Ok)
+            })
+            .await?
+        }
+    };
+    let _permit = permit.map_err(|error| Error::from_reason(error.to_string()))?;
     spawn_blocking(work).await.map_err(|error| Error::from_reason(format!("the native image call failed: {error}")))?
+}
+
+/// Cancels the calls it is passed to while they wait for a permit. JavaScript cancels it when the caller stops
+/// waiting (`@e2e-dev/util` does on an `AbortSignal`'s abort); cancelling it again, or after the calls end, does
+/// nothing.
+#[napi]
+pub struct CancelToken {
+    sender: watch::Sender<bool>,
+}
+
+#[napi]
+impl CancelToken {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[napi]
+    pub fn cancel(&self) {
+        self.sender.send_replace(true);
+    }
+
+    fn watch(&self) -> Cancel {
+        Cancel(self.sender.subscribe())
+    }
+}
+
+impl Default for CancelToken {
+    fn default() -> Self {
+        Self { sender: watch::channel(false).0 }
+    }
+}
+
+/// One call's view of a [`CancelToken`].
+struct Cancel(watch::Receiver<bool>);
+
+impl Cancel {
+    /// Resolves once the token is cancelled, at once when it already is. A token JavaScript collected uncancelled
+    /// never resolves.
+    async fn cancelled(mut self) {
+        if self.0.wait_for(|cancelled| *cancelled).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// The calls' optional last argument, read on the JavaScript thread.
+fn watch(cancel: Option<&CancelToken>) -> Option<Cancel> {
+    cancel.map(CancelToken::watch)
 }
 
 fn invalid(error: img::ImageError) -> Error {
@@ -154,28 +224,34 @@ impl NativeImage {
 
     /// The image as PNG bytes.
     #[napi(ts_return_type = "Promise<Buffer>")]
-    pub fn encode<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, Buffer>> {
-        let image = Arc::clone(&self.image);
-        env.spawn_future(async move { blocking(move || img::encode_png(&image).map(Buffer::from).map_err(invalid)).await })
+    pub fn encode<'env>(&self, env: &'env Env, cancel: Option<&CancelToken>) -> Result<PromiseRaw<'env, Buffer>> {
+        let (image, cancel) = (Arc::clone(&self.image), watch(cancel));
+        env.spawn_future(async move { blocking(move || img::encode_png(&image).map(Buffer::from).map_err(invalid), cancel).await })
     }
 
     /// Compares `actual` against this image, the one expected.
     #[napi(ts_return_type = "Promise<RawComparison>")]
-    pub fn compare<'env>(&self, env: &'env Env, actual: &NativeImage, tolerance: ImageTolerance) -> Result<PromiseRaw<'env, RawComparison>> {
-        let (expected, actual) = (Arc::clone(&self.image), Arc::clone(&actual.image));
+    pub fn compare<'env>(
+        &self,
+        env: &'env Env,
+        actual: &NativeImage,
+        tolerance: ImageTolerance,
+        cancel: Option<&CancelToken>,
+    ) -> Result<PromiseRaw<'env, RawComparison>> {
+        let (expected, actual, cancel) = (Arc::clone(&self.image), Arc::clone(&actual.image), watch(cancel));
         let tolerance =
             img::Tolerance { threshold: tolerance.threshold, max_diff_pixels: tolerance.max_diff_pixels, max_diff_pixel_ratio: tolerance.max_diff_pixel_ratio };
-        env.spawn_future(async move { blocking(move || Ok(raw_comparison(img::compare(&expected, &actual, tolerance)))).await })
+        env.spawn_future(async move { blocking(move || Ok(raw_comparison(img::compare(&expected, &actual, tolerance))), cancel).await })
     }
 
     /// The picture of how `actual` differs from this image, which must have its size.
     #[napi(ts_return_type = "Promise<NativeImage>")]
-    pub fn diff<'env>(&self, env: &'env Env, actual: &NativeImage, threshold: f64) -> Result<PromiseRaw<'env, NativeImage>> {
-        let (expected, actual) = (Arc::clone(&self.image), Arc::clone(&actual.image));
+    pub fn diff<'env>(&self, env: &'env Env, actual: &NativeImage, threshold: f64, cancel: Option<&CancelToken>) -> Result<PromiseRaw<'env, NativeImage>> {
+        let (expected, actual, cancel) = (Arc::clone(&self.image), Arc::clone(&actual.image), watch(cancel));
         if expected.width() != actual.width() || expected.height() != actual.height() {
             return Err(Error::new(Status::InvalidArg, "a diff needs two images of one size"));
         }
-        env.spawn_future_with_callback(async move { blocking(move || Ok(img::diff_image(&expected, &actual, threshold))).await }, |env, image| {
+        env.spawn_future_with_callback(async move { blocking(move || Ok(img::diff_image(&expected, &actual, threshold)), cancel).await }, |env, image| {
             NativeImage::adopt(env, image)
         })
     }
@@ -205,27 +281,30 @@ pub fn png_size(bytes: &[u8]) -> Option<ImageSize> {
 /// Decodes PNG bytes to an image held on the native side. The bytes are copied before the work is queued: JavaScript
 /// may reuse its buffer while the decode runs.
 #[napi(ts_return_type = "Promise<NativeImage>")]
-pub fn decode_png<'env>(env: &'env Env, bytes: &[u8]) -> Result<PromiseRaw<'env, NativeImage>> {
-    let bytes = bytes.to_vec();
-    env.spawn_future_with_callback(async move { blocking(move || img::decode_png(&bytes).map_err(invalid)).await }, NativeImage::adopt)
+pub fn decode_png<'env>(env: &'env Env, bytes: &[u8], cancel: Option<&CancelToken>) -> Result<PromiseRaw<'env, NativeImage>> {
+    let (bytes, cancel) = (bytes.to_vec(), watch(cancel));
+    env.spawn_future_with_callback(async move { blocking(move || img::decode_png(&bytes).map_err(invalid), cancel).await }, NativeImage::adopt)
 }
 
 /// Decodes a PNG, applies `steps`, and keeps the result on the native side.
 #[napi(ts_return_type = "Promise<NativeImage>")]
-pub fn process_png<'env>(env: &'env Env, bytes: &[u8], steps: ProcessSteps) -> Result<PromiseRaw<'env, NativeImage>> {
-    let (bytes, steps) = (bytes.to_vec(), Steps::try_from(steps)?);
-    env.spawn_future_with_callback(async move { blocking(move || process(&bytes, &steps)).await }, NativeImage::adopt)
+pub fn process_png<'env>(env: &'env Env, bytes: &[u8], steps: ProcessSteps, cancel: Option<&CancelToken>) -> Result<PromiseRaw<'env, NativeImage>> {
+    let (bytes, steps, cancel) = (bytes.to_vec(), Steps::try_from(steps)?, watch(cancel));
+    env.spawn_future_with_callback(async move { blocking(move || process(&bytes, &steps), cancel).await }, NativeImage::adopt)
 }
 
 /// Decodes a PNG, applies `steps`, and encodes the result as PNG bytes: one call, no pixels crossing to JavaScript.
 #[napi(ts_return_type = "Promise<Buffer>")]
-pub fn process_png_to_png<'env>(env: &'env Env, bytes: &[u8], steps: ProcessSteps) -> Result<PromiseRaw<'env, Buffer>> {
-    let (bytes, steps) = (bytes.to_vec(), Steps::try_from(steps)?);
+pub fn process_png_to_png<'env>(env: &'env Env, bytes: &[u8], steps: ProcessSteps, cancel: Option<&CancelToken>) -> Result<PromiseRaw<'env, Buffer>> {
+    let (bytes, steps, cancel) = (bytes.to_vec(), Steps::try_from(steps)?, watch(cancel));
     env.spawn_future(async move {
-        blocking(move || {
-            let image = process(&bytes, &steps)?;
-            img::encode_png(&image).map(Buffer::from).map_err(invalid)
-        })
+        blocking(
+            move || {
+                let image = process(&bytes, &steps)?;
+                img::encode_png(&image).map(Buffer::from).map_err(invalid)
+            },
+            cancel,
+        )
         .await
     })
 }

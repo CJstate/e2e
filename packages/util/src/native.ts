@@ -56,18 +56,28 @@ export interface NativeImageHandle {
   readonly width: number;
   readonly height: number;
   pixels(): Uint8Array;
-  encode(): Promise<Uint8Array>;
-  compare(actual: NativeImageHandle, tolerance: ImageTolerance): Promise<RawComparison>;
-  diff(actual: NativeImageHandle, threshold: number): Promise<NativeImageHandle>;
+  encode(cancel?: CancelTokenHandle): Promise<Uint8Array>;
+  compare(actual: NativeImageHandle, tolerance: ImageTolerance, cancel?: CancelTokenHandle): Promise<RawComparison>;
+  diff(actual: NativeImageHandle, threshold: number, cancel?: CancelTokenHandle): Promise<NativeImageHandle>;
+}
+
+/**
+ * The addon's cancel token: a call given one that is cancelled while it still
+ * waits for a worker is dropped, input and all, and rejects with the code
+ * `Cancelled`. A call already running finishes.
+ */
+export interface CancelTokenHandle {
+  cancel(): void;
 }
 
 /** What the addon exports. */
 export interface Binding {
   readonly NativeImage: { fromRgba(data: Uint8Array, width: number, height: number): NativeImageHandle };
+  readonly CancelToken: new () => CancelTokenHandle;
   pngSize(bytes: Uint8Array): ImageSize | null;
-  decodePng(bytes: Uint8Array): Promise<NativeImageHandle>;
-  processPng(bytes: Uint8Array, steps: ProcessSteps): Promise<NativeImageHandle>;
-  processPngToPng(bytes: Uint8Array, steps: ProcessSteps): Promise<Uint8Array>;
+  decodePng(bytes: Uint8Array, cancel?: CancelTokenHandle): Promise<NativeImageHandle>;
+  processPng(bytes: Uint8Array, steps: ProcessSteps, cancel?: CancelTokenHandle): Promise<NativeImageHandle>;
+  processPngToPng(bytes: Uint8Array, steps: ProcessSteps, cancel?: CancelTokenHandle): Promise<Uint8Array>;
 }
 
 /** The platforms a build is published for, each as `@e2e-dev/util-<platform>` (`packages/util/npm/<platform>`). */

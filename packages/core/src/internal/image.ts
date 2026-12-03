@@ -8,8 +8,10 @@
  * Native work cannot be stopped once it starts, so every asynchronous call
  * takes the signal that ends the caller's wait for it, and fails with the
  * signal's error (`CANCELLED` for a bare abort) when it aborts first. The
- * signal is required: a caller with nothing to stop it passes `NEVER_ABORTS`
- * on purpose.
+ * addon gets the signal too, and drops a call it aborted while the call
+ * still waited for a worker, so abandoned work does not hold its input or a
+ * worker. The signal is required: a caller with nothing to stop it passes
+ * `NEVER_ABORTS` on purpose.
  */
 
 import * as util from '@e2e-dev/util';
@@ -29,9 +31,9 @@ type ImageBox = util.ImageBox;
  * is an `E2EError`; any other error is the image's: a caller decides what
  * bytes that are not a PNG mean.
  */
-async function native<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+async function native<T>(call: (options: util.CallOptions) => Promise<T>, signal: AbortSignal): Promise<T> {
   try {
-    return await withAbort(call, signal, cancelledError);
+    return await withAbort(() => call({ signal }), signal, cancelledError);
   } catch (cause) {
     throw codecError(cause);
   }
@@ -65,12 +67,12 @@ export function pngSize(bytes: Uint8Array): { readonly width: number; readonly h
 
 /** Decodes PNG bytes to 8-bit RGBA: any color type, at 1 to 16 bits or with a palette; rejects anything else. */
 export function decodePng(bytes: Uint8Array, signal: AbortSignal): Promise<Image> {
-  return native(() => util.decodePng(bytes), signal);
+  return native((options) => util.decodePng(bytes, options), signal);
 }
 
 /** Encodes an image as PNG bytes, each row adaptively filtered. */
 export function encodePng(image: Image, signal: AbortSignal): Promise<Uint8Array> {
-  return native(() => image.encode(), signal);
+  return native((options) => image.encode(options), signal);
 }
 
 /**
@@ -81,7 +83,7 @@ export function encodePng(image: Image, signal: AbortSignal): Promise<Uint8Array
 export function processPng(bytes: Uint8Array, steps: util.ProcessSteps & { readonly output: 'png' }, signal: AbortSignal): Promise<Uint8Array>;
 export function processPng(bytes: Uint8Array, steps: util.ProcessSteps & { readonly output: 'image' }, signal: AbortSignal): Promise<Image>;
 export function processPng(bytes: Uint8Array, steps: util.ProcessSteps & { readonly output: 'png' | 'image' }, signal: AbortSignal): Promise<Uint8Array | Image> {
-  return native<Uint8Array | Image>(() => (steps.output === 'png' ? util.processPng(bytes, { ...steps, output: 'png' }) : util.processPng(bytes, { ...steps, output: 'image' })), signal);
+  return native<Uint8Array | Image>((options) => (steps.output === 'png' ? util.processPng(bytes, { ...steps, output: 'png' }, options) : util.processPng(bytes, { ...steps, output: 'image' }, options)), signal);
 }
 
 /** The part of `box` inside the image, on whole pixels; undefined when none of it is. */
@@ -101,7 +103,7 @@ export function clipBox(image: { readonly width: number; readonly height: number
  * compares many times and draws the difference once, with `diffImage`.
  */
 export function compareImages(expected: Image, actual: Image, tolerance: util.ImageTolerance, signal: AbortSignal): Promise<util.ImageComparison> {
-  return native(() => expected.compare(actual, tolerance), signal);
+  return native((options) => expected.compare(actual, tolerance, options), signal);
 }
 
 /**
@@ -110,5 +112,5 @@ export function compareImages(expected: Image, actual: Image, tolerance: util.Im
  * painted over it.
  */
 export function diffImage(expected: Image, actual: Image, threshold: number, signal: AbortSignal): Promise<Image> {
-  return native(() => expected.diff(actual, threshold), signal);
+  return native((options) => expected.diff(actual, threshold, options), signal);
 }

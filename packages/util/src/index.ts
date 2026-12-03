@@ -4,9 +4,15 @@
  * Promise. A decoded image stays on the native side as a `NativeImage`, so a
  * caller that compares one image many times decodes it once and never copies
  * its pixels into JavaScript.
+ *
+ * At most one call per core runs at once; the rest wait their turn. Each
+ * call takes a `signal`: when it aborts while the call still waits, the call
+ * is dropped with its input and rejects with the signal's reason. A call
+ * already running cannot be stopped and settles as usual, so a caller that
+ * must stop waiting at once races the Promise against its signal as well.
  */
 
-import { binding, type ImageBox, type ImageSize, type ImageTolerance, type NativeImageHandle, type ProcessSteps, type RawComparison } from './native.ts';
+import { binding, type CancelTokenHandle, type ImageBox, type ImageSize, type ImageTolerance, type NativeImageHandle, type ProcessSteps, type RawComparison } from './native.ts';
 
 export { NativeUtilUnavailableError, type ImageBox, type ImageSize, type ImageTolerance, type ProcessSteps } from './native.ts';
 
@@ -15,6 +21,33 @@ export type ImageComparison =
   | { readonly kind: 'match'; readonly diffPixels: number }
   | { readonly kind: 'size'; readonly expected: ImageBox; readonly actual: ImageBox }
   | { readonly kind: 'pixels'; readonly diffPixels: number; readonly ratio: number };
+
+/** What every asynchronous call takes besides its input. */
+export interface CallOptions {
+  /** Aborting it drops the call while it still waits for a worker; see the module's description. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/**
+ * Runs one native call with a cancel token that `signal`'s abort cancels.
+ * An aborted signal starts nothing; a call the token dropped rejects with
+ * the signal's reason.
+ */
+async function cancellable<T>(signal: AbortSignal | undefined, call: (cancel: CancelTokenHandle | undefined) => Promise<T>): Promise<T> {
+  if (signal === undefined) return call(undefined);
+  signal.throwIfAborted();
+  const token = new (binding().CancelToken)();
+  const cancel = (): void => token.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    return await call(token);
+  } catch (error) {
+    if (signal.aborted && (error as { code?: unknown } | null)?.code === 'Cancelled') throw signal.reason;
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
 
 /** A native buffer's bytes as a plain `Uint8Array`, whose `slice` copies where a `Buffer`'s shares memory. */
 function plain(buffer: Uint8Array): Uint8Array {
@@ -49,8 +82,8 @@ export class NativeImage {
   }
 
   /** The image as PNG bytes, each row adaptively filtered. */
-  async encode(): Promise<Uint8Array> {
-    const png = await this.#handle.encode();
+  async encode(options: CallOptions = {}): Promise<Uint8Array> {
+    const png = await cancellable(options.signal, (cancel) => this.#handle.encode(cancel));
     keepAlive(this);
     return plain(png);
   }
@@ -62,15 +95,15 @@ export class NativeImage {
    * the image, the smaller of the two when both are set, and none when
    * neither is.
    */
-  async compare(actual: NativeImage, tolerance: ImageTolerance): Promise<ImageComparison> {
-    const raw = await this.#handle.compare(actual.#handle, tolerance);
+  async compare(actual: NativeImage, tolerance: ImageTolerance, options: CallOptions = {}): Promise<ImageComparison> {
+    const raw = await cancellable(options.signal, (cancel) => this.#handle.compare(actual.#handle, tolerance, cancel));
     keepAlive(this, actual);
     return narrow(raw);
   }
 
   /** The picture of how `actual`, of this image's size, differs: this image faded, each counted pixel red. */
-  async diff(actual: NativeImage, threshold: number): Promise<NativeImage> {
-    const drawn = await this.#handle.diff(actual.#handle, threshold);
+  async diff(actual: NativeImage, threshold: number, options: CallOptions = {}): Promise<NativeImage> {
+    const drawn = await cancellable(options.signal, (cancel) => this.#handle.diff(actual.#handle, threshold, cancel));
     keepAlive(this, actual);
     return new NativeImage(drawn);
   }
@@ -106,8 +139,8 @@ export function pngSize(bytes: Uint8Array): ImageSize | undefined {
 }
 
 /** Decodes PNG bytes (any color type, 1 to 16 bits, or a palette) to 8-bit RGBA. */
-export async function decodePng(bytes: Uint8Array): Promise<NativeImage> {
-  return new NativeImage(await binding().decodePng(bytes));
+export async function decodePng(bytes: Uint8Array, options: CallOptions = {}): Promise<NativeImage> {
+  return new NativeImage(await cancellable(options.signal, (cancel) => binding().decodePng(bytes, cancel)));
 }
 
 /**
@@ -115,10 +148,10 @@ export async function decodePng(bytes: Uint8Array): Promise<NativeImage> {
  * JavaScript between them: `output: 'png'` encodes the result again,
  * `output: 'image'` keeps it on the native side.
  */
-export function processPng(bytes: Uint8Array, steps: ProcessSteps & { readonly output: 'png' }): Promise<Uint8Array>;
-export function processPng(bytes: Uint8Array, steps: ProcessSteps & { readonly output: 'image' }): Promise<NativeImage>;
-export async function processPng(bytes: Uint8Array, steps: ProcessSteps & { readonly output: 'png' | 'image' }): Promise<Uint8Array | NativeImage> {
+export function processPng(bytes: Uint8Array, steps: ProcessSteps & { readonly output: 'png' }, options?: CallOptions): Promise<Uint8Array>;
+export function processPng(bytes: Uint8Array, steps: ProcessSteps & { readonly output: 'image' }, options?: CallOptions): Promise<NativeImage>;
+export async function processPng(bytes: Uint8Array, steps: ProcessSteps & { readonly output: 'png' | 'image' }, options: CallOptions = {}): Promise<Uint8Array | NativeImage> {
   const { output, ...rest } = steps;
-  if (output === 'png') return plain(await binding().processPngToPng(bytes, rest));
-  return new NativeImage(await binding().processPng(bytes, rest));
+  if (output === 'png') return plain(await cancellable(options.signal, (cancel) => binding().processPngToPng(bytes, rest, cancel)));
+  return new NativeImage(await cancellable(options.signal, (cancel) => binding().processPng(bytes, rest, cancel)));
 }

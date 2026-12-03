@@ -18,6 +18,10 @@ e2e depends on this package. You do not need to install it yourself.
   most one call per core. Two calls copy a whole image on the JavaScript
   thread: `NativeImage.fromRgba` copies its input, and `pixels()` copies the
   image out.
+- Every one of those calls takes `{ signal }`. A call whose signal aborts
+  while it still waits for a thread is dropped with its input and rejects
+  with the signal's reason. A call that is already running cannot be
+  stopped and settles as usual.
 - A decoded image stays on the native side as a `NativeImage`. V8 is told
   how much memory it holds, so many images in a row press the garbage
   collector as their memory does.
