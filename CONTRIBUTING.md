@@ -184,8 +184,11 @@ the build takes the addon of the newest published release, nightly, or
 canary built from the same sources, from npm, and compiles nothing. Once you
 change them, or when no published build matches, it compiles the addon, which
 needs [rustup](https://rustup.rs); rustup installs the toolchain that
-`rust-toolchain.toml` pins on the first build. Set `E2E_NATIVE_FROM_SOURCE=1`
-to always compile:
+`rust-toolchain.toml` pins on the first build. The addon it takes is the
+one the registry serves (npm, or the registry `npm_config_registry` names),
+checked against the integrity that registry records, so you trust whoever
+can publish `@e2e-dev/util-<platform>` there, as you do for any dependency
+you install. Set `E2E_NATIVE_FROM_SOURCE=1` to always compile:
 
 ```sh
 pnpm build

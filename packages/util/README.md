@@ -63,8 +63,11 @@ the `util.<platform>.node` already here when its stamp
 (`util.<platform>.source`) names that hash. Otherwise it takes the addon of
 the newest published `@e2e-dev/util-<platform>` built from those sources,
 checked against the registry's integrity. Only when neither exists does it
-run `cargo build --release`, which needs `rustup`.
-`E2E_NATIVE_FROM_SOURCE=1` always compiles.
+run `cargo build --release`, which needs `rustup`. The integrity check
+proves the bytes are the ones the registry published, not who built them:
+a published build is trusted like any installed dependency, as far as the
+publish rights to `@e2e-dev/util-<platform>` on that registry (npm, or
+`npm_config_registry`) are. `E2E_NATIVE_FROM_SOURCE=1` always compiles.
 
 A release builds the eight addons in `.github/workflows/util-native.yml`
 and puts them in the platform packages (`packages/util/npm/<platform>`),
