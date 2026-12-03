@@ -11,8 +11,9 @@ real API and needs no API keys or network access. Start one as a
 of the real API.
 
 This page has examples for Resend, GitHub, Stripe, Google, Twilio, Slack, and AI
-providers. Choose a service in any of the dropdowns, and every example switches
-to it.
+providers. Choose a service in the dropdown under
+[Start the emulator](#start-the-emulator), and every example on the page
+switches to it.
 
 ## Installation
 
@@ -232,7 +233,7 @@ See [AI providers](https://emulate.dev/docs/ai) in the emulate docs.
 Add the service under `services` in your config and pass the emulator's URL
 to your app through an `env` function:
 
-<Tabs dropdown label="Service">
+<Tabs follow label="Service">
   <Tab title="Resend">
 
 ```ts title="e2e.config.ts"
@@ -487,7 +488,7 @@ export const test = base.extend<{}, {}, typeof config>({});
 
 ## Write the test
 
-<Tabs dropdown label="Service">
+<Tabs follow label="Service">
   <Tab title="Resend">
 
 Sign up with a unique address, then read the sent emails from the emulator's Resend API:
