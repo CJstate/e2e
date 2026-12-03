@@ -627,10 +627,12 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
         return 2;
       }
 
-      const changed = rescope(scopeOf(outcome.config, options.cwd, options.base));
-      // A save that waited for this run was read with the scope it replaced, which may have moved the file to
-      // another target or out of every list: the selection reruns, as a source change does.
-      if (changed && pending?.kind === 'files') pending = { kind: 'source', files: pending.files };
+      const next = scopeOf(outcome.config, options.cwd, options.base);
+      // A save that waited for this run was read with the globs it replaced, which may have moved the file to
+      // another target or out of every list: the selection reruns, as a source change does. A scope that moved
+      // only what the run writes read the save the same way.
+      if (scope !== undefined && !sameGlobs(scope, next) && pending?.kind === 'files') pending = { kind: 'source', files: pending.files };
+      const changed = rescope(next);
       if ((changed || count === 1) && watched.length === 0) {
         if (keyboard === undefined) {
           options.write(`${pc.yellow('nothing to watch')}: no test directory or config file to watch, and no terminal for the keys\n`);
@@ -694,11 +696,16 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
 /** What ends an idle wait: a trigger, a prompt to open, or the end of the session. */
 type Wake = WatchTrigger | 'quit' | 'p' | 't';
 
+/** Whether two runs read a saved file alike: the same root, and the same globs of the selected targets and of every target. */
+function sameGlobs(a: WatchScope, b: WatchScope): boolean {
+  const sameLists = (x: readonly (readonly string[])[], y: readonly (readonly string[])[]): boolean => x.length === y.length && x.every((list, i) => sameTests(list, y[i]!));
+  return a.projectRoot === b.projectRoot && sameLists(a.tests, b.tests) && sameLists(a.watched ?? a.tests, b.watched ?? b.tests);
+}
+
 /** Whether two runs left the same thing to watch, so the watcher can stay. */
 function sameScope(a: WatchScope, b: WatchScope): boolean {
   const same = (x: readonly string[], y: readonly string[]): boolean => x.length === y.length && x.every((item, i) => item === y[i]);
-  const sameLists = (x: readonly (readonly string[])[], y: readonly (readonly string[])[]): boolean => x.length === y.length && x.every((list, i) => sameTests(list, y[i]!));
-  return a.projectRoot === b.projectRoot && a.configPath === b.configPath && sameLists(a.tests, b.tests) && sameLists(a.watched ?? a.tests, b.watched ?? b.tests) && same(a.written, b.written) && same(a.writtenFiles, b.writtenFiles);
+  return sameGlobs(a, b) && a.configPath === b.configPath && same(a.written, b.written) && same(a.writtenFiles, b.writtenFiles);
 }
 
 /** `p`: the positional the next runs select with; empty clears it. Answers nothing when cancelled or an invalid glob. */

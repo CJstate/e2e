@@ -266,5 +266,7 @@ describe('watchSession with target tests globs', () => {
     expect(await filesAfter(moved)).toEqual([]);
     // With the globs unchanged, the file is still api's and runs alone.
     expect(await filesAfter(before)).toEqual(['tests/b/x.e2e.ts']);
+    // So it does when the rerun moved only what the run writes: the watcher starts again, and no glob read the save differently.
+    expect(await filesAfter({ ...(before as object), output: 'out' } as unknown as RunOutcome['config'])).toEqual(['tests/b/x.e2e.ts']);
   });
 });
