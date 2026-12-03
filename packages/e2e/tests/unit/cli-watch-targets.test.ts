@@ -269,4 +269,54 @@ describe('watchSession with target tests globs', () => {
     // So it does when the rerun moved only what the run writes: the watcher starts again, and no glob read the save differently.
     expect(await filesAfter({ ...(before as object), output: 'out' } as unknown as RunOutcome['config'])).toEqual(['tests/b/x.e2e.ts']);
   });
+
+  it('keeps a save still waiting out its debounce when the rerun it arrived in replaces the watcher', async () => {
+    mkdirSync(path.join(root, 'tests', 'a'));
+    mkdirSync(path.join(root, 'tests', 'b'));
+    writeFileSync(path.join(root, 'tests', 'b', 'x.e2e.ts'), '');
+    const [a, b] = ['tests/a/**/*.e2e.ts', 'tests/b/**/*.e2e.ts'];
+    const withTargets = (targets: readonly { name: string; tests: string[] }[]): RunOutcome['config'] => ({ ...(loaded() as object), targets }) as unknown as RunOutcome['config'];
+    const before = withTargets([{ name: 'ui', tests: [a] }, { name: 'api', tests: [b] }]);
+    const moved = withTargets([{ name: 'ui', tests: [a] }, { name: 'api', tests: [a] }, { name: 'web', tests: [b] }]);
+    /** The third run's files: a config change, then a save of tests/b/x.e2e.ts that the rerun outlasts by less than the debounce. */
+    const filesAfter = async (reloaded: RunOutcome['config']): Promise<readonly string[] | undefined> => {
+      const listeners = new Map<string, (event: string, filename: string | null) => void>();
+      const runs: RunOptions[] = [];
+      let finish: (() => void) | undefined;
+      const run = async (options: RunOptions): Promise<RunOutcome> => {
+        runs.push(options);
+        if (runs.length === 2) await new Promise<void>((resolve) => (finish = resolve));
+        return outcome(0, runs.length === 1 ? before : reloaded);
+      };
+      const signals = new SignalLadder();
+      const session = watchSession({
+        base: { files: [], configPath: undefined, targetIds: ['api'] },
+        cwd: root,
+        signals,
+        run,
+        stdin: undefined,
+        write: () => undefined,
+        writeError: () => undefined,
+        pc,
+        clear: true,
+        watch: fakeWatch(listeners),
+      });
+      await settle();
+      listeners.get(root)!('change', 'e2e.config.ts');
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+      expect(runs).toHaveLength(2);
+      // The save is still in the watcher's debounce when the run ends.
+      listeners.get(path.join(root, 'tests', 'b'))!('change', 'x.e2e.ts');
+      finish!();
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+      expect(runs).toHaveLength(3);
+      signals.escalate(() => undefined);
+      await expect(session).resolves.toBe(0);
+      return runs[2]!.files;
+    };
+    // The rerun moved api's globs, so the watcher is replaced: its waiting save is read first, and the selection reruns.
+    expect(await filesAfter(moved)).toEqual([]);
+    // With the scope unchanged the watcher stays, and the save runs alone once its debounce ends.
+    expect(await filesAfter(before)).toEqual(['tests/b/x.e2e.ts']);
+  });
 });

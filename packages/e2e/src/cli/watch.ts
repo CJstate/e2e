@@ -309,6 +309,13 @@ export class ChangeWatcher {
     return watched;
   }
 
+  /** Reports a burst still waiting out its debounce now: what a watcher about to be replaced saw is not lost. */
+  flush(): void {
+    if (this.timer === undefined) return;
+    clearTimeout(this.timer);
+    this.report();
+  }
+
   /** Stops watching; a burst still pending is dropped. */
   close(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
@@ -337,14 +344,16 @@ export class ChangeWatcher {
     else if (change.kind === 'test') this.files.add(change.file);
     else this.sources.add(change.file);
     if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      const changes: WatchChanges = { files: [...this.files].toSorted(), sources: [...this.sources].toSorted(), config: this.config };
-      this.files.clear();
-      this.sources.clear();
-      this.config = false;
-      this.onChanges(changes);
-    }, DEBOUNCE_MS);
+    this.timer = setTimeout(() => this.report(), DEBOUNCE_MS);
+  }
+
+  private report(): void {
+    this.timer = undefined;
+    const changes: WatchChanges = { files: [...this.files].toSorted(), sources: [...this.sources].toSorted(), config: this.config };
+    this.files.clear();
+    this.sources.clear();
+    this.config = false;
+    this.onChanges(changes);
   }
 }
 
@@ -576,6 +585,8 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
   /** Watches `next` in place of the scope watched so far, when it differs; answers whether it did. */
   const rescope = (next: WatchScope): boolean => {
     if (scope !== undefined && sameScope(scope, next)) return false;
+    // A save the old watcher still holds was read with its globs; it joins what waits before the watcher goes.
+    watcher?.flush();
     watcher?.close();
     scope = next;
     watcher = new ChangeWatcher(
@@ -628,11 +639,12 @@ export async function watchSession(options: WatchSessionOptions): Promise<number
       }
 
       const next = scopeOf(outcome.config, options.cwd, options.base);
+      const moved = scope !== undefined && !sameGlobs(scope, next);
+      const changed = rescope(next);
       // A save that waited for this run was read with the globs it replaced, which may have moved the file to
       // another target or out of every list: the selection reruns, as a source change does. A scope that moved
       // only what the run writes read the save the same way.
-      if (scope !== undefined && !sameGlobs(scope, next) && pending?.kind === 'files') pending = { kind: 'source', files: pending.files };
-      const changed = rescope(next);
+      if (moved && pending?.kind === 'files') pending = { kind: 'source', files: pending.files };
       if ((changed || count === 1) && watched.length === 0) {
         if (keyboard === undefined) {
           options.write(`${pc.yellow('nothing to watch')}: no test directory or config file to watch, and no terminal for the keys\n`);
