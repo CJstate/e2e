@@ -24,5 +24,5 @@ test('sending feedback posts it to #feedback', async ({ app, screen, services })
   const channel = channels.find((entry: { name: string }) => entry.name === 'feedback');
   const { messages } = await slack('conversations.history', { channel: channel.id });
 
-  expect(messages).toEqual([expect.objectContaining({ text: feedback })]);
+  expect(messages.map((message: { text: string }) => message.text)).toContain(feedback);
 });

@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
 test('reporting a bug opens a GitHub issue', async ({ app, screen, services }) => {
+  const title = `Checkout fails ${randomUUID()}`;
+
   await app.open('/');
-  await screen.getByRole('textbox', { name: 'Title' }).fill('Checkout fails');
+  await screen.getByRole('textbox', { name: 'Title' }).fill(title);
   await screen.getByRole('button', { name: 'Report bug' }).click();
   await expect(screen.getByRole('heading', { name: 'Thanks for the report' })).toBeVisible();
 
@@ -11,5 +14,7 @@ test('reporting a bug opens a GitHub issue', async ({ app, screen, services }) =
     headers: { authorization: `Bearer ${services.github.token}` },
   });
 
-  expect(await response.json()).toEqual([expect.objectContaining({ title: 'Checkout fails' })]);
+  const issues = await response.json();
+
+  expect(issues.map((issue: { title: string }) => issue.title)).toContain(title);
 });
