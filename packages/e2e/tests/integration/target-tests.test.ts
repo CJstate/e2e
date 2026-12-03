@@ -543,6 +543,24 @@ test.describe('flow', { serial: true }, () => {
     expect(rerun.report.run.carried?.results.map((result) => result.titlePath.join(' > ')) ?? []).toEqual([]);
   });
 
+  it('cuts a serial group the target grep takes one member of alike on every shard, so the shards merge', () => {
+    const created = project({
+      'tests/flow.e2e.ts': "import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test('step b', async () => {});\n});\n",
+      'tests/other.e2e.ts': test('step b other'),
+      'e2e.config.ts': configSource([fakeTarget('g', ', grep: /step b/')]),
+    });
+    for (const shard of ['1', '2']) expect(cli(created.dir, ['run', '--shard', `${shard}/2`, '--output', `s${shard}`]).status).toBe(0);
+    const merged = cli(created.dir, ['merge-reports', 's1', 's2', '--output', 'merged']);
+    expect(merged.stderr).not.toContain('incompatible shard selection');
+    expect(merged.status).toBe(0);
+    const report = JSON.parse(readFileSync(path.join(created.dir, 'merged', 'report.json'), 'utf8')) as { run: { results: { titlePath: string[]; status: string }[] } };
+    expect(report.run.results.map((result) => [result.titlePath.at(-1) ?? '', result.status]).toSorted((a, b) => a[0]!.localeCompare(b[0]!))).toEqual([
+      ['step a', 'passed'],
+      ['step b', 'passed'],
+      ['step b other', 'passed'],
+    ]);
+  });
+
   it('says which files of the selected target register no test', () => {
     const created = project({
       'tests/api/users.e2e.ts': test('api users'),

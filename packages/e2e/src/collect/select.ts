@@ -379,7 +379,8 @@ export function select(
   const withExclusions =
     filters.excluded === undefined ? withShard : applySerialClosure(applyExclusions(withShard, filters.excluded));
   const withSiblings = applySessionSelection(config, withExclusions, sessionProducers, collection.uncollected);
-  const runningUnits = new Set(withSiblings.filter((pair) => pair.disposition === 'run' && pair.test.serialId !== undefined).map(serialUnitKey));
+  // Read before the shard cut, so every shard keeps or drops the same siblings and their reports merge.
+  const runningUnits = new Set(withClosure.filter((pair) => pair.disposition === 'run' && pair.test.serialId !== undefined).map(serialUnitKey));
   const withSessions = withSiblings.filter((pair) => !siblingsOnly.has(pairKey(pair)) || runningUnits.has(serialUnitKey(pair)));
   assertFixtureUse(withSessions, collection, config.projectRoot);
 
