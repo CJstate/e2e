@@ -2,7 +2,8 @@
  * `toHaveScreenshot` decodes, resamples, compares, and encodes on the addon's
  * pool, work that cannot be stopped once it starts. An attempt cancelled
  * while it runs ends the step as cancelled, not as what the work answers
- * later, and an encode it outlives must not leave the file behind.
+ * later, and an encode it outlives must not leave the file behind. Work that
+ * answers after the matcher's timeout is not a pass either.
  */
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -118,5 +119,49 @@ describe('toHaveScreenshot cancelled while the addon works', () => {
     // The stored screenshot is kept as it was, and nothing is written or attached beside it.
     expect([dir].flatMap(filesUnder)).toEqual(stored ? [path.relative(dir, file)] : []);
     if (stored) expect(readFileSync(file)).toEqual(Buffer.from(png));
+  });
+});
+
+describe('toHaveScreenshot whose image work answers after its timeout', () => {
+  /** A stored screenshot of `png` under the project, and a screen that shows `png` too. */
+  function storedScreen(png: Uint8Array): ReturnType<typeof screenFor> {
+    const file = storedFile(path.join(dir, 'project'));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, png);
+    return screenFor(png, new AbortController().signal, false);
+  }
+
+  it('fails a match the comparison returns after the timeout, which a later answer must not turn into a pass', async () => {
+    const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
+    // The comparison waits behind other screenshots on the addon's pool and answers "match" well after the timeout.
+    const compare = vi.spyOn(NativeImage.prototype, 'compare').mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve({ kind: 'match', diffPixels: 0 }), 400)),
+    );
+    const screen = storedScreen(png);
+    await expect(expectFixture(screen).toHaveScreenshot('home', { timeout: 100 })).rejects.toMatchObject({
+      code: 'ASSERTION_FAILED',
+      message: expect.stringContaining('comparing the last screenshot ran past the timeout'),
+    });
+    expect(compare).toHaveBeenCalledOnce();
+  });
+
+  it('fails as out of time when resampling the capture never answers', async () => {
+    const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
+    vi.mocked(processPng).mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const screen = storedScreen(png);
+    await expect(expectFixture(screen).toHaveScreenshot('home', { timeout: 100 })).rejects.toMatchObject({
+      code: 'ASSERTION_FAILED',
+      message: expect.stringContaining('processing the last screenshot ran past the timeout'),
+    });
+  });
+
+  it('fails .not as out of time when the comparison never answers, rather than waiting on it', async () => {
+    const png = encodeRgbaPng({ ...VIEWPORT, data: new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(200) });
+    vi.spyOn(NativeImage.prototype, 'compare').mockImplementation(() => new Promise<never>(() => undefined));
+    const screen = storedScreen(png);
+    await expect(expectFixture(screen).not.toHaveScreenshot('home', { timeout: 100 })).rejects.toMatchObject({
+      code: 'ASSERTION_FAILED',
+      message: expect.stringContaining('comparing the last screenshot ran past the timeout'),
+    });
   });
 });

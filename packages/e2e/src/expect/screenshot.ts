@@ -18,7 +18,7 @@ import type { ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
 import type { ScreenExpectation, ScreenshotOptions } from '@e2e-dev/core/lib/types';
 import { parseScreenshotCall, type ScreenshotCall } from './screenshot-call.ts';
-import { screenshotCapturer, type Capture } from './screenshot-capture.ts';
+import { PAST_WINDOW, screenshotCapturer, withinWindow, type Capture } from './screenshot-capture.ts';
 import { labelAmbiguous, withMessage } from './heading.ts';
 
 /** The stored screenshot one call compares against: its absolute path, and project-relative as a failure names it. */
@@ -39,6 +39,18 @@ interface Run {
   readonly capture: () => Promise<Capture>;
   /** Ends the wait for native image work: the attempt's cancellation, and an enclosing `expect.poll` read's. */
   readonly signal: AbortSignal;
+}
+
+/** Why a poll whose last comparison the read window closed on has no answer for that screenshot. */
+const COMPARING_PAST_WINDOW = 'comparing the last screenshot ran past the timeout';
+
+/**
+ * Compares two images within the read window (`withinWindow`): a comparison
+ * that would answer after the matcher's timeout returns `PAST_WINDOW`, so a
+ * late match never passes.
+ */
+function compareWithin(run: Run, expected: Image, actual: Image): Promise<ImageComparison | typeof PAST_WINDOW> {
+  return withinWindow(run.reads, run.signal, (signal) => compareImages(expected, actual, run.call.tolerance, signal));
 }
 
 /** The `expect(screen, message?)` surface; a scoped screen (a frame) refuses, since its box is not known. */
@@ -140,14 +152,23 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
       }
       captures += 1;
       const current = capture.image;
-      const comparison = expected === undefined ? undefined : await compareImages(expected, current, run.call.tolerance, run.signal);
+      const comparison = expected === undefined ? undefined : await compareWithin(run, expected, current);
+      if (comparison === PAST_WINDOW) {
+        missing = COMPARING_PAST_WINDOW;
+        return undefined;
+      }
       latest = { image: current, comparison };
       if (comparison?.kind === 'match') return true;
       if (!settles) return false;
       const before = previous;
       previous = current;
       if (before === undefined) return false;
-      if ((await compareImages(before, current, run.call.tolerance, run.signal)).kind === 'match') {
+      const held = await compareWithin(run, before, current);
+      if (held === PAST_WINDOW) {
+        missing = COMPARING_PAST_WINDOW;
+        return undefined;
+      }
+      if (held.kind === 'match') {
         settled = current;
         return true;
       }
@@ -214,8 +235,13 @@ async function expectDifferent(run: Run, expected: Image | undefined, deadline: 
         missing = capture.missing;
         return undefined;
       }
+      const comparison = await compareWithin(run, expected, capture.image);
+      if (comparison === PAST_WINDOW) {
+        missing = COMPARING_PAST_WINDOW;
+        return undefined;
+      }
       compared = true;
-      return (await compareImages(expected, capture.image, run.call.tolerance, run.signal)).kind === 'match';
+      return comparison.kind === 'match';
     },
     onTimeout: (cause) =>
       compared
