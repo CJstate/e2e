@@ -44,6 +44,9 @@ interface Run {
 /** Why a poll whose last comparison the read window closed on has no answer for that screenshot. */
 const COMPARING_PAST_WINDOW = 'comparing the last screenshot ran past the timeout';
 
+/** The line a failure built from an earlier comparison adds when a later one ran past the window. */
+const LATER_PAST_WINDOW = 'comparing a later screenshot ran past the timeout, so this is the last comparison that finished';
+
 /**
  * Compares two images within the read window (`withinWindow`): a comparison
  * that would answer after the matcher's timeout returns `PAST_WINDOW`, so a
@@ -139,6 +142,8 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
   let unsettled: readonly [Image, Image] | undefined;
   let settled: Image | undefined;
   let captures = 0;
+  // Whether the newest comparison ran past the window, so a failure built from an older one says so.
+  let late = false;
   await pollReads({
     deadline,
     reads: run.reads,
@@ -155,8 +160,10 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
       const comparison = expected === undefined ? undefined : await compareWithin(run, expected, current);
       if (comparison === PAST_WINDOW) {
         missing = COMPARING_PAST_WINDOW;
+        late = true;
         return undefined;
       }
+      late = false;
       latest = { image: current, comparison };
       if (comparison?.kind === 'match') return true;
       if (!settles) return false;
@@ -166,6 +173,7 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
       const held = await compareWithin(run, before, current);
       if (held === PAST_WINDOW) {
         missing = COMPARING_PAST_WINDOW;
+        late = true;
         return undefined;
       }
       if (held.kind === 'match') {
@@ -178,7 +186,7 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
     onTimeout: async (cause) => {
       if (latest === undefined) return failure(run.heading, missing ?? (cause === undefined ? 'no screenshot was taken' : 'the last screenshot ran past the timeout'), run.stored, 'no screenshot', cause);
       if (!settles && expected !== undefined && latest.comparison !== undefined && latest.comparison.kind !== 'match') {
-        return mismatch(run, expected, latest.image, latest.comparison, cause);
+        return mismatch(run, expected, latest.image, latest.comparison, cause, late);
       }
       const images: string[] = [];
       if (unsettled !== undefined) {
@@ -189,7 +197,9 @@ async function matchOrSettle(run: Run, expected: Image | undefined, deadline: De
       }
       const message = captures < 2
         ? `took ${captures} screenshot${captures === 1 ? '' : 's'} before the timeout and needs two the same; give it a longer timeout`
-        : `the screen never held still: no two of ${captures} screenshots in a row were the same`;
+        : late
+          ? `no two of ${captures} screenshots in a row were found the same: ${COMPARING_PAST_WINDOW}`
+          : `the screen never held still: no two of ${captures} screenshots in a row were the same`;
       return failure(run.heading, [message, ...images].join('\n'), run.stored, 'no stable screenshot', cause);
     },
   });
@@ -223,6 +233,7 @@ async function expectDifferent(run: Run, expected: Image | undefined, deadline: 
     throw failure(run.heading, `no stored screenshot at ${run.stored.shown} to differ from`, run.stored, 'no stored screenshot');
   }
   let compared = false;
+  let late = false;
   let missing: string | undefined;
   await pollReads({
     deadline,
@@ -238,14 +249,16 @@ async function expectDifferent(run: Run, expected: Image | undefined, deadline: 
       const comparison = await compareWithin(run, expected, capture.image);
       if (comparison === PAST_WINDOW) {
         missing = COMPARING_PAST_WINDOW;
+        late = true;
         return undefined;
       }
       compared = true;
+      late = false;
       return comparison.kind === 'match';
     },
     onTimeout: (cause) =>
       compared
-        ? failure(run.heading, `the screen still matches ${run.stored.shown}`, run.stored, 'matching', cause)
+        ? failure(run.heading, [`the screen still matches ${run.stored.shown}`, ...(late ? [LATER_PAST_WINDOW] : [])].join('\n'), run.stored, 'matching', cause)
         : failure(run.heading, missing ?? (cause === undefined ? 'no screenshot was taken' : 'the last screenshot ran past the timeout'), run.stored, 'no screenshot', cause),
   });
 }
@@ -263,13 +276,18 @@ async function readStored(api: string, stored: Stored, signal: AbortSignal): Pro
   }
 }
 
-/** The failure of a comparison that never matched, the diff, actual, and stored images attached and named in the message. */
+/**
+ * The failure of a comparison that never matched, the diff, actual, and
+ * stored images attached and named in the message. `late` says a later
+ * comparison ran past the window, so this one is not of the last screenshot.
+ */
 async function mismatch(
   run: Run,
   expected: Image,
   actual: Image,
   comparison: Exclude<ImageComparison, { kind: 'match' }>,
   cause: unknown,
+  late = false,
 ): Promise<TestError> {
   const { stem } = run.call;
   const images = [
@@ -281,7 +299,7 @@ async function mismatch(
   const observed = comparison.kind === 'size'
     ? `a ${comparison.actual.width}x${comparison.actual.height} screenshot where ${shown} is ${comparison.expected.width}x${comparison.expected.height}`
     : `${comparison.diffPixels} pixels (${formatRatio(comparison.ratio)} of the image) differ from ${shown}`;
-  return failure(run.heading, [`${observed}; run with --update-snapshots to keep this run's`, ...images].join('\n'), run.stored, observed, cause);
+  return failure(run.heading, [`${observed}; run with --update-snapshots to keep this run's`, ...(late ? [LATER_PAST_WINDOW] : []), ...images].join('\n'), run.stored, observed, cause);
 }
 
 /** An assertion failure naming the stored screenshot. */
