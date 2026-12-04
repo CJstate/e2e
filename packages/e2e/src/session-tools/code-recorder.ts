@@ -323,7 +323,14 @@ export class Recorder {
     if (depth > MAX_DEPTH) return 'undefined';
     if (Array.isArray(value)) return `[${value.map((item) => this.spell(item, depth + 1, byName)).join(', ')}]`;
     if (value instanceof Date) return `new Date(${String(value.getTime())})`;
-    if (!isPlainObject(value)) return `/* ${value.constructor?.name ?? 'object'} */ undefined`;
+    // What `request` takes beside plain data and a test can write in one expression, each string through the ledger like any other.
+    if (value instanceof URLSearchParams || value instanceof Headers) {
+      // A name is spelled out: only a value may be a credential's username, as with the keys of a plain object.
+      const entries = [...value].map(([name, item]) => `[${this.spell(name, depth + 2)}, ${this.spell(item, depth + 2, byName)}]`);
+      return `new ${value instanceof Headers ? 'Headers' : 'URLSearchParams'}([${entries.join(', ')}])`;
+    }
+    // An object only its maker can write, such as a FormData or bytes. Written as `undefined`, the line would run in a test and act without it, so it throws there instead.
+    if (!isPlainObject(value)) return `(() => { throw new Error('run_code passed ${describeClass(value)} here: build it in the test'); })()`;
     const entries = Object.entries(value).filter(([, item]) => item !== undefined);
     return `{ ${entries.map(([key, item]) => `${IDENTIFIER.test(key) ? key : JSON.stringify(key)}: ${this.spell(item, depth + 1, byName)}`).join(', ')} }`;
   }
@@ -333,6 +340,13 @@ export class Recorder {
 function own(real: object, key: symbol): unknown {
   const value: unknown = Reflect.get(real, key, real);
   return typeof value === 'function' ? (value.bind(real) as unknown) : value;
+}
+
+/** `a FormData`, for the class of an object a line cannot write; only a name an identifier could be, so it cannot end the string it is written in. */
+function describeClass(value: object): string {
+  const name: unknown = value.constructor?.name;
+  if (typeof name !== 'string' || !IDENTIFIER.test(name)) return 'an object';
+  return `${/^[AEIO]/.test(name) ? 'an' : 'a'} ${name}`;
 }
 
 /** Test API calls that give a value back and still act: a locator's screenshot scrolls the app and leaves a file. */

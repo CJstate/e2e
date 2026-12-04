@@ -113,8 +113,8 @@ Full reference: docs/reference/mcp.mdx.
 Use `run_code` for most of the work in a session. One call reads the
 screen, computes on what it read, acts, and asserts, where single actions
 take one call each and an `observe` between them. `screen`, `app`,
-`expect`, `credentials`, `secrets`, `services`, and the engine's fixture
-(`browser` or `device`) are in scope; there is no `page`.
+`request`, `expect`, `credentials`, `secrets`, `services`, and the engine's
+fixture (`browser` or `device`) are in scope; there is no `page`.
 
 - A step that repeats (rows of a list, a form with many fields): loop over
   it in one call.
@@ -125,6 +125,10 @@ take one call each and an `observe` between them. `screen`, `app`,
   the `expect` that checks the outcome at the end.
 - Something `screen` does not reach: call the engine's fixture, such as
   `await browser.evaluate(() => document.title)`.
+- An HTTP call, to seed data or check what the API returns:
+  `const created = await request.post('/api/orders', { json: { sku: 'A1' } });`
+  then `return await created.json()`. The draft keeps the call as a `const`
+  line; write its checks into the test yourself.
 
 ```js
 const rows = screen.getByRole('listitem');

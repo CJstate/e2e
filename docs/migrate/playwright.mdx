@@ -203,7 +203,7 @@ run only in a browser, so a test that uses it declares
 | `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `browser.setCookies()`, `browser.cookies(urls)`, `browser.clearCookies()` |
 | The `browserName` fixture, `browser.browserType().name()`, `browser.version()` | [`browser.name`](/reference/web#name-version), `browser.version`; `test.skip(browser.name === 'firefox', reason)` in the body |
 | `context.setOffline(true)` | [`browser.setNetwork('offline')`](/reference/web#setnetwork), `'online'` to go back |
-| The `request` fixture: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | the same on [`request`](/reference/request): `{ json }` for `data` (it refuses an `undefined` value or a `Date`), the query in the URL for `params`, `{ redirect: 'manual' }` for `maxRedirects: 0`, `status` and `headers` as properties. It keeps no cookies between calls: pass a token or session cookie in `headers` |
+| The `request` fixture: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | the same on [`request`](/reference/request): `{ json }` for `data` (it refuses an `undefined` value or a `Date`), `{ params }` the same, `{ body: new URLSearchParams(...) }` for `form`, `{ body: formData }` for `multipart`, `{ body: buffer }` for a `Buffer` in `data`, `{ redirect: 'manual' }` for `maxRedirects: 0`, `failOnStatusCode` the same, `status`, `ok`, `statusText`, and `headers` as properties. It keeps no cookies between calls: pass a token or session cookie in `headers` |
 | `page.request`, which shares the page's cookies | `request` with a `cookie` header from `browser.cookies(url)`, see [Signed-in requests](/api-testing#signed-in-requests) |
 
 </Accordion>
@@ -318,7 +318,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | --- | --- |
 | `devices['iPhone 15']`, `isMobile`, `hasTouch` | `web({ viewport, userAgent, deviceScaleFactor })`; a mobile target for real touch |
 | `waitForFunction()` | `expect.poll` over `browser.evaluate` |
-| `page.on('request')`, `response.ok()` | Wait for one request with `browser.waitForRequest` or `browser.waitForResponse`. To observe every request, record `route.request` in a `browser.route` handler and call `route.fallback()`. For `response.ok()`, use `expect(response).toBeOK()` or check `response.status` |
+| `page.on('request')`, `response.ok()` | Wait for one request with `browser.waitForRequest` or `browser.waitForResponse`. To observe every request, record `route.request` in a `browser.route` handler and call `route.fallback()`. `response.ok()` is the `ok` property, or use `expect(response).toBeOK()` |
 | `route.fulfill({ response })`, `route.abort(code)`, `route.fetch(options)`, `request.postDataJSON()` | Pass `status`, `headers`, and `body` from `route.fetch()` to `route.fulfill()`. For `postDataJSON()`, read `postData` on the `WebRequest`: `undefined` with no body, where Playwright returns `null`; `JSON.parse` it for JSON, `Object.fromEntries(new URLSearchParams(postData))` for a form |
 | `page.addLocatorHandler()` | Dismiss the overlay in `beforeEach`, or set its consent cookie with `browser.setCookies` |
 | `page.on('console')`, `page.on('pageerror')` | A `browser.addInitScript` that records to a `window` array |

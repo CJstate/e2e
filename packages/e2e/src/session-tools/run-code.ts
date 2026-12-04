@@ -1,8 +1,8 @@
 /**
  * The session's `run_code`: JavaScript run against the live app, in the
  * server's own Node process, on the objects a test body gets. `screen`,
- * `app`, `expect`, `credentials`, `secrets`, `services`, and the engine's
- * fixtures (`browser`, `device`) are the real ones, so a line waits,
+ * `app`, `request`, `expect`, `credentials`, `secrets`, `services`, and the
+ * engine's fixtures (`browser`, `device`) are the real ones, so a line waits,
  * matches, and fails as it does in a test, and a line that passes here is
  * one a test can hold. `code-recorder.ts` stands between the code and those
  * objects only to write down the test line each call spells, for the result
@@ -42,7 +42,7 @@ const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
 type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'runId' | 'attemptId'> & {
-  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services'>;
+  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'request' | 'services'>;
 };
 
 /** What the session hands `run_code`. */
@@ -107,6 +107,7 @@ const RUN_CODE_API: readonly string[] = [
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
   'app: open(path?), restart(), clearState(), back().',
+  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, signal, and failOnStatusCode. It sends no cookie of the browser's. The response has status, ok, statusText, url, headers, and the reads json(), text(), body(): const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). A call waits the config's actionTimeout, or its own timeout option.",
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
@@ -175,16 +176,17 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
   try {
     const body = compile(args.code, Object.keys(scope));
-    const call = asRunCodeCall(
-      (cause) => {
-        stray.push({ cause });
-        strayed(cause);
-      },
-      () => body(scope),
-    );
-    end = call.end;
     // The code is left behind at a cancel, the timeout, or a stray error: it may never settle.
     const run = (): Promise<unknown> => {
+      // Started here, under the cap: a call the code makes before its first await reads the budget at once, as `request` does, and would be bound by neither the cap nor the cancel.
+      const call = asRunCodeCall(
+        (cause) => {
+          stray.push({ cause });
+          strayed(cause);
+        },
+        () => body(scope),
+      );
+      end = call.end;
       const result = Promise.race([call.result, firstStray]);
       return signal === undefined ? result : withAbort(result, signal, cancelledError);
     };
@@ -222,7 +224,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
 
 /**
  * The objects the code has in scope, each wrapped so its calls are recorded:
- * the attempt's `app`, `services`, and engine fixtures, a `screen` wired
+ * the attempt's `app`, `request`, `services`, and engine fixtures, a `screen` wired
  * like the attempt's, with lines that wait `timeout` by default, and
  * `expect`, `credentials`, and `secrets` as a test imports them.
  */
@@ -254,6 +256,7 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
   const real: Record<string, unknown> = {
     screen,
     app: attempt.fixtures.app,
+    request: attempt.fixtures.request,
     expect: Object.assign((actual: unknown, message?: string): unknown => Reflect.apply(expect, undefined, [actual, message]), expect, { soft: softly }),
     credentials,
     secrets,
@@ -308,7 +311,7 @@ function softened<E extends object>(expectation: E, soft: SoftFailures): E {
 }
 
 /** The names the code always has, which an engine's fixture of the same name does not replace. */
-const BUILT_IN = ['screen', 'app', 'expect', 'credentials', 'secrets', 'services'] as const;
+const BUILT_IN = ['screen', 'app', 'request', 'expect', 'credentials', 'secrets', 'services'] as const;
 
 /** The globals the code gets the call's own of. */
 const SHADOWED = ['console', 'queueMicrotask'] as const;

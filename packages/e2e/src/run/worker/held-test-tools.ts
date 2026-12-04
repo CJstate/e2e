@@ -15,6 +15,7 @@ import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { createAttemptArtifacts, writeScreenshot, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createApp, createEngineFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createRequest } from '@e2e-dev/core/lib/run/request';
 import { outputLayout } from '@e2e-dev/core/lib/run/output';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -428,7 +429,11 @@ export class HeldTestTools {
         runId,
         attemptId,
         fixtures: Object.defineProperties(
-          { app: createApp({ config, steps, target, session, artifacts }, locator), services: this.options.services },
+          {
+            app: createApp({ config, steps, target, session, artifacts }, locator),
+            request: createRequest({ environment: { steps, target, budget: statementBudget }, actionTimeout: () => locator.actionTimeout }),
+            services: this.options.services,
+          },
           Object.getOwnPropertyDescriptors(createEngineFixtures({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts })),
         ),
       };
