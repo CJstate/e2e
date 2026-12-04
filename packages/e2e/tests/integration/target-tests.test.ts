@@ -380,6 +380,16 @@ test('smoke elsewhere', async () => {});
     await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['ui'] })).rejects.toThrow(/\.only is rejected in CI/);
   });
 
+  it('takes a .only on a test its platforms option keeps off the selected target as one the run did not name', async () => {
+    const created = project({
+      'tests/a.e2e.ts': "import { test } from 'e2e';\ntest('login', async () => {});\ntest('export', { only: true, platforms: ['ios'] }, async () => {});\n",
+      'e2e.config.ts': configSource([fakeTarget('api'), "{ name: 'phone', engine: createFakeEngine({ state: true, platform: 'ios' }).engine, app: FAKE_APP }"]),
+    });
+    await expect(listExisting(created, { env: cleanEnv(), targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
+    await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
+    await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['phone'] })).rejects.toThrow(/\.only is rejected in CI/);
+  });
+
   it('focuses a describe.only on a target whose grep keeps its inner test.only off, as a test the lines leave out', async () => {
     const created = project({
       'tests/a.e2e.ts': "import { test } from 'e2e';\ntest.describe.only('checkout', () => {\n  test('smoke pays', async () => {});\n  test.only('slow export', async () => {});\n});\ntest('smoke outside', async () => {});\n",
