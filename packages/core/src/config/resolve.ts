@@ -17,7 +17,7 @@ import { boundedInt, checkIntervals, DEFAULT_PASS_OPTIONS, describeType, describ
 import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
-import { credentialNamed, credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
+import { credentialNamed, credentialSecretName, declaredSecrets, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 import { registerProviderKeys, staticOutputLedger } from '../run/secrecy.ts';
 import { normalizeTests, titlePatterns } from './test-globs.ts';
 
@@ -244,7 +244,8 @@ export function resolveProjectConfig(
  * output directory) and come before the run registers the config's secrets,
  * so nothing else would redact them for a caller that is not the CLI. The
  * secret values are those the config makes available; when even those cannot
- * be read, the error about the secrets themselves stands in for it.
+ * be read, the error about the secrets themselves stands in for it, with every
+ * value the declarations hold taken out.
  */
 function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.ProcessEnv): unknown {
   // A config that is not an object declares no secrets, and its error quotes nothing of it.
@@ -253,15 +254,25 @@ function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.Pro
   try {
     secrets = resolveAvailableSecrets(raw, env);
   } catch (secretError) {
-    // Without the secrets nothing says which text is safe: report the declaration to fix first, which quotes no value.
+    // Without the secrets nothing says which text is safe: report the declaration to fix first, which comes redacted.
     return secretError instanceof ConfigurationError
       ? secretError
       : new ConfigurationError(cause.code, 'the config is invalid, and its secrets could not be read to make the message safe to print; fix secrets and credentials first');
   }
+  return redacted(cause, secrets, env);
+}
+
+/** The error about an invalid declaration, with every value the declarations hold taken out: its names and keys are config text a secret may have been written as. */
+function redactedDeclarationError(cause: unknown, raw: SecretConfig, env: NodeJS.ProcessEnv): unknown {
+  return cause instanceof ConfigurationError ? redacted(cause, declaredSecrets(raw, env), env) : cause;
+}
+
+/** `error` with the static values of `secrets` and the provider keys of the process and of `env` taken out of its message. */
+function redacted(error: ConfigurationError, secrets: ResolvedConfig['allSecrets'], env: NodeJS.ProcessEnv): ConfigurationError {
   // A key only the supplied environment holds, as a host's own `env` does: the ledger redacts the keys the process knows.
   registerProviderKeys(env);
-  const message = staticOutputLedger(secrets).redact(cause.message);
-  return message === cause.message ? cause : new ConfigurationError(cause.code, message);
+  const message = staticOutputLedger(secrets).redact(error.message);
+  return message === error.message ? error : new ConfigurationError(error.code, message);
 }
 
 /** `resolveProjectConfig` without the redaction of its errors. */
@@ -803,7 +814,7 @@ function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv): ResolvedSecr
 /** Publisher jobs can redact each available value, including passwords without usernames. */
 export function resolveAvailableSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
   const { values, invalid } = collectSecrets(raw, env);
-  if (invalid !== undefined) throw invalid.cause;
+  if (invalid !== undefined) throw redactedDeclarationError(invalid.cause, raw, env);
   return values.allSecrets;
 }
 
@@ -894,7 +905,8 @@ function checkCredentialShape(name: string, credential: unknown): void {
     if (!CREDENTIAL_KEYS.has(key)) {
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `unknown key "${key}" in credential "${name}"; a credential has username and password${didYouMean(key, [...CREDENTIAL_KEYS])}`,
+        // The key is config text a secret may have been written as: name the credential, never the key.
+        `credential "${name}" has a key other than username and password${didYouMean(key, [...CREDENTIAL_KEYS])}`,
       );
     }
   }

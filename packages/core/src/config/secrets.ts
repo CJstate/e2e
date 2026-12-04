@@ -118,6 +118,33 @@ export function secretValueProblem(value: unknown): string {
     : 'must be a non-empty string or a provider function';
 }
 
+/**
+ * Every static value long enough to redact that the declarations or their
+ * override variables hold, whether or not the declaration around it is
+ * valid, each under a name of its own that quotes nothing of the config:
+ * what an error about an invalid declaration is redacted with, since the
+ * values the declarations resolve to are not there to read.
+ */
+export function declaredSecrets(
+  raw: { readonly credentials?: unknown; readonly secrets?: unknown },
+  env: NodeJS.ProcessEnv,
+): ReadonlyMap<string, { readonly name: string; readonly purpose: SecretPurpose; readonly value: string }> {
+  const values: unknown[] = [];
+  for (const [name, credential] of entriesOf(raw.credentials)) {
+    values.push(env[`${envName('E2E_USER', name)}_PASSWORD`], credential, ...entriesOf(credential).map(([, value]) => value));
+  }
+  for (const [name, entry] of entriesOf(raw.secrets)) values.push(env[envName('E2E_SECRET', name)], entry);
+  const secrets = [...new Set(values.filter((value): value is string => typeof value === 'string' && isSecretValue(value)))];
+  return new Map(secrets.map((value, index) => {
+    const name = `declared-secret-${index + 1}`;
+    return [name, { name, purpose: 'generic-secret', value }] as const;
+  }));
+}
+
+function entriesOf(value: unknown): [string, unknown][] {
+  return typeof value === 'object' && value !== null ? Object.entries(value) : [];
+}
+
 /** `E2E_USER_ADMIN`, `E2E_SECRET_STRIPE_KEY`: the name uppercased, everything outside A-Z0-9 as `_`. */
 export function envName(prefix: 'E2E_USER' | 'E2E_SECRET', name: string): string {
   return `${prefix}_${name.toUpperCase().replaceAll(/[^A-Z0-9]/g, '_')}`;

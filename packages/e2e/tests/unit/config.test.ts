@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { discoverConfig } from '../../src/config/load.ts';
 import { engineAppInfo } from '@e2e-dev/core/lib/config/app';
 import { digestTargets } from '@e2e-dev/core/lib/config/targets';
-import { isCiMode, resolveProjectConfig, type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, resolveAvailableSecrets, resolveProjectConfig, type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { ConfigurationError, defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { protocolEngine } from '@e2e-dev/core/lib/engine/protocol/client';
@@ -135,6 +135,33 @@ describe('resolveConfig', () => {
         thrown = cause;
       }
       expect(thrown).toEqual(new ConfigurationError('INVALID_CONFIG', message));
+    }
+  });
+
+  it('quotes no secret an invalid declaration holds, when the error about it stands in for the config error', () => {
+    const value = 'secret-value-123';
+    for (const [declarations, env] of [
+      // The secret written as a key of its own credential.
+      [{ credentials: { admin: { username: 'admin', password: value, [value]: 1 } } }, {}],
+      // The secret written as the name of another declaration, its value in the config or in an override variable.
+      [{ credentials: { admin: { username: 'admin', password: value } }, secrets: { [value]: 'short' } }, {}],
+      [{ credentials: { admin: { username: 'admin' } }, secrets: { [value]: 'short' } }, { E2E_USER_ADMIN_PASSWORD: value }],
+    ] as const) {
+      let thrown: unknown;
+      try {
+        resolveProjectConfig({ targets: TARGETS, tests: [], ...declarations } as never, { projectRoot: ROOT, env: { ...BASE_ENV, ...env } });
+      } catch (cause) {
+        thrown = cause;
+      }
+      expect(thrown).toBeInstanceOf(ConfigurationError);
+      expect((thrown as ConfigurationError).message).not.toContain(value);
+      // `merge-reports` and the telemetry check read the secrets alone, with no config error to stand in for.
+      expect(() => resolveAvailableSecrets(declarations as never, { ...BASE_ENV, ...env })).toThrow(ConfigurationError);
+      try {
+        resolveAvailableSecrets(declarations as never, { ...BASE_ENV, ...env });
+      } catch (cause) {
+        expect((cause as ConfigurationError).message).not.toContain(value);
+      }
     }
   });
 
@@ -626,7 +653,7 @@ describe('resolveConfig', () => {
       resolve({
         credentials: { admin: { username: 'admin', password: 'admin-pass', usename: 'admin' } as never },
       }),
-    ).toThrow(/unknown key "usename" in credential "admin"; a credential has username and password; did you mean "username"\?/);
+    ).toThrow(/credential "admin" has a key other than username and password; did you mean "username"\?/);
     expect(() => resolve({ credentials: { admin: null as never } })).toThrow(
       /credential "admin" must be an object of \{ username, password \}, got null/,
     );
