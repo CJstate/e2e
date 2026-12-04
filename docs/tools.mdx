@@ -49,13 +49,39 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 await expect(screen.getByText('Order confirmed')).toBeVisible();
 ```
 
+The agent reads at most 400 lines or 16 KiB of a tool's result and is told
+what was cut. A larger object result reaches it as JSON text cut at 16 KiB,
+unless the tool's `toModelOutput` renders it.
+
 <Note>
 Avoid naming a custom tool after built-in actions (`tap`, `screenshot`,
 `complete_step`, `locate`, `run_code`, `test_lines`, `start_recording`,
 `stop_recording`, or `report_finding`), because reserved names fail config
-validation. Always wrap tools with `defineTool`, and don't combine `tools`
-with a custom `executor`.
+validation. Always wrap tools with `defineTool`, and don't combine an
+agent's `tools` with a custom `executor`.
 </Note>
+
+## Pass a tool to one call
+
+To offer a tool to a single step, pass it in the `tools` of that
+`agent.act` call:
+
+```ts
+await agent.act('seed the cart with SKU {sku}, then check out', {
+  params: { sku: 'SHIRT-BLUE-M' },
+  tools: { seedCart },
+});
+```
+
+The agent gets these tools beside the configured ones for that call only. A
+tool here replaces a configured tool of the same name. A custom executor
+must [declare `tools: true`](/executors#what-the-executor-handles) to take
+them.
+
+A value the agent types after a tool returned it, or failed with it, is
+not [replayed](/cache#limits-and-gaps): that part of the step runs live
+on every run. Pass a value that stays the same between runs in `params`
+instead.
 
 ## Declare what a tool does
 
@@ -74,7 +100,6 @@ This example saves a masked screenshot as report evidence when pixels are
 available:
 
 ```ts
-import { randomUUID } from 'node:crypto';
 import { defineTool, getToolContext } from 'e2e/agent';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -90,7 +115,7 @@ const captureEvidence = defineTool(
       if (pixels === undefined) {
         return { withheld: observation.pixelsWithheld ?? 'UNSUPPORTED_CAPABILITY' };
       }
-      const id = await context.attachScreenshot(pixels, `evidence-${randomUUID()}`);
+      const id = await context.attachScreenshot(pixels, 'evidence');
       return { evidence: id };
     },
   }),
@@ -104,7 +129,8 @@ const captureEvidence = defineTool(
 - In a `mutates: true` tool, `observe()` fails with `POLICY_DENIED`.
   Observe in a separate read-only tool.
 - `attachScreenshot(pixels, label)` adds the image to the step's artifacts
-  and returns its artifact id. A reused label overwrites the earlier image.
+  and returns its artifact id. A reused label gets a numbered file
+  (`evidence-2.png`).
 
 ## Read a node's computed style
 
@@ -144,8 +170,8 @@ Use `platforms` on a test to skip targets without style reads.
 
 ## Device toolkits
 
-`@e2e-dev/mobile` has a ready tool pack, `mobileTools`, with `open_app`,
-`swipe`, and `alert`. Spread it to add your own tools beside it:
+`@e2e-dev/mobile` has a ready tool pack, `mobileTools`, with `open_app`
+and `alert`. Spread it to add your own tools beside it:
 
 ```ts
 tools: { ...mobileTools(iphone, pixel), seedCart },

@@ -7,19 +7,21 @@ import { envFlag, envValue } from '../internal/env.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import { canonicalDigest, sha256Hex } from '../internal/ids.ts';
 import { isStrictlyInside, realpathOfExisting } from '../internal/paths.ts';
+import type { ImageTolerance } from '../internal/image.ts';
 import { didYouMean } from '../internal/suggest.ts';
 import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES, type RecordingKind, type ResolvedRecording } from '../internal/recording-modes.ts';
 import { isStepExecutor } from '../agent/executor.ts';
 import { compileGlob, literalPrefix } from '../internal/globs.ts';
-import { isPlainObject, rejectUnknownKeys } from '../internal/options.ts';
 import { isRecord } from './command.ts';
-import { boundedInt, checkIntervals, DEFAULT_PASS_OPTIONS, describeType, describeValue, optionalBoolean, timerMs } from './validate.ts';
+import { resolveExpectConfig } from './expect-group.ts';
+import { boundedInt, describeType, describeValue, optionalBoolean, timerMs } from './validate.ts';
 import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
 import { credentialNamed, credentialSecretName, declaredSecrets, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 import { registerProviderKeys, staticOutputLedger } from '../run/secrecy.ts';
 import { normalizeTests, titlePatterns } from './test-globs.ts';
+import { resolveSnapshotPathTemplate } from './snapshot-path.ts';
 
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
 export type { ResolvedApp } from './app.ts';
@@ -55,6 +57,8 @@ export interface ResolvedConfig {
   readonly actionTimeout: number;
   readonly assertionTimeout: number;
   readonly toPass: Readonly<Required<PassOptions>>;
+  /** The tolerance a `toHaveScreenshot` call starts from: the config's `expect.toHaveScreenshot` over the defaults. */
+  readonly toHaveScreenshot: ImageTolerance;
   readonly cleanupTimeout: number;
   readonly retries: number;
   readonly failOnSkippedFailure: boolean;
@@ -65,6 +69,8 @@ export interface ResolvedConfig {
   readonly artifactStore: ArtifactStore | undefined;
   /** Absolute directory the run writes its results to: `--output`, else the config's `output`, else `<projectRoot>/.e2e`. */
   readonly output: string;
+  /** Where `toHaveScreenshot` keeps a stored screenshot, from the project root: the config's `snapshotPathTemplate`, else beside the test file. */
+  readonly snapshotPathTemplate: string;
   /**
    * The agents unpinned tests run as, one result each: `agents.default`, or
    * the names `--agent` gave, in order and deduplicated. Never empty.
@@ -155,6 +161,7 @@ const TOP_LEVEL_KEYS = new Set([
   'actionTimeout',
   'assertionTimeout',
   'toPass',
+  'expect',
   'cleanupTimeout',
   'retries',
   'failOnSkippedFailure',
@@ -163,6 +170,7 @@ const TOP_LEVEL_KEYS = new Set([
   'fullyParallel',
   'artifacts',
   'output',
+  'snapshotPathTemplate',
   'trace',
   'video',
   'reporters',
@@ -325,8 +333,7 @@ function resolveUnredacted(
   const timeout = timerMs(raw.timeout, 'timeout') ?? 120_000;
   const launchTimeout = timerMs(raw.launchTimeout, 'launchTimeout') ?? 60_000;
   const configActionTimeout = timerMs(raw.actionTimeout, 'actionTimeout');
-  const configAssertionTimeout = timerMs(raw.assertionTimeout, 'assertionTimeout');
-  const toPass = resolvePassOptions(raw.toPass);
+  const { timeout: configAssertionTimeout, toPass, toHaveScreenshot } = resolveExpectConfig(raw);
   const cleanupTimeout = timerMs(raw.cleanupTimeout, 'cleanupTimeout') ?? 30_000;
   const maxDuration = timerMs(raw.maxDuration, 'maxDuration');
 
@@ -374,6 +381,7 @@ function resolveUnredacted(
     actionTimeout,
     assertionTimeout,
     toPass,
+    toHaveScreenshot,
     cleanupTimeout,
     retries,
     failOnSkippedFailure,
@@ -381,6 +389,7 @@ function resolveUnredacted(
     workers,
     artifactStore,
     output,
+    snapshotPathTemplate: resolveSnapshotPathTemplate(raw.snapshotPathTemplate),
     agentNames,
     agent,
     agents,
@@ -393,24 +402,6 @@ function resolveUnredacted(
     configDigest: computeConfigDigest(raw, projectId, targets, tests),
   };
   return resolved;
-}
-
-/** Validates the `toPass` config and resolves its defaults before any test runs. */
-function resolvePassOptions(value: PassOptions | undefined): Readonly<Required<PassOptions>> {
-  if (value === undefined) return DEFAULT_PASS_OPTIONS;
-  if (!isPlainObject(value)) {
-    throw new ConfigurationError('INVALID_CONFIG', `toPass must be an object, got ${describeValue(value)}`);
-  }
-  rejectUnknownKeys('toPass', value, ['timeout', 'intervals']);
-
-  const { timeout, intervals } = value;
-  const timeoutMs = timeout === 0 ? 0 : timerMs(timeout, 'toPass.timeout');
-  checkIntervals('toPass.intervals', intervals);
-
-  return {
-    timeout: timeoutMs ?? DEFAULT_PASS_OPTIONS.timeout,
-    intervals: intervals === undefined ? DEFAULT_PASS_OPTIONS.intervals : [...intervals],
-  };
 }
 
 /**
@@ -1077,9 +1068,12 @@ function computeConfigDigest(
   // `targets` digest by declaration below and never enter the clone: an
   // engine holds `secrets.get()` handles, which refuse to serialize.
   const {
+    expect: matchers,
     failOnSkippedFailure: _failOnSkippedFailure,
     maxDuration: _maxDuration,
     fullyParallel: _fullyParallel,
+    // Where a screenshot is stored never changes what a step records.
+    snapshotPathTemplate: _snapshotPathTemplate,
     filters: _filters,
     services: _services,
     telemetry: _telemetry,
@@ -1102,6 +1096,11 @@ function computeConfigDigest(
       : { reporters: Array.isArray(reporters) ? reporters.filter((reporter) => typeof reporter === 'string') : structuredCloneJsonSafe(reporters) }),
     ...(agents === undefined ? {} : { agents: digestAgents(agents) }),
     ...(cache === undefined ? {} : { cache: digestCache(cache) }),
+    // A default digests as its top-level spelling, so moving it under `expect`
+    // keeps the recordings. How two images compare never changes what a step
+    // records, so `expect.toHaveScreenshot` stays out.
+    ...(matchers?.timeout === undefined ? {} : { assertionTimeout: matchers.timeout }),
+    ...(matchers?.toPass === undefined ? {} : { toPass: structuredCloneJsonSafe(matchers.toPass) }),
     projectId,
   };
   if (raw.credentials !== undefined) {

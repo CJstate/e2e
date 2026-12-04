@@ -227,6 +227,14 @@ export interface ActOptions extends AgentOption {
   /** Model-call budget; defaults to `agents.<name>.maxModelCalls` and can only lower it. */
   maxModelCalls?: number;
   /**
+   * Tools from `defineTool` offered for this call only, beside the agent's
+   * configured `tools`; a tool here replaces a configured one of the same
+   * name. An `undefined` entry is the tool left out. A custom `StepExecutor`
+   * receives them as `step.tools` only when it declares `tools: true`;
+   * otherwise the call fails with `UNSUPPORTED_CAPABILITY`.
+   */
+  tools?: Readonly<Record<string, AgentTool | undefined>>;
+  /**
    * Runs after each action the step completes, once the screen settles, and
    * before the next one. Awaited, and its time counts toward `timeout`.
    * Observe only: drive nothing from it. A throw fails the step.
@@ -261,6 +269,8 @@ export interface ActionDetails {
   readonly hoverAt: { readonly point: Point };
   /** The dispatched start and end. Mobile engines have no `dragAt`. */
   readonly dragAt: { readonly from: Point; readonly to: Point };
+  /** The dispatched start and end. Only engines with the `swipeTo` pointer kind have `swipeAt`. */
+  readonly swipeAt: { readonly from: Point; readonly to: Point };
 }
 
 /** What every `onAction` event carries. */
@@ -1381,13 +1391,27 @@ export interface ScreenExpectation {
 /** Options of `expect(screen).toHaveScreenshot`: those of a locator's, and the part of the screen `app.screenshot` takes. */
 export interface ScreenScreenshotOptions extends ScreenshotOptions, AppScreenshotOptions {}
 
+/** The `expect` config key: defaults of the matchers. */
+export interface ExpectConfig {
+  /** Default `expect` deadline in milliseconds; default 5000. */
+  timeout?: number;
+  /** Default timeout and pauses for `expect(fn).toPass()`. */
+  toPass?: PassOptions;
+  /**
+   * Default tolerance of every `toHaveScreenshot` call. A call's `threshold`
+   * replaces the config's, and a call that sets `maxDiffPixels` or
+   * `maxDiffPixelRatio` uses neither of the config's.
+   */
+  toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
+}
+
 /** Options of `toHaveScreenshot`. */
 export interface ScreenshotOptions {
-  /** How far one pixel's color may drift and still count as the same, from 0 (exact) to 1. Default `0.2`. */
+  /** How far one pixel's color may drift and still count as the same, from 0 (exact) to 1. Default `config.expect.toHaveScreenshot.threshold`, else `0.2`. */
   threshold?: number;
-  /** How many pixels may differ. Default `0`. */
+  /** How many pixels may differ. Default `0`, or `config.expect.toHaveScreenshot`'s when the call sets no `maxDiffPixelRatio` either. */
   maxDiffPixels?: number;
-  /** What share of the pixels may differ, from 0 to 1. Default `0`. */
+  /** What share of the pixels may differ, from 0 to 1. Default `0`, or `config.expect.toHaveScreenshot`'s when the call sets no `maxDiffPixels` either. */
   maxDiffPixelRatio?: number;
   /** Locators painted over before comparing, for content that changes from run to run. */
   mask?: readonly Locator[];
@@ -1543,7 +1567,7 @@ export type SoftValueExpectation<T> = Omit<ValueExpectation<T>, 'toMatchSchema' 
 };
 
 export interface PollOptions {
-  /** Deadline in milliseconds. Default `config.assertionTimeout` in an e2e test, suite hook, or `openHost()` session, else 5000. */
+  /** Deadline in milliseconds. Default `config.expect.timeout` in an e2e test, suite hook, or `openHost()` session, else 5000. */
   timeout?: number;
   /**
    * Pause between reads in milliseconds.
@@ -1558,13 +1582,13 @@ export interface PollOptions {
 
 export type PassOptions = {
   /**
-   * Timeout in milliseconds. In `config.toPass` it defaults to 0: only the test, hook, or session deadline applies.
+   * Timeout in milliseconds. In `config.expect.toPass` it defaults to 0: only the test, hook, or session deadline applies.
    * On a call it defaults to the configured value when an e2e test, suite hook, or `openHost()` session
    * supplies it, else 0. With none of them active, 0 is `INVALID_CONFIG`.
    */
   timeout?: number;
   /**
-   * Pauses between tries in milliseconds. The last pause is repeated. In `config.toPass` they default to
+   * Pauses between tries in milliseconds. The last pause is repeated. In `config.expect.toPass` they default to
    * [100, 250, 500, 1000]. On a call they default to the configured value when an e2e test, suite hook,
    * or `openHost()` session supplies it, else [100, 250, 500, 1000].
    */
@@ -2158,10 +2182,12 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
   launchTimeout?: number;
   /** Budget of every engine operation in milliseconds; default 30000. */
   actionTimeout?: number;
-  /** Default `expect` deadline in milliseconds; default 5000. */
+  /** The older spelling of `expect.timeout`. Setting both is `INVALID_CONFIG`. */
   assertionTimeout?: number;
-  /** Default timeout and pauses for `expect(fn).toPass()`. */
+  /** The older spelling of `expect.toPass`. Setting both is `INVALID_CONFIG`. */
   toPass?: PassOptions;
+  /** Defaults of the `expect` matchers. */
+  expect?: ExpectConfig;
   /** Budget of each `afterEach` hook, fixture teardown, and engine cleanup in milliseconds; default 30000. */
   cleanupTimeout?: number;
   /** Retries per test, 0 through 10; default 1 in CI, else 0. */
@@ -2211,6 +2237,13 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * directory the run clears.
    */
   output?: string;
+  /**
+   * Where `toHaveScreenshot` keeps a stored screenshot, relative to the
+   * project root; default `{testFilePath}-snapshots/{arg}-{target}-{platform}{ext}`.
+   * Tokens: `{testFilePath}`, `{testFileDir}`, `{testFileName}`, `{arg}` (the
+   * screenshot's name), `{target}`, `{platform}` (`process.platform`), and `{ext}` (`.png`).
+   */
+  snapshotPathTemplate?: string;
   /**
    * The agents by name, each one plain object: the built-in agent's options,
    * or `{ executor }` for a custom brain. `default` is the one tests run

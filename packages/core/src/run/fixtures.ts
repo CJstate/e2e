@@ -1,7 +1,7 @@
 /** Attempt-scoped fixture graph. */
 
 import path from 'node:path';
-import { BUILT_IN_AGENT } from '../agent/agent-brand.ts';
+import { BUILT_IN_AGENT, BUILT_IN_CAPABILITIES } from '../agent/agent-brand.ts';
 import { createAgentFixture } from '../agent/index.ts';
 import { prepareObservation, type NodeRedaction } from '../agent/observation.ts';
 import type { AgentContext, AgentSelection } from '../agent/invocation.ts';
@@ -26,6 +26,7 @@ import type { AttemptBudget } from './budget.ts';
 import { LocatorEngine } from '../locator/engine.ts';
 import {
   createLocator,
+  ownedLocator,
   createScopedScreen,
   createScreen,
   type ScreenContext,
@@ -181,10 +182,12 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
             ci: environment.config.ci,
             update: environment.config.updateSnapshots,
             targetName: environment.target.name,
+            pathTemplate: environment.config.snapshotPathTemplate,
             file: environment.test.file,
             titlePath: environment.test.titlePath,
             written: environment.test.writtenScreenshots,
             artifacts: environment.artifacts,
+            tolerance: environment.config.toHaveScreenshot,
           }),
         }),
   });
@@ -562,6 +565,7 @@ function fixtureContext(
       steps.attachArtifact(environment.artifacts.register(kind, relativePath)),
     attachViewport: (viewport) => steps.attachViewport(viewport),
     locator: (expression) => createLocator(screenContext, expression),
+    expressionOf: (api, locator) => ownedLocator(screenContext, locator, api).expression,
     screen: (wrap) => createScopedScreen(screenContext, wrap),
     expectable<T extends object, E extends object>(target: T, factory: () => E): T & Expectable<E> {
       let surface: E | undefined;
@@ -590,7 +594,7 @@ export function lazyBuiltInAgent(config: ResolvedAgentConfig): StepExecutor {
     // Cache provenance and model policyVersion record this wrapper, not the
     // delegate it constructs, so both carry the one identity.
     ...BUILT_IN_AGENT,
-    vision: true,
+    ...BUILT_IN_CAPABILITIES,
     async runStep(context) {
       if (executor === undefined) {
         const { createBuiltInAgent } = await import('../agent/default-agent.ts');
