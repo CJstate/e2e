@@ -12,6 +12,7 @@ import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type 
 interface Runnability {
   readonly skipReason: string | undefined;
   readonly platforms: readonly string[] | undefined;
+  readonly targets: readonly string[] | undefined;
 }
 
 /**
@@ -67,9 +68,15 @@ export function takesOwn(target: ResolvedTarget, test: CollectedTest, targetsOfF
   return test.kind !== 'test' || !targetsOfFile.has(test.file) || titleKept(target, test);
 }
 
-/** Whether a test with these options can run on the target at all: not skipped, and on its platform. */
-export function runnableOn(target: Pick<ResolvedTarget, 'platform'>, options: Runnability): boolean {
-  return options.skipReason === undefined && (options.platforms === undefined || options.platforms.includes(target.platform));
+/** Whether a test with these options can run on the target at all: not skipped, and on the target by its `platforms` and `targets`. */
+export function runnableOn(target: Pick<ResolvedTarget, 'name' | 'platform'>, options: Runnability): boolean {
+  return options.skipReason === undefined && letsOnto(target, options);
+}
+
+/** Whether a test's `platforms` and `targets` let it onto the target, which no run of a target they keep it off changes. */
+function letsOnto(target: Pick<ResolvedTarget, 'name' | 'platform'>, options: Runnability): boolean {
+  return (options.platforms === undefined || options.platforms.includes(target.platform))
+    && (options.targets === undefined || options.targets.includes(target.name));
 }
 
 /**
@@ -87,7 +94,8 @@ function titleKept(target: Pick<ResolvedTarget, 'grep' | 'grepInvert'>, test: Co
 /**
  * Every test and target pair `targets` can run: what `--last-failed` history
  * keeps a collected test's result on. `optionsOf` resolves a test's options,
- * once per test. A target the config no longer declares is not among
+ * once per test. A test its `platforms` or `targets` keep off a target never
+ * runs there. A target the config no longer declares is not among
  * `targets`, so it runs nothing.
  */
 export function runsOnPairs(
@@ -98,7 +106,9 @@ export function runsOnPairs(
   const targetsOf = targetsOfFiles(collection);
   const options = new Map(collection.tests.map((test) => [test.id, optionsOf(test)] as const));
   return targets.flatMap((target) =>
-    [...testsTargetRuns(target, collection.tests, targetsOf, (test) => runnableOn(target, options.get(test.id)!))].map((testId) => ({ testId, target: target.name })),
+    [...testsTargetRuns(target, collection.tests, targetsOf, (test) => runnableOn(target, options.get(test.id)!))]
+      .filter((testId) => letsOnto(target, options.get(testId)!))
+      .map((testId) => ({ testId, target: target.name })),
   );
 }
 

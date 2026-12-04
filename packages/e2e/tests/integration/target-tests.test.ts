@@ -608,6 +608,15 @@ test.describe('flow', { serial: true }, () => {
     expect(cli(javascript.dir, ['list']).stderr).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
   });
 
+  it("carries no failure for a target the test's targets option now keeps it off", async () => {
+    const created = project({ 'tests/a.e2e.ts': failsUntil('a', 'never'), 'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]) });
+    expect((await runIt(created)).results.map((result) => [result.target.name, result.status])).toEqual([['api', 'failed'], ['ui', 'failed']]);
+    writeFileSync(path.join(created.dir, 'tests/a.e2e.ts'), failsUntil('a', 'never').replace('test("a", ', "test(\"a\", { targets: ['api'] }, "));
+    const rerun = await runIt(created, { lastFailed: true });
+    expect(rerun.results.filter((result) => result.selected !== false).map((result) => [result.target.name, result.status])).toEqual([['api', 'failed']]);
+    expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
+  });
+
   it('keeps a failure only on the targets that still find a file that no longer collects', async () => {
     const created = project({
       'tests/a.e2e.ts': failsUntil('a', 'never'),
