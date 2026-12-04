@@ -17,10 +17,14 @@
  * over those collaborators, borrowed through a small host each.
  */
 
+import type { ToolExecutionOptions } from 'ai';
 import { isFileApp } from '../config/app.ts';
+import { holdsSecret, plainToolOutput } from '../cache/tool-call.ts';
 import { executorRedactors } from './redaction.ts';
 import { toolOutputSinks } from './tool-output.ts';
+import { executeProjectTool, replayCheck, replayInputProblem, toolAppliesTo } from './tool.ts';
 import type { StepTurn } from '../run/steps.ts';
+import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveTools, resolveVision } from '../config/agent.ts';
@@ -37,7 +41,7 @@ import { projectPriorSteps, serializeLedger } from './ledger.ts';
 import { instantiateLanguageModel, isUnservedModelError, unservedModelError } from './model/sdk.ts';
 import type { AgentObservation } from './observation.ts';
 import type { ObservationFeed } from './observation-feed.ts';
-import type { ObservedScreen } from './replay.ts';
+import type { ObservedScreen, ReplayToolCall, ReplayToolResult } from './replay.ts';
 import { appLocation } from '../cache/route.ts';
 import type { StepAccounting } from './step-accounting.ts';
 import { createStepExecution, type StepExecutionBindings } from './step-execution.ts';
@@ -49,7 +53,7 @@ const EXPLORATION_MAX_ACTIONS = 10;
 const EXPLORATION_MAX_MODEL_CALLS = 6;
 
 /** What a dispatch needs of the agent a step runs with; an interactive step supplies its own. */
-export type DispatchAgent = Pick<AgentSelection, 'name' | 'config' | 'executor' | 'agentContext'>;
+export type DispatchAgent = Pick<AgentSelection, 'name' | 'config' | 'executor' | 'agentContext' | 'tools'>;
 
 /** Everything one dispatched step is, resolved before the step opens. */
 export interface DispatchSpec {
@@ -269,8 +273,7 @@ class ActDispatch {
         trace: () => this.stepCache,
         onAction: spec.onAction,
         onBeforeAction: spec.onBeforeAction,
-        // A tool passed to this call replaces a configured one of its name, factory or not.
-        serviceTool: (name) => !Object.hasOwn(spec.tools ?? {}, name) && Object.hasOwn(agent.config.tools, name) && typeof agent.config.tools[name] === 'function',
+        replaysTools: agent.tools !== undefined,
       },
     });
     this.accounting = accounting;
@@ -301,6 +304,7 @@ class ActDispatch {
             redact: runtime.redact,
             redactCut: runtime.redactCut,
             maxActions: this.accounting.maxActions,
+            secretsRevision: runtime.secretsRevision,
             stepIndex,
           });
   }
@@ -545,10 +549,12 @@ class ActDispatch {
   /** The cache session's narrow view of this step. */
   private cacheHost(): StepCacheHost {
     const feed = this.feed;
+    const tools = this.agent.tools;
     return {
       get traceEligible() { return feed.traceEligible; },
       observe: async (mode) => screenOf(await this.feed.probe(mode), this.runtime.app.base?.origin),
       actions: this.bindings.actions,
+      ...(tools === undefined ? {} : { callTool: (call: ReplayToolCall) => this.replayTool(tools(), call) }),
       signal: this.accounting.signal,
       remainingMs: () => this.accounting.remainingMs(),
       replaying: (active) => {
@@ -556,6 +562,46 @@ class ActDispatch {
         this.accounting.replaying(active);
       },
     };
+  }
+
+  /**
+   * Runs one recorded project-tool call again for a trace replay, under the
+   * step's accounting: the tool as this call resolves it now, if it still
+   * replays, on a copy of the recorded input its schema accepts unchanged. A
+   * tool that no longer runs as recorded fails the replay there; a throw
+   * reaches it.
+   */
+  private async replayTool(configured: Readonly<Record<string, AgentTool>>, call: ReplayToolCall): Promise<ReplayToolResult> {
+    // A value recorded in the clear that the run has since learned is a
+    // secret goes to no tool: the call is a gap, and `execute` never runs.
+    if (holdsSecret(call.name, this.runtime.redact) || holdsSecret(call.input, this.runtime.redact)) {
+      return { status: 'gap', why: 'the recorded call holds a secret' };
+    }
+    // The same lookup the built-in agent's loop makes: a tool this call passed replaces a configured one of its name.
+    const tools = { ...configured, ...this.spec.tools };
+    const defined = Object.hasOwn(tools, call.name) ? tools[call.name] : undefined;
+    const check = defined === undefined || !toolAppliesTo(defined, this.runtime.target.platform) ? undefined : replayCheck(defined);
+    if (defined === undefined || check === undefined) {
+      return { status: 'failed', why: `tool "${call.name}" is unavailable or changed` };
+    }
+    const problem = await replayInputProblem(check, call.input);
+    if (problem !== undefined) return { status: 'failed', why: problem };
+    const options: ToolExecutionOptions<unknown> = {
+      toolCallId: `replay-${randomUUID()}`,
+      messages: [],
+      abortSignal: this.accounting.signal,
+      context: undefined,
+    };
+    const context = {
+      observe: this.bindings.observe,
+      read: this.bindings.read,
+      attachScreenshot: (pixels: ExecutorPixels, label: string) => this.attachScreenshot(pixels, label),
+    };
+    const output = await this.bindings.budgets.runTool({ name: call.name, mutates: false }, async () =>
+      executeProjectTool(defined, structuredClone(call.input), options, context),
+    );
+    const json = plainToolOutput(output, this.runtime.redact);
+    return json === undefined ? { status: 'gap', why: 'tool output cannot be cached' } : { status: 'ok', output: json };
   }
 
   private invented(code: AgentErrorCode, cause?: AgentError): AgentError {

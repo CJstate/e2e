@@ -21,6 +21,8 @@ import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
 import { actionEvent, containerKey, describeAction, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
 import { describePosition, hasTwinsWithoutTestId } from '../cache/relocate.ts';
+import type { CompletedToolCall } from '../cache/recorder.ts';
+import { plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
 import { appNavigation } from '../cache/route.ts';
 import { isTapActionName, type NodeActionName, type PointActionName, type PointPathActionName, type RecordedAction } from '../cache/trace.ts';
 import { derivedJoinReason, derivedReason } from './derived.ts';
@@ -150,9 +152,15 @@ export interface ActionDispatcherOptions {
   readonly onAction?: ActionHook | undefined;
   /** The test's `onBeforeAction` hook, handed each action before it runs. */
   readonly onBeforeAction?: BeforeActionHook | undefined;
-  /** Whether a project tool reads `services`, so its read-only calls still record a trace gap. */
-  readonly serviceTool?: (name: string) => boolean;
+  /** Whether a trace replay can find the step's project tools and run them again: the built-in agent's, never a custom executor's. */
+  readonly replaysTools?: boolean;
 }
+
+/** One grammar action or tool call running, and whether another ran beside it. */
+type Flight = { overlapped: boolean };
+
+/** What `inFlight` ran returned, and whether another action or tool call ran beside it. */
+type Landed<T> = { readonly value: T; readonly overlapped: boolean };
 
 export class ActionDispatcher {
   /**
@@ -164,6 +172,8 @@ export class ActionDispatcher {
    * rather than a guess.
    */
   readonly actions: ExecutorActions;
+  /** The grammar actions and tool calls running now; see `inFlight`. */
+  private readonly flights = new Set<Flight>();
 
   /**
    * The step's run of typed values, oldest first and at most
@@ -404,10 +414,19 @@ export class ActionDispatcher {
 
   /**
    * Records project tools through the same budget and operation queue as
-   * grammar actions. A mutating call records a gap in the trace, and so does
-   * a read-only call of a tool that reads `services`.
+   * grammar actions. A call that names its `replay` (`runProjectTool`, a
+   * read-only tool a replay may run again) is recorded as a replayable
+   * `callTool` when a replay can find the step's tools, the input as stored
+   * passes `replay.replayable`, it overlaps no other action or tool call,
+   * and it returns plain, secret-free JSON. Any other call, and one that
+   * throws, is a replay-ending `tool` gap. The checks run only while the step
+   * records. A trace replay records the calls it runs itself, once it
+   * continues past them.
    */
-  runTool<T>(call: { name: string; mutates: boolean }, body: () => Promise<T>): Promise<T> {
+  runTool<T>(
+    call: { name: string; mutates: boolean; replay?: { readonly input: unknown; readonly replayable: (stored: JsonValue) => Promise<boolean> } },
+    body: () => Promise<T>,
+  ): Promise<T> {
     const run = async (): Promise<T> => {
       this.accounting.checkpoint();
       if (this.accounting.closed) throw new AgentError('CANCELLED', 'the step has ended');
@@ -417,18 +436,53 @@ export class ActionDispatcher {
         await this.before();
         this.typedRun = [];
       }
+      const trace = this.accounting.replayingTrace ? undefined : this.options.trace();
+      const redact = this.runtime.redact;
       // `typedRun` stays intact for read-only calls so a split code typed
       // before and after one still moves the gap back to its first piece.
-      if (call.mutates || this.options.serviceTool?.(call.name) === true) this.options.trace()?.recordGap(call.name);
-      const name = `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`;
-      const value = await instrumentPhase(this.runtime, { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name }, body);
-      if (call.mutates) {
-        this.armAfter('tool');
-        await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
+      if (call.mutates) trace?.recordGap(call.name);
+      const replay = trace?.recording === true && this.options.replaysTools === true && redact(call.name) === call.name ? call.replay : undefined;
+      let input: JsonValue | undefined;
+      if (replay !== undefined) {
+        // Taken before the body runs: `execute` may change the object it was handed.
+        const snapshot = sanitizeToolInput(replay.input, redact);
+        // The schema checks the input as stored, which the replay feeds it.
+        if (snapshot !== undefined && (await replay.replayable(snapshot))) input = snapshot;
       }
-      return value;
+      const name = `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`;
+      let completed: CompletedToolCall | undefined;
+      try {
+        const { value, overlapped } = await this.inFlight(() => instrumentPhase(this.runtime, { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name }, body));
+        // A call that ran beside another action or call says nothing of their order: a gap.
+        const output = input === undefined || overlapped ? undefined : plainToolOutput(value, redact);
+        if (input !== undefined && output !== undefined) completed = { tool: call.name, input, output };
+        if (call.mutates) {
+          this.armAfter('tool');
+          await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
+        }
+        return value;
+      } finally {
+        // Recorded once it ends, a throw included. A read-only call is no repair after an end-mismatch, even as a gap.
+        if (!call.mutates) trace?.recordToolCall(call.name, completed);
+      }
     };
     return call.mutates ? this.queue.run(run) : run();
+  }
+
+  /**
+   * Runs one grammar action or tool call, marking every other one running
+   * beside it, and it beside them, as overlapped.
+   */
+  private async inFlight<T>(body: () => Promise<T>): Promise<Landed<T>> {
+    const flight: Flight = { overlapped: this.flights.size > 0 };
+    for (const other of this.flights) other.overlapped = true;
+    this.flights.add(flight);
+    try {
+      const value = await body();
+      return { value, overlapped: flight.overlapped };
+    } finally {
+      this.flights.delete(flight);
+    }
   }
 
   private get session() {
@@ -793,12 +847,14 @@ export class ActionDispatcher {
     const redaction = { redact: this.runtime.redact, redactCut: this.runtime.redactCut };
     let action: RecordableAction;
     try {
-      action = await instrumentPhase(
-        this.runtime,
-        { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name },
-        body,
-        (committed) => ({ detail: describeAction(committed, redaction).summary }),
-      );
+      ({ value: action } = await this.inFlight(() =>
+        instrumentPhase(
+          this.runtime,
+          { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name },
+          body,
+          (committed) => ({ detail: describeAction(committed, redaction).summary }),
+        ),
+      ));
     } catch (cause) {
       this.accounting.checkpoint(cause);
       throw cause;
@@ -833,13 +889,36 @@ export class ActionDispatcher {
           : this.feed.oneTimeCodeShown ? { inputPurpose: 'one-time-code' as const } : {}),
       });
       const index = trace.recordedCount;
-      if (derived === undefined) trace.record(action);
+      if (derived === undefined || (derived === 'tool-output' && this.calledToolReturned(trace, action.value))) trace.record(action);
       else trace.recordDerivedGap(derived);
       this.joinTyped(trace, index, action.value);
       return;
     }
     if (!keepsTypedRun(action)) this.typedRun = [];
+    // A page, a choice, or a text a tool returned is this run's data too, as
+    // a typed value is. The screen rules are a typed value's alone.
+    const used = action.name === 'select' ? action.value : action.name === 'navigate' ? action.url : action.name === 'scrollUntil' ? action.text : undefined;
+    const { shown: _shown, pixels: _pixels, ...tools } = this.feed.evidence();
+    if (
+      !this.accounting.replayingTrace &&
+      used !== undefined &&
+      derivedJoinReason(used, this.options.instruction, this.options.params, tools) !== undefined &&
+      !this.calledToolReturned(trace, used)
+    ) {
+      trace.recordDerivedGap('tool-output');
+      return;
+    }
     trace.record(action);
+  }
+
+  /**
+   * Whether a `callTool` recorded before returned the value as the tool rule
+   * reads a result. The replay reaches the value only once that call
+   * returned what it recorded, so it replays rather than ending as a
+   * `tool-output` gap.
+   */
+  private calledToolReturned(trace: StepTraceSession, value: string): boolean {
+    return derivedJoinReason(value, this.options.instruction, this.options.params, { toolOutput: trace.calledToolStrings }) !== undefined;
   }
 
   /**
@@ -850,7 +929,8 @@ export class ActionDispatcher {
    * a data-shaped word a node showed, the recording becomes a gap from that
    * join's first piece. The run goes on, so a longer join, the whole code
    * after its first pieces matched a "30" or a "6-digit" on the page, moves
-   * the gap back to its own first piece.
+   * the gap back to its own first piece. A join a `callTool` recorded before
+   * returned replays as typed.
    */
   private joinTyped(trace: StepTraceSession, index: number | undefined, value: string): void {
     if (index === undefined) return;
@@ -859,6 +939,7 @@ export class ActionDispatcher {
     for (let start = 0; start < this.typedRun.length - 1; start += 1) {
       const joined = this.typedRun.slice(start).map((typed) => typed.value).join('');
       const reason = derivedJoinReason(joined, this.options.instruction, this.options.params, this.feed.evidence());
+      if (reason === 'tool-output' && this.calledToolReturned(trace, joined)) return;
       if (reason === undefined) continue;
       trace.gapFrom(this.typedRun[start]!.index, reason);
       return;

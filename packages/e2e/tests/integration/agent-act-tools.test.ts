@@ -49,11 +49,12 @@ describe('agent.act tools', () => {
   });
 
   // Structured results, read as the model reads them: a value spelled by toJSON, and an id that is a key.
+  // A result no cache can store and a throw make the call a gap; a stored result is checked again, and has changed.
   it.each([
-    ['a value', '({ issued: { toJSON: () => ticket } })'],
-    ['a key', "({ [ticket]: 'open' })"],
-    ['an error', "{ throw new Error('quota reached after ' + ticket); }"],
-  ])('never replays %s a tool returned: the next run types its own', async (_shape, result) => {
+    ['a value', '({ issued: { toJSON: () => ticket } })', 'at action 1 of 2, tool next_ticket'],
+    ['a key', "({ [ticket]: 'open' })", 'at action 1 of 2, tool next_ticket: tool output changed'],
+    ['an error', "{ throw new Error('quota reached after ' + ticket); }", 'at action 1 of 2, tool next_ticket'],
+  ])('never replays %s a tool returned: the next run types its own', async (_shape, result, detail) => {
     const model = installFakeLoopModel(({ prompt, toolResults }) => {
       const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
       if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
@@ -79,7 +80,7 @@ describe('agent.act tools', () => {
       const second = await runExisting(project, options);
       expect(second.exitCode).toBe(0);
       const step = resultByTitle(second, 'types the ticket a tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
+      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', detail });
     } finally { project.cleanup(); }
   }, 120_000);
 

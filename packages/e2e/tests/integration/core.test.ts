@@ -4,7 +4,10 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
-import { createAgent, defineTool } from '@e2e-dev/core/agent';
+import { createAgent, createProjectTools, defineTool, getToolContext } from '@e2e-dev/core/agent';
+import { unique } from '@e2e-dev/core/lib/params';
+import type { AgentParams, ModelInstance } from '@e2e-dev/core/lib/types';
+import { jsonSchema } from 'ai';
 import { z } from 'zod';
 import { launch, SessionState, type Host, type Session } from '@e2e-dev/core';
 import { defineEngine, ENGINE_SPI_VERSION } from '@e2e-dev/core/engine';
@@ -13,6 +16,7 @@ import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { installFakeLoopModel, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 
 const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
@@ -451,6 +455,617 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         message: expect.stringContaining('createAgent.tools.lookup'),
       }));
       await session.close();
+    });
+
+    describe('project tools on a cached run', () => {
+      type Tools = Record<string, ReturnType<typeof defineTool>>;
+      /** One model turn of the checkout: add to cart, a tool call, or check the coupon and pay (two actions). */
+      type Turn = 'add' | 'pay' | { readonly toolName: string; readonly input: Record<string, unknown> };
+
+      const lookup = (execute: (item: string) => unknown, schema: z.ZodType<{ item: string }> = z.object({ item: z.string() })) =>
+        defineTool({ inputSchema: schema, execute: async ({ item }: { item: string }) => execute(item) }, { mutates: false });
+      const lookupBook: Turn = { toolName: 'lookup_item', input: { item: 'book' } };
+
+      /**
+       * Runs `instruction` `rounds` times on one cache, each round in a new
+       * session of one host on `engine`, with `tools(round)` as the agent's
+       * tools and `model` answering. `before(round)` runs first, and `done`
+       * waits for the step's effect, which confirms its recording. Returns
+       * each round's result and the cache files as they stood after it.
+       */
+      const rounds = async (options: {
+        readonly engine: Parameters<typeof launch>[0];
+        readonly model: ModelInstance;
+        readonly tools: (round: number) => Tools;
+        readonly instruction: string;
+        readonly done: (session: Session) => Promise<unknown>;
+        readonly rounds?: number;
+        readonly before?: (round: number) => void;
+        /** The secrets each round's host is launched with. */
+        readonly secrets?: (round: number) => Record<string, string> | undefined;
+        readonly strictFrom?: number;
+        readonly cache?: boolean;
+        readonly maxSteps?: number;
+        readonly params?: (round: number) => AgentParams;
+      }) => {
+        const cacheDir = path.join(dir, 'cache');
+        const results = [];
+        const stored: string[] = [];
+        for (let round = 1; round <= (options.rounds ?? 2); round += 1) {
+          options.before?.(round);
+          const secrets = options.secrets?.(round);
+          const opened = await host(options.engine, { app: FAKE_APP, ...(secrets === undefined ? {} : { secrets }) });
+          const session = await opened.newSession();
+          await session.app.open('/');
+          const strict = options.strictFrom !== undefined && round >= options.strictFrom;
+          const agent = createAgent(session, {
+            model: options.model,
+            tools: options.tools(round),
+            ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
+            ...(options.cache === false ? {} : { cache: { dir: cacheDir, ...(strict ? { strict } : {}) } }),
+          });
+          const params = options.params?.(round);
+          results.push(await agent.act(options.instruction, { ...(options.cache === false ? {} : { cacheKey: 'step' }), ...(params === undefined ? {} : { params }) }));
+          await options.done(session);
+          await session.close();
+          await opened.close();
+          if (options.cache !== false) stored.push(readdirSync(cacheDir).filter((file) => file.endsWith('.json')).map((file) => readFileSync(path.join(cacheDir, file), 'utf8')).join('\n'));
+        }
+        return { results, stored };
+      };
+
+      /**
+       * Checks out of the shop `rounds` times on one cache, with
+       * `tools(round)` as the agent's tools. The model plays `turns`; after a
+       * hand-off it resumes where the replay says it stopped. Returns the
+       * cache files as they stood after each round.
+       */
+      const checkout = async (
+        turns: readonly Turn[] | ((round: number) => readonly Turn[]),
+        tools: (round: number) => Tools,
+        options: Pick<Parameters<typeof rounds>[0], 'secrets' | 'rounds' | 'strictFrom' | 'cache' | 'maxSteps' | 'params'> = {},
+      ) => {
+        const prompts: string[] = [];
+        let round = 1;
+        const turnAt = (position: number): Turn | undefined => {
+          let start = 0;
+          for (const turn of typeof turns === 'function' ? turns(round) : turns) {
+            if (start >= position) return turn;
+            start += turn === 'pay' ? 2 : 1;
+          }
+          return undefined;
+        };
+        const model = installFakeLoopModel((call) => {
+          prompts.push(call.prompt);
+          const replayed = Number(/Replay stopped \([^)]*\) after (\d+) of/u.exec(call.prompt)?.[1] ?? 0);
+          const turn = turnAt(replayed + call.toolResults.length);
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (turn === undefined) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+          if (turn === 'add') return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Add to cart"/) } }];
+          if (turn === 'pay') {
+            return [
+              { toolName: 'check', input: { target: nodeIdFor(screen, /checkbox "Apply coupon SAVE10"/), checked: true } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
+            ];
+          }
+          return [turn];
+        });
+        const { results, stored } = await rounds({
+          engine: createFakeEngine({ scene: shop }).engine,
+          model,
+          tools,
+          instruction: 'check out',
+          done: (session) => session.screen.getByRole('status', 'Paid').waitFor(),
+          before: (next) => {
+            round = next;
+          },
+          ...options,
+        });
+        return { results, prompts, stored };
+      };
+
+      it('checks out again with no model calls when its read-only tools return what they did before, on the input they had', async () => {
+        const runs: string[] = [];
+        const tools = {
+          check_ready: defineTool({
+            inputSchema: z.object({}),
+            execute: async (_input, options) => {
+              await getToolContext(options).observe();
+              runs.push('check_ready');
+              return { ready: true };
+            },
+          }, { mutates: false }),
+          lookup_item: defineTool({
+            inputSchema: z.object({ item: z.string(), tags: z.array(z.string()) }),
+            execute: async (input) => {
+              runs.push(`lookup_item ${JSON.stringify(input)}`);
+              // The recording keeps the input the tool was called with, not what execute did to it.
+              input.item = 'changed-by-execute';
+              return { stock: 3 };
+            },
+          }, { mutates: false }),
+        };
+        const { results } = await checkout([{ toolName: 'check_ready', input: {} }, { toolName: 'lookup_item', input: { item: 'book', tags: ['new'] } }, 'add', 'pay'], () => tools);
+        expect(results).toMatchObject([
+          { cache: { mode: 'missed' } },
+          { modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 5, totalActions: 5 } },
+        ]);
+        const looked = 'lookup_item {"item":"book","tags":["new"]}';
+        expect(runs).toEqual(['check_ready', looked, 'check_ready', looked]);
+      });
+
+      it('replays a read-only tool call under cache.strict', async () => {
+        const checkReady = defineTool({ inputSchema: z.object({}), execute: async () => ({ ready: true }) }, { mutates: false });
+        const { results } = await checkout(['add', { toolName: 'check_ready', input: {} }, 'pay'], () => ({ check_ready: checkReady }), { strictFrom: 2 });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 4, totalActions: 4 } });
+      });
+
+      it('replays a call to a tool whose JSON schema has a validate function', async () => {
+        const validated = defineTool({
+          inputSchema: jsonSchema<{ item: string }>({ type: 'object', properties: { item: { type: 'string' } } }, {
+            validate: (value) => (typeof value === 'object' && value !== null && 'item' in value && typeof value.item === 'string' ? { success: true, value: { item: value.item } } : { success: false, error: new Error('no item') }),
+          }),
+          execute: async () => ({ stock: 3 }),
+        }, { mutates: false });
+        const { results } = await checkout(['add', lookupBook, 'pay'], () => ({ lookup_item: validated }));
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 4, totalActions: 4 } });
+      });
+
+      it.each<[string, ReturnType<typeof defineTool>]>([
+        ['a tool whose JSON schema has no runtime validator', defineTool({ inputSchema: jsonSchema<{ item: string }>({ type: 'object', properties: { item: { type: 'string' } } }), execute: async () => ({ stock: 3 }) }, { mutates: false })],
+        ['a tool that decides per call whether to ask for approval', defineTool({ inputSchema: z.object({ item: z.string() }), needsApproval: async () => false, execute: async () => ({ stock: 3 }) }, { mutates: false })],
+        ['a tool that rewrites its result for the model', defineTool({ inputSchema: z.object({ item: z.string() }), toModelOutput: () => ({ type: 'text', value: 'in stock' }), execute: async () => ({ stock: 3 }) }, { mutates: false })],
+      ])('hands every later checkout to the model at a call to %s, and keeps the entry as it is', async (_label, tool) => {
+        const { results, stored } = await checkout(['add', lookupBook, 'pay'], () => ({ lookup_item: tool }), { rounds: 3 });
+        expect(results.map((result) => result.cache)).toMatchObject([
+          { mode: 'missed' },
+          { reason: 'gap', replayedActions: 1, totalActions: 4 },
+          { reason: 'gap', replayedActions: 1, totalActions: 4 },
+        ]);
+        expect(results[1]?.modelCalls).toBeGreaterThan(0);
+        expect(stored[1]).toBe(stored[0]);
+        expect(stored[2]).toBe(stored[0]);
+      });
+
+      it('hands the checkout to the model at a read-only tool that returns something else, and keeps the entry byte for byte', async () => {
+        let code = '';
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code, receivedAt: code }) }, { mutates: false });
+        const { results, stored } = await checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], (round) => {
+          code = `code ${String(round)}`;
+          return { read_code: readCode };
+        }, { rounds: 3 });
+        expect(results.map((result) => result.cache)).toMatchObject([
+          { mode: 'missed' },
+          { reason: 'gap', replayedActions: 1, totalActions: 4 },
+          { reason: 'gap', replayedActions: 1, totalActions: 4 },
+        ]);
+        expect(stored[1]).toBe(stored[0]);
+        expect(stored[2]).toBe(stored[0]);
+      });
+
+      it.each([
+        ['returns other data', (round: number) => ({ code: `code ${String(round)}` }), 'the read-only tool "read_code" returned other data than it recorded'],
+        ['throws', (round: number) => {
+          if (round === 2) throw new Error('the inbox is down');
+          return { code: 'code 1' };
+        }, 'the read-only tool "read_code" threw when the replay ran it again'],
+      ])('fails the checkout under cache.strict with REPLAY_MISSING naming a read-only tool that %s', async (_label, read, message) => {
+        let round = 0;
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => read(round) }, { mutates: false });
+        const run = checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], (next) => {
+          round = next;
+          return { read_code: readCode };
+        }, { strictFrom: 2 });
+        await expect(run).rejects.toMatchObject({ code: 'REPLAY_MISSING', message: expect.stringContaining(message) });
+        await expect(run).rejects.not.toThrow('params');
+      });
+
+      const items = z.object({ items: z.array(z.string()) });
+      it.each<[string, z.ZodType<unknown>, (input: unknown) => string, Turn]>([
+        ['something no cache can store', z.object({ item: z.string() }).transform(({ item }) => ({ item, label: () => item.toUpperCase() })), (input) => (input as { label: () => string }).label(), lookupBook],
+        ['an input with a property set to undefined', z.object({ item: z.string() }).transform(({ item }) => ({ item, note: undefined })), (input) => JSON.stringify(input), lookupBook],
+        // Stored, the array would lose the property, yet parse back to the same input.
+        ['an array with a named property', items.transform((input) => ({ items: Object.assign([...input.items], { first: input.items[0] }) })), (input) => (input as { items: { first: string } }).items.first, { toolName: 'lookup_item', input: { items: ['book'] } }],
+        ['another input each time it parses it', z.object({ item: z.string() }).transform(({ item }) => ({ item: `${item}!` })), (input) => (input as { item: string }).item, lookupBook],
+      ])('runs a tool whose schema turns its input into %s live on every checkout', async (_label, schema, read, turn) => {
+        const seen: string[] = [];
+        const tool = defineTool({ inputSchema: schema, execute: async (input: unknown) => {
+          seen.push(read(input));
+          return { stock: 3 };
+        } }, { mutates: false });
+        const { results } = await checkout(['add', turn, 'pay'], () => ({ lookup_item: tool }));
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        expect(seen).toHaveLength(2);
+        expect(seen[1]).toBe(seen[0]);
+      });
+
+      it.each([
+        ['name', 'lookupS3cretValue9', (secret: string): [Tools, Turn] => [{ [secret]: defineTool({ inputSchema: z.object({}), execute: async () => ({ ready: true }) }, { mutates: false }) }, { toolName: secret, input: {} }]],
+        ['input', 'lookupS3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({ token: z.string() }), execute: async () => ({ ready: true }) }, { mutates: false }) }, { toolName: 'lookup', input: { token: secret } }]],
+        ['output', 'lookupS3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({}), execute: async () => ({ token: secret }) }, { mutates: false }) }, { toolName: 'lookup', input: {} }]],
+        // JSON text escapes these, so only the raw value shows the secret.
+        ['output, the secret holding a newline', 'lookup\nS3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({}), execute: async () => ({ token: secret }) }, { mutates: false }) }, { toolName: 'lookup', input: {} }]],
+        ['output, the secret holding a quote', 'lookup"S3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({}), execute: async () => ({ token: secret }) }, { mutates: false }) }, { toolName: 'lookup', input: {} }]],
+      ])('never stores a tool call whose %s holds a configured secret, and hands off there', async (_label, secret, setup) => {
+        const [tools, turn] = setup(secret);
+        const { results, stored } = await checkout(['add', turn, 'pay'], () => tools, { secrets: () => ({ tok: secret }) });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        expect(stored.join('\n')).not.toContain(secret);
+        expect(stored.join('\n')).not.toContain(JSON.stringify(secret).slice(1, -1));
+      });
+
+      it('stops the replay at a recorded tool input the run has since learned is a secret, and never sends it to the tool', async () => {
+        const secret = 'acctS3cretValue551';
+        const callIds: string[] = [];
+        const lookupAccount = defineTool({
+          inputSchema: z.object({ account: z.string() }),
+          execute: async (_input, options) => {
+            callIds.push(options.toolCallId);
+            return { ready: true };
+          },
+        }, { mutates: false });
+        const { results, stored } = await checkout(['add', { toolName: 'lookup_account', input: { account: secret } }, 'pay'], () => ({ lookup_account: lookupAccount }), {
+          secrets: (round) => (round === 2 ? { tok: secret } : undefined),
+        });
+        expect(stored[0]).toContain(secret);
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        // The model's own call after the hand-off ran it; the replay did not.
+        expect(callIds.filter((id) => id.startsWith('replay-'))).toEqual([]);
+        expect(stored[1]).not.toContain(secret);
+      });
+
+      it('hands a mutating tool to the model, which the replay never runs', async () => {
+        const runs: string[] = [];
+        const seedCart = defineTool({ inputSchema: z.object({ item: z.string() }), execute: async ({ item }) => void runs.push(item) }, { mutates: true });
+        const { results, prompts } = await checkout(['add', { toolName: 'seed_cart', input: { item: 'book' } }, 'pay'], () => ({ seed_cart: seedCart }));
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        expect(runs).toEqual(['book', 'book']);
+        // No read-only tool ran in the replay, so the notice says nothing of them.
+        const handOff = prompts.find((prompt) => prompt.includes('Cached replay already performed'));
+        expect(handOff).toBeDefined();
+        expect(handOff).not.toContain('Read-only project tools');
+      });
+
+      it('never replays a step whose read-only tool calls take its recording past the action cap', async () => {
+        const checkReady = defineTool({ inputSchema: z.object({}), execute: async () => ({ ready: true }) }, { mutates: false });
+        const { results } = await checkout(['add', { toolName: 'check_ready', input: {} }, 'pay'], () => ({ check_ready: checkReady }), { maxSteps: 3 });
+        expect(results[1]).toMatchObject({ cache: { mode: 'missed', reason: 'truncated' } });
+      });
+
+      /** Round 2's tools when the recorded tool no longer runs as recorded; the model calls `find_item` once it is renamed. */
+      const changed: [string, (round: number) => Tools, (round: number) => readonly Turn[]][] = [
+        ['its schema no longer accepts the recorded input', (round) => ({
+          lookup_item: lookup(() => ({ stock: 3 }), round === 2 ? z.object({ item: z.literal('pen') }) : z.object({ item: z.string() })),
+        }), () => ['add', lookupBook, 'pay']],
+        ['the tool now changes state', (round) => ({
+          lookup_item: defineTool({ inputSchema: z.object({ item: z.string() }), execute: async () => ({ stock: 3 }) }, { mutates: round === 2 }),
+        }), () => ['add', lookupBook, 'pay']],
+        ['the tool was renamed', (round) => (round === 2 ? { find_item: lookup(() => ({ stock: 3 })) } : { lookup_item: lookup(() => ({ stock: 3 })) }),
+          (round) => ['add', round === 2 ? { toolName: 'find_item', input: { item: 'book' } } : lookupBook, 'pay']],
+        ['the tool is now offered on another platform only', (round) => ({
+          lookup_item: defineTool({ inputSchema: z.object({ item: z.string() }), execute: async () => ({ stock: 3 }) }, { mutates: false, ...(round === 2 ? { platforms: ['ios'] } : {}) }),
+        }), (round) => (round === 2 ? ['add', 'pay'] : ['add', lookupBook, 'pay'])],
+      ];
+
+      it.each(changed)('re-records the checkout when %s', async (_label, tools, turns) => {
+        const { results, stored } = await checkout(turns, tools);
+        expect(results[1]?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'action-failed', replayedActions: 1, totalActions: 4 });
+        expect(stored[1]).not.toBe(stored[0]);
+      });
+
+      it.each(changed)('fails the checkout as stale under cache.strict when %s', async (_label, tools, turns) => {
+        await expect(checkout(turns, tools, { strictFrom: 2 })).rejects.toMatchObject({ code: 'REPLAY_STALE' });
+      });
+
+      it('runs a tool again with the unique() value of each run, in the keys of its input too', async () => {
+        const accounts = (round: number) => `acct-${String(round)}${String(round)}${String(round)}`;
+        const seen: string[] = [];
+        const lookupAccount = defineTool({
+          inputSchema: z.record(z.string(), z.literal(true)),
+          execute: async (input) => {
+            seen.push(...Object.keys(input));
+            return { found: true };
+          },
+        }, { mutates: false });
+        const { results } = await checkout((round) => [{ toolName: 'lookup_account', input: { [accounts(round)]: true } }, 'add', 'pay'], () => ({ lookup_account: lookupAccount }), {
+          params: (round) => ({ account: unique(accounts(round)) }),
+        });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized' } });
+        expect(seen).toEqual(['acct-111', 'acct-222']);
+      });
+
+      it('hands every later run to the custom executor at a call it makes through createProjectTools', async () => {
+        const lookupItem = lookup(() => ({ stock: 3 }));
+        const brain = scripted();
+        const executor: StepExecutor = {
+          name: 'custom',
+          async runStep(context) {
+            const offered = createProjectTools(context, { lookup_item: lookupItem });
+            // The AI SDK types a tool set's inputs as `never`; explore.test.ts calls one the same way.
+            await offered['lookup_item']?.execute?.({ item: 'book' } as never, { toolCallId: 'custom-1', messages: [] } as never);
+            return brain.runStep(context);
+          },
+        };
+        const cacheDir = path.join(dir, 'cache');
+        const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
+        const results = [];
+        for (let round = 1; round <= 2; round += 1) {
+          const session = await opened.newSession();
+          await session.app.open('/');
+          results.push(await createAgent(session, { executor, cache: { dir: cacheDir } }).act('buy the book', { cacheKey: 'custom' }));
+          await session.screen.getByRole('status', 'Paid').waitFor();
+          await session.close();
+        }
+        expect(results[1]?.cache).toMatchObject({ mode: 'missed', reason: 'gap' });
+        expect(brain.calls).toBe(2);
+      });
+
+      it.each([
+        ['ran beside an action of the same turn', ['tap', 'lookup_item'], 'slow'],
+        ['ran beside another read-only call of the same turn', ['lookup_item', 'check_stock'], 'slow'],
+        ['threw', ['lookup_item'], 'throwing'],
+      ] as const)('hands the next run to the model at a read-only call that %s', async (_label, batch, kind) => {
+        const tool = defineTool({
+          inputSchema: z.object({ item: z.string() }),
+          execute: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            if (kind === 'throwing') throw new Error('the stock service is down');
+            return { stock: 3 };
+          },
+        }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (call.toolResults.length === 0) {
+            return batch.map((toolName) => (toolName === 'tap' ? { toolName, input: { target: nodeIdFor(screen, /button "Add to cart"/) } } : { toolName, input: { item: 'book' } }));
+          }
+          if (call.toolResults.length === batch.length) {
+            return [
+              ...(batch.some((toolName) => toolName === 'tap') ? [] : [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Add to cart"/) } }]),
+              { toolName: 'check', input: { target: nodeIdFor(screen, /checkbox "Apply coupon SAVE10"/), checked: true } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
+            ];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+        });
+        const { results } = await rounds({
+          engine: createFakeEngine({ scene: shop }).engine,
+          model,
+          tools: () => ({ lookup_item: tool, check_stock: tool }),
+          instruction: 'buy the book',
+          done: (session) => session.screen.getByRole('status', 'Paid').waitFor(),
+        });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap' });
+        expect(results[1]?.modelCalls).toBeGreaterThan(0);
+      });
+
+      /** A one-field form that saves what it was given, and a second field for a split value. */
+      const formScene = (saved: string[]) => (): ScriptedNode[] => {
+        const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+        const field: ScriptedNode = { id: 'account', role: 'textbox', name: 'Account', value: '' };
+        const rest: ScriptedNode = { id: 'rest', role: 'textbox', name: 'Rest', value: '' };
+
+        return [
+          field,
+          rest,
+          { id: 'save', role: 'button', name: 'Save', on: () => { saved.push(`${String(field.value)}${String(rest.value)}`); status.text = 'Saved'; } },
+          status,
+        ];
+      };
+      const saved = (session: Session) => session.screen.getByText('Saved').waitFor();
+
+      it.each([
+        ['whole', { account: 'acct-7731' }],
+        ['inside a sentence', { message: 'Your test account is acct-7731.' }],
+      ])('replays a step that types what an unchanged tool result holds, %s, with no model call', async (_shape, result) => {
+        const values: string[] = [];
+        const lookupAccount = defineTool({ inputSchema: z.object({ role: z.string() }), execute: async () => result }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          const account = /acct-\d+/u.exec(call.toolResults.join('\n'))?.[0];
+          if (account === undefined) return [{ toolName: 'lookup_account', input: { role: 'admin' } }];
+          if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: account } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const { results } = await rounds({ engine: createFakeEngine({ scene: formScene(values) }).engine, model, tools: () => ({ lookup_account: lookupAccount }), instruction: 'save the admin test account', done: saved });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 3, totalActions: 3 } });
+        expect(values).toEqual(['acct-7731', 'acct-7731']);
+      });
+
+      it('keeps the entry byte for byte over runs whose tool returns the code typed over two fields before a gap', async () => {
+        const values: string[] = [];
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code: '481920' }) }, { mutates: false });
+        const notify = defineTool({ inputSchema: z.object({}), execute: async () => 'notified' }, { mutates: true });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          const handedOff = call.prompt.includes('Cached replay already performed');
+          if (handedOff && call.toolResults.length === 0) return [{ toolName: 'notify', input: {} }];
+          if (handedOff) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          if (call.toolResults.length === 0) return [{ toolName: 'read_code', input: {} }];
+          if (call.toolResults.length === 1) {
+            return [
+              { toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: '481' } },
+              { toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Rest"/), value: '920' } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } },
+            ];
+          }
+          if (call.toolResults.length === 4) return [{ toolName: 'notify', input: {} }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const { results, stored } = await rounds({
+          engine: createFakeEngine({ scene: formScene(values) }).engine,
+          model,
+          tools: () => ({ read_code: readCode, notify }),
+          instruction: 'save the code from the inbox, then notify',
+          done: saved,
+          rounds: 3,
+        });
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([
+          { mode: 'agent-concluded', reason: 'gap', replayedActions: 4, totalActions: 5 },
+          { mode: 'agent-concluded', reason: 'gap', replayedActions: 4, totalActions: 5 },
+        ]);
+        expect(values).toEqual(['481920', '481920', '481920']);
+        expect(stored[1]).toBe(stored[0]);
+        expect(stored[2]).toBe(stored[0]);
+      });
+
+      it.each([
+        ['a choice', 'select'],
+        ['a row it scrolls to', 'scroll'],
+      ] as const)('replays %s a tool returned with no model call', async (_label, verb) => {
+        const order = defineTool({ inputSchema: z.object({}), execute: async () => ({ plan: 'Pro', row: 'Order 12' }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (call.toolResults.length === 0) return [{ toolName: 'read_order', input: {} }];
+          if (call.toolResults.length === 1) {
+            return verb === 'select'
+              ? [{ toolName: 'select', input: { target: nodeIdFor(screen, /combobox "Plan"/), value: 'Pro' } }]
+              : [{ toolName: 'scroll_to', input: { text: 'Order 12' } }];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+        });
+        const scene = (): ScriptedNode[] => {
+          const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+          return [
+            { id: 'plan', role: 'combobox', name: 'Plan', value: 'Basic', options: [{ label: 'Basic', value: 'basic' }, { label: 'Pro', value: 'pro' }], on: () => { status.text = 'Chosen'; } },
+            { id: 'row', role: 'button', name: 'Order 12', appearsAfterSwipes: 2, rect: { x: 0, y: 20, width: 100, height: 40 } },
+            status,
+          ];
+        };
+        const engine = createFakeEngine({ platform: 'ios', actions: ['tap', 'swipe', 'selectOption'], scene }).engine;
+        const done = (session: Session) => (verb === 'select' ? session.screen.getByText('Chosen').waitFor() : session.screen.getByRole('button', 'Order 12').waitFor());
+        const { results } = await rounds({ engine, model, tools: () => ({ read_order: order }), instruction: 'open the order the tool names', done });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 2, totalActions: 2 } });
+      });
+
+      it('opens the link a tool returns fresh each run, and keeps the entry byte for byte', async () => {
+        let token = 'tok-1111';
+        let status: ScriptedNode | undefined;
+        const readLink = defineTool({ inputSchema: z.object({ address: z.string() }), execute: async () => ({ link: `/verify?token=${token}` }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const link = /\/verify\?token=tok-\d+/u.exec(call.toolResults.join('\n'))?.[0];
+          if (link === undefined) return [{ toolName: 'read_link', input: { address: 'ada@test' } }];
+          if (call.toolResults.length === 1) return [{ toolName: 'navigate', input: { url: link } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'verified' } }];
+        });
+        const engine = createFakeEngine({
+          scene: () => {
+            status = { id: 'status', role: 'status', name: 'Status', text: 'Check your inbox' };
+            return [status];
+          },
+          onNavigate: (url) => {
+            if (status !== undefined && url.includes(`token=${token}`)) status.text = 'Signed in';
+          },
+        }).engine;
+        const { results, stored } = await rounds({
+          engine,
+          model,
+          tools: () => ({ read_link: readLink }),
+          instruction: 'sign in as ada@test with the link from the inbox',
+          done: (session) => session.screen.getByText('Signed in').waitFor(),
+          before: (round) => {
+            token = `tok-${String(round).repeat(4)}`;
+          },
+          rounds: 3,
+        });
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([{ reason: 'gap' }, { reason: 'gap' }]);
+        expect(stored[1]).toBe(stored[0]);
+        expect(stored[2]).toBe(stored[0]);
+      });
+
+      it('replays a tool with the input it recorded, and rewrites the entry each run the model gives it a new one', async () => {
+        const values: string[] = [];
+        const inputs: string[] = [];
+        let run = 0;
+        const readCode = defineTool({
+          inputSchema: z.object({ sentAfter: z.string() }),
+          execute: async ({ sentAfter }) => {
+            inputs.push(sentAfter);
+            return { code: `code-${String(run)}` };
+          },
+        }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          const code = /code-\d+/u.exec(call.toolResults.join('\n'))?.[0];
+          if (code === undefined) return [{ toolName: 'read_code', input: { sentAfter: `2026-12-0${String(run)}T00:00:00Z` } }];
+          if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: code } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const { stored } = await rounds({
+          engine: createFakeEngine({ scene: formScene(values) }).engine,
+          model,
+          tools: () => ({ read_code: readCode }),
+          instruction: 'save the code sent since the step began',
+          done: saved,
+          before: (round) => {
+            run = round;
+          },
+        });
+        // The second run's replay called the tool with the first run's input,
+        // the model then called it with its own, and that input is the new flow.
+        expect(inputs).toEqual(['2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z']);
+        expect(stored[1]).toContain('2026-12-02T00:00:00Z');
+        expect(stored[1]).not.toBe(stored[0]);
+      });
+
+      it('keeps the entry byte for byte over runs where the model reads again a tool the replay ran before the hand-off', async () => {
+        const prompts: string[] = [];
+        const submitted: string[] = [];
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code: '481920' }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          prompts.push(call.prompt);
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          // The code reaches the model only in what read_code returned.
+          const read = call.toolResults.map((result) => /\b(\d{6})\b/u.exec(result)?.[1]).find((code) => code !== undefined);
+          // After the hand-off the replay has tapped "Send code" already.
+          const turn = call.toolResults.length + (call.prompt.includes('Cached replay already performed') ? 1 : 0);
+          if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Send code"/) } }];
+          if (read === undefined) return [{ toolName: 'read_code', input: {} }];
+          if (turn === 2) {
+            return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: read } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Verify"/) } }];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'signed in' } }];
+        });
+        const scene = (): ScriptedNode[] => {
+          const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+          const field: ScriptedNode = { id: 'code', role: 'textbox', name: 'Code', inputPurpose: 'one-time-code', value: '' };
+          return [
+            { id: 'send', role: 'button', name: 'Send code', on: () => { status.text = 'Sent'; } },
+            field,
+            {
+              id: 'verify',
+              role: 'button',
+              name: 'Verify',
+              on: () => {
+                submitted.push(String(field.value));
+                status.text = field.value === '481920' ? 'Verified' : 'Rejected';
+                field.value = '';
+              },
+            },
+            status,
+          ];
+        };
+        const { results, stored } = await rounds({
+          engine: createFakeEngine({ scene }).engine,
+          model,
+          tools: () => ({ read_code: readCode }),
+          instruction: 'sign in with the code from the inbox',
+          done: (session) => session.screen.getByText('Verified').waitFor(),
+          before: (round) => {
+            if (round === 2) prompts.length = 0;
+          },
+          rounds: 4,
+        });
+        // The replay tapped "Send code" and ran read_code, then stopped at the typed code.
+        const handedOff = { mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 4 };
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([handedOff, handedOff, handedOff]);
+        // The model read the code again; the repeat of the replayed call is not recorded.
+        expect(stored.slice(1)).toEqual([stored[0], stored[0], stored[0]]);
+        expect(submitted).toEqual(['481920', '481920', '481920', '481920']);
+        const [handOff] = prompts;
+        expect(handOff).toContain('1. tap button "Send code"');
+        expect(handOff).not.toContain('tool read_code');
+        expect(handOff).toContain('Read-only project tools it ran are not listed; call them again if you need what they returned.');
+      });
     });
 
     it('records a flow under its cacheKey and replays it with no model', async () => {

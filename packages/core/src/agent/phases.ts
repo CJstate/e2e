@@ -50,6 +50,8 @@ export function recordPolicyEvent(
 export interface PhaseHost {
   readonly steps: StepRecorder;
   readonly debug?: DebugTrace | undefined;
+  /** The run's secret redactor: a failure's message passes it whole, before any part of it is kept. */
+  readonly redact: (text: string) => string;
 }
 
 /** One instrumented phase: the event kind it records and the debug bucket it feeds. */
@@ -108,7 +110,8 @@ export async function instrumentPhase<Value>(
       ...(spec.name === undefined ? {} : { name: spec.name }),
       code: phaseErrorCode(cause),
       // What went wrong, not only its code: the tool result the model read said it too.
-      ...(error.message.trim() === '' ? {} : { detail: `${spec.name === undefined ? '' : `${spec.name}: `}${error.message.split('\n')[0]!.trim()}` }),
+      // Redacted whole before the cut: a secret split over lines keeps no line of itself.
+      ...(error.message.trim() === '' ? {} : { detail: `${spec.name === undefined ? '' : `${spec.name}: `}${host.redact(error.message).split('\n')[0]!.trim()}` }),
     });
     throw error;
   } finally {

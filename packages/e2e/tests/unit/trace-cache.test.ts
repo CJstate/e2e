@@ -174,6 +174,25 @@ describe('trace-1 entry', () => {
   });
 });
 
+describe('trace-1 callTool entry', () => {
+  const call: RecordedAction = {
+    name: 'callTool',
+    summary: 'tool read_inbox',
+    tool: 'read_inbox',
+    input: { to: 'ada@test' },
+    outputDigest: 'a'.repeat(64),
+  };
+
+  it.each([
+    ['no output digest', { outputDigest: undefined }],
+    ['an input past the size cap', { input: { body: 'x'.repeat(17_000) } }],
+  ])('rejects a call with %s', (_label, change) => {
+    const raw = roundTrip(trace({ actions: [call, tap] })) as { payload: { actions: Record<string, unknown>[] } };
+    Object.assign(raw.payload.actions[0] ?? {}, change);
+    expect(readTraceEntry(raw)).toBeUndefined();
+  });
+});
+
 /** A serialized entry with raw payload overrides applied after the round-trip. */
 function withPayload(overrides: Record<string, unknown>): unknown {
   const raw = roundTrip(trace()) as Record<string, unknown>;

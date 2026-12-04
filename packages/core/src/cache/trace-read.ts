@@ -11,6 +11,7 @@ import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contra
 import type { ScrollDirection } from '../types.ts';
 import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { readBoundedText, readRecordedModel } from './trace-fields.ts';
+import { readToolInputJson } from './tool-call.ts';
 import {
   DESCRIPTOR_FIELDS,
   each,
@@ -323,6 +324,13 @@ function readRecordedAction(document: unknown): RecordedAction | undefined {
       const derived = raw['derived'];
       if (derived !== undefined && !isDerivedReason(derived)) return undefined;
       return { name: 'tool', summary, ...(derived === undefined ? {} : { derived }) };
+    }
+    case 'callTool': {
+      const tool = readBoundedText(raw['tool'], MAX_TRACE_DESCRIPTOR_CHARS);
+      const input = readToolInputJson(raw['input']);
+      const outputDigest = raw['outputDigest'];
+      if (tool === undefined || input === undefined || typeof outputDigest !== 'string' || !SHA256_HEX.test(outputDigest)) return undefined;
+      return { name: 'callTool', summary, tool, input, outputDigest };
     }
     default:
       return undefined;

@@ -18,7 +18,7 @@
 
 import type { KeyModifier } from '../engine/contract.ts';
 import { timestamp } from '../internal/ids.ts';
-import type { ScrollDirection } from '../types.ts';
+import type { JsonValue, ScrollDirection } from '../types.ts';
 import { bound } from '../internal/text.ts';
 import type { RecordedModel } from './trace-fields.ts';
 
@@ -399,14 +399,26 @@ export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-out
 
 /**
  * A gap that ends any replay rather than silently skipping what the grammar
- * cannot reproduce: a project-tool call that mutates or reads `services`, or
- * a fill whose value was this run's data, which carries the rule that said
- * so. The wire name stays `tool` for both, as the entries already recorded
- * spell it.
+ * cannot reproduce: a project-tool call replay cannot run again (a mutating
+ * one, one an executor ran through `runTool`, one that threw, or one whose
+ * input or output could not be stored), or a fill whose value was this run's
+ * data, which carries the rule that said so. The wire name stays `tool` for
+ * both, as the entries already recorded spell it.
  */
 export interface ToolGapAction extends ActionBase {
   readonly name: 'tool';
   readonly derived?: DerivedReason;
+}
+
+/**
+ * One read-only project-tool call, which replay runs again with `input`. Its
+ * output must digest to `outputDigest` again, or replay stops at the call.
+ */
+export interface CallToolAction extends ActionBase {
+  readonly name: 'callTool';
+  readonly tool: string;
+  readonly input: JsonValue;
+  readonly outputDigest: string;
 }
 
 export type RecordedAction =
@@ -430,7 +442,8 @@ export type RecordedAction =
   | TypeTextAction
   | PressKeyAction
   | DismissKeyboardAction
-  | ToolGapAction;
+  | ToolGapAction
+  | CallToolAction;
 
 export interface ActionTrace {
   readonly actions: readonly RecordedAction[];
@@ -569,6 +582,26 @@ function mapPointEnd<E extends TracePointEnd>(end: E, map: TraceTextMap): E | un
   return target === undefined ? undefined : { ...end, within: { ...end.within, target } };
 }
 
+/**
+ * Maps every string inside a JSON value, object keys included, keeping its
+ * shape; `undefined` from `map`, or two keys it maps to one, aborts the
+ * whole value.
+ */
+function mapJsonText(value: JsonValue, map: TraceTextMap): JsonValue | undefined {
+  if (typeof value === 'string') return map(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return each(value as readonly JsonValue[], (item) => mapJsonText(item, map));
+  const entries: [string, JsonValue][] = [];
+  for (const [key, item] of Object.entries(value)) {
+    const mappedKey = map(key);
+    const mapped = mapJsonText(item, map);
+    if (mappedKey === undefined || mapped === undefined || entries.some(([other]) => other === mappedKey)) return undefined;
+    entries.push([mappedKey, mapped]);
+  }
+  // `fromEntries` defines each key, so a `__proto__` key stays an own property.
+  return Object.fromEntries(entries);
+}
+
 function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedAction | undefined {
   const summary = map(action.summary);
   if (summary === undefined) return undefined;
@@ -635,6 +668,12 @@ function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedActio
       const to = mapPointEnd(action.to, map);
       return from === undefined || to === undefined ? undefined : withSummary({ ...action, from, to });
     }
+    case 'callTool': {
+      // A tool input is a replay input too: an address made with `unique()`
+      // must be this run's, or the tool reads the recording run's inbox.
+      const input = mapJsonText(action.input, map);
+      return input === undefined ? undefined : withSummary({ ...action, input });
+    }
     case 'back':
     case 'resize':
     case 'switchTab':
@@ -648,8 +687,8 @@ function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedActio
 
 /**
  * Applies `map` to every recorded string a screen value can appear in: typed
- * and selected values, navigated URLs, both location paths, target and
- * anchor text, and the prose summaries. Keys (`press`), secret names,
+ * and selected values, navigated URLs, project-tool inputs, both location
+ * paths, target and anchor text, and the prose summaries. Keys (`press`), secret names,
  * executor identity, and provenance are vocabulary and are left alone. The
  * one list of text-bearing fields lives here, beside the union it walks;
  * `undefined` from `map` makes the whole result `undefined`.

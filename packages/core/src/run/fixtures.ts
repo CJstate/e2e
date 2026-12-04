@@ -219,10 +219,13 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
       );
     }
     environment.models.preflight(resolved, name);
+    // One object for both, so `resolveAgentTools` resolves the tools once for the model loop and replay.
+    const services = environment.services ?? {};
+    const tools = () => resolveAgentTools(resolved.tools, services, `agents.${name}`);
     const selection: AgentSelection = {
       name,
       config: resolved,
-      executor: resolved.executor ?? lazyBuiltInAgent(resolved, () => resolveAgentTools(resolved.tools, environment.services ?? {}, `agents.${name}`)),
+      executor: resolved.executor ?? lazyBuiltInAgent(resolved, tools),
       // The built-in agent's assertions go to the judgment tier, so a
       // configured `judge` judges them. Only a custom executor judges its
       // own assertions through `runStep`.
@@ -233,6 +236,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
       // on its first call, unless the executor answers judgments itself.
       judge: lazily(() => environment.models.judge(resolved, name, environment.attempt)),
       agentContext: joinAgentContext(resolved.context, environment.agentContext),
+      ...(resolved.executor === undefined ? { tools } : {}),
     };
     selections.set(name, selection);
     return selection;
@@ -257,6 +261,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
     secrets,
     redact: ledger.redact,
     redactCut: ledger.redactCut,
+    secretsRevision: () => ledger.revision,
     artifacts: environment.artifacts,
     ...(environment.cache !== undefined ? { cache: environment.cache } : {}),
     ...(environment.debug !== undefined ? { debug: environment.debug } : {}),

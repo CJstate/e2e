@@ -33,7 +33,10 @@
  * - `tool-output`: a tool of the step returned the value, as the whole of
  *   one string or number of its result or, for a data-shaped value, as a
  *   word of its own inside one. Also any value that is not literal once the
- *   step's tool results were too large to keep whole, as with `pixels`.
+ *   step's tool results were too large to keep whole, as with `pixels`. A
+ *   value a read-only call the replay runs again returned is recorded as
+ *   typed instead: the replay reaches it only once that call returned what
+ *   it recorded.
  * - `date`: a date or a clock time, which the model reckons from today.
  *
  * Values typed in a row into several fields are also judged joined
@@ -106,7 +109,7 @@ export function derivedReason(
   if (evidence.pixels === true) return 'pixels';
   return (
     shownReason(needle, evidence.shown ?? []) ??
-    (evidence.toolOutputTruncated === true || shownReason(needle, evidence.toolOutput ?? []) !== undefined ? 'tool-output' : undefined) ??
+    toolReason(needle, evidence) ??
     (DATE_OR_TIME.test(value) ? 'date' : undefined)
   );
 }
@@ -119,7 +122,8 @@ export function derivedReason(
  * so every piece passes `derivedReason`, which already applied the date,
  * pixel, and field-purpose rules to each. The join meets only the screen
  * and tool-result rules, and a join the instruction or the params spell out
- * is literal.
+ * is literal. A page, a choice, or a text a step navigates to, selects, or
+ * scrolls to meets the same rules, with no screen given.
  */
 export function derivedJoinReason(
   joined: string,
@@ -129,10 +133,12 @@ export function derivedJoinReason(
 ): 'whole-node' | 'minted-token' | 'tool-output' | undefined {
   const needle = normalize(joined);
   if (needle === '' || isLiteral(needle, instruction, params)) return undefined;
-  return (
-    shownReason(needle, evidence.shown ?? []) ??
-    (evidence.toolOutputTruncated === true || shownReason(needle, evidence.toolOutput ?? []) !== undefined ? 'tool-output' : undefined)
-  );
+  return shownReason(needle, evidence.shown ?? []) ?? toolReason(needle, evidence);
+}
+
+/** The tool rule: `tool-output` when the step's tools returned the value, or their results were too large to keep whole. */
+function toolReason(needle: string, evidence: Pick<StepEvidence, 'toolOutput' | 'toolOutputTruncated'>): 'tool-output' | undefined {
+  return evidence.toolOutputTruncated === true || shownReason(needle, evidence.toolOutput ?? []) !== undefined ? 'tool-output' : undefined;
 }
 
 /**

@@ -17,9 +17,9 @@ import type { AgentCacheContext, ClaimedKey } from '../cache/context.ts';
 import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from '../cache/decide.ts';
 import { sameRoute } from '../cache/route.ts';
 import { keyContextChanges, type CacheAgentIdentity } from '../cache/identity.ts';
-import { recordedProvenance, TraceRecorder } from '../cache/recorder.ts';
+import { recordedProvenance, TraceRecorder, type CompletedToolCall } from '../cache/recorder.ts';
 import { expandTrace, templateParams, templatesCollide, templateTrace, type ParamTemplate } from '../cache/template.ts';
-import { targetLabel, type ActionTrace, type DerivedReason, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
+import { buildTraceEntry, targetLabel, type ActionTrace, type DerivedReason, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
 import { readTraceEntry } from '../cache/trace-read.ts';
 import { sleep } from '../internal/time.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
@@ -44,7 +44,7 @@ import { bound } from '../internal/text.ts';
  * The replay host plus the step's live progress. Each capture carries its
  * location and evidence kind, so path checks need no separate observation.
  */
-export interface StepCacheHost extends ReplayHost {
+export interface StepCacheHost extends Omit<ReplayHost, 'commitReplayedTool' | 'settle'> {
   /**
    * Tells the step's live progress the cache has the step (`true`) or has
    * handed it to the model (`false`), so a reporter can show the cache at
@@ -67,6 +67,8 @@ export interface StepCacheOptions {
   /** `redact` for a field cut at its observed limit (`SecretLedger.redactCut`). */
   readonly redactCut: (text: string) => string;
   readonly maxActions: number;
+  /** The run's secret ledger revision (`AgentContext.secretsRevision`). */
+  readonly secretsRevision: () => number;
   /** Timeline index of the step being dispatched. */
   readonly stepIndex: number;
 }
@@ -126,6 +128,22 @@ const UNCOVERED: Partial<Record<NonNullable<StepCacheInfo['reason']>, { readonly
   },
 };
 
+/**
+ * Why `cache.strict` ends a step at a read-only project tool the replay ran
+ * again, and what to do about it: the recording is as the step made it, and
+ * the tool, not the value the step typed, is what changed.
+ */
+const TOOL_STOPS: Readonly<Record<NonNullable<ReplayOutcome['toolStop']>['kind'], { readonly what: (tool: string) => string; readonly fix: string }>> = {
+  changed: {
+    what: (tool) => `the read-only tool ${tool} returned other data than it recorded, so the replay never runs past it (gap)`,
+    fix: 'make the tool return the same data on every run, or leave this test out of the strict run',
+  },
+  threw: {
+    what: (tool) => `the read-only tool ${tool} threw when the replay ran it again (gap)`,
+    fix: 'make the tool work on the recorded input, or leave this test out of the strict run',
+  },
+};
+
 const STRICT_HANDS_OFF_NOTHING = 'cache.strict hands no step to the agent';
 
 /** Margin added to a recorded step's duration when replay waits for its end state. */
@@ -144,6 +162,8 @@ export class StepTraceSession {
   private readonly host: StepCacheHost;
   private readonly cache: AgentCacheContext;
   private readonly keyHash: string;
+  /** The ledger's revision when the step started: one that moved since means the run learned a secret meanwhile. */
+  private readonly secretsAtStart: number;
   /** The claimed key and the step it names, which an entry records as its provenance. */
   private readonly claim: ClaimedKey;
   private readonly recorder: TraceRecorder | undefined;
@@ -177,6 +197,8 @@ export class StepTraceSession {
   private replayedWhole = false;
   /** The start screen gave no tree to replay against: the miss reads `truncated`, but the recording is whole. */
   private unreadableScreen = false;
+  /** Set when the replay stopped at a read-only tool that returned other output or threw. */
+  private toolStop: ReplayOutcome['toolStop'];
   /** True once a cached entry's actions were run this step, fully or partly. */
   private consumedReplay = false;
   /** True once the store returned an entry for this step, whether or not it replayed. */
@@ -198,6 +220,7 @@ export class StepTraceSession {
     // where each `unique()` value was, so every run's value finds one entry.
     this.claim = options.cache.claimKey('act', options.instruction, templateParams(options.params, options.templates), options.agent);
     this.keyHash = this.claim.keyHash;
+    this.secretsAtStart = options.secretsRevision();
     if (options.cache.mode === 'read-write') {
       this.recorder = new TraceRecorder({
         ...this.redaction,
@@ -226,6 +249,26 @@ export class StepTraceSession {
   recordGap(toolName: string): void {
     this.recorder?.recordGap(toolName);
     this.countAfterEndMismatch();
+  }
+
+  /**
+   * Records a read-only project-tool call that has ended, a replayable call
+   * when `completed` is given; see `TraceRecorder.recordToolCall`. A
+   * read-only call changes nothing, so it is no repair after an
+   * end-mismatch.
+   */
+  recordToolCall(toolName: string, completed?: CompletedToolCall): void {
+    this.recorder?.recordToolCall(toolName, completed);
+  }
+
+  /** Whether the step records its trace, so its tool calls need the checks a recording takes. */
+  get recording(): boolean {
+    return this.recorder !== undefined;
+  }
+
+  /** What every call recorded as `callTool` returned, as the model reads a tool result. */
+  get calledToolStrings(): readonly string[] {
+    return this.recorder?.calledToolStrings ?? [];
   }
 
   /** Records a fill whose value was this run's data as a replay-ending gap, with the rule that said so. */
@@ -307,7 +350,11 @@ export class StepTraceSession {
       throw new AgentError('REPLAY_MISSING', `the screen gave no accessibility tree to replay the recording of this step against, and ${STRICT_HANDS_OFF_NOTHING}`);
     }
     const reason = this.info?.reason ?? 'no-entry';
-    const uncovered = UNCOVERED[reason];
+    const { toolStop } = this;
+    const uncovered =
+      reason === 'gap' && toolStop !== undefined
+        ? { what: TOOL_STOPS[toolStop.kind].what(JSON.stringify(this.options.redact(toolStop.tool))), fix: TOOL_STOPS[toolStop.kind].fix }
+        : UNCOVERED[reason];
     if (uncovered !== undefined) {
       throw new AgentError('REPLAY_MISSING', `${uncovered.what}, and ${STRICT_HANDS_OFF_NOTHING}; ${uncovered.fix ?? strict.recordAdvice}`);
     }
@@ -389,6 +436,7 @@ export class StepTraceSession {
             keyHash: this.keyHash,
             stepIndex: this.options.stepIndex,
             recordedFor: recordedProvenance(this.claim.step, this.options.redact),
+            returnedSecret: () => recorder.returnedSecret(),
           });
         } else {
           const staged = await this.stage(recorder, verdictSummary, recordedBy);
@@ -482,7 +530,16 @@ export class StepTraceSession {
         screens.push(screen);
         return screen;
       },
+      // Kept out of `screens`: the screen a tool runs on is no evidence that
+      // the replay brought the end state about.
+      settle: async (mode) => {
+        await host.observe(mode);
+      },
       actions: host.actions,
+      ...(host.callTool === undefined ? {} : { callTool: host.callTool }),
+      // A call is recorded only once the replay continues past it, so a
+      // hand-off at it leaves no copy for the executor to repeat.
+      commitReplayedTool: (call) => this.recorder?.recordReplayedCall(call),
       signal: host.signal,
       remainingMs: () => host.remainingMs(),
     };
@@ -491,6 +548,7 @@ export class StepTraceSession {
       looksBeforeFree: () => !onEndRoute(screens.at(-1)),
     });
     this.consumedReplay = true;
+    this.toolStop = outcome.toolStop;
     const end = outcome.completed && start?.kind === 'semantic' ? await this.endStateMatches(trace, start, screens) : undefined;
     const stopReason: HandOffReason | undefined = outcome.completed
       ? end?.matches === true
@@ -499,13 +557,14 @@ export class StepTraceSession {
       : (outcome.stopReason ?? 'action-failed');
     if (stopReason === undefined) return this.selfFinalize(trace, outcome);
     const detail = stopDetail(outcome, stopReason, trace, end?.failure);
-    if (outcome.executed === 0) {
-      // A prefix that performed nothing is a miss with a name, not a hand-off:
-      // the executor starts from the top and owes the notice nothing.
+    if (outcome.summaries.length === 0) {
+      // A prefix that performed nothing, or ran only read-only tools, is a
+      // miss with a name, not a hand-off: the executor starts from the top
+      // and owes the notice nothing.
       this.info = this.missed(stopReason, outcome.total, outcome.derived, detail);
       return undefined;
     }
-    this.handOff(outcome, stopReason, detail);
+    this.handOff(outcome, stopReason, detail, trace);
     return undefined;
   }
 
@@ -590,13 +649,15 @@ export class StepTraceSession {
     return { status: 'passed', summary: replaySummary(outcome.executed, trace.summary) };
   }
 
-  private handOff(outcome: ReplayOutcome, stopReason: HandOffReason, detail: string | undefined): void {
+  private handOff(outcome: ReplayOutcome, stopReason: HandOffReason, detail: string | undefined, trace: ActionTrace): void {
     this.handedOffMs = Date.now();
     if (stopReason === 'end-mismatch') this.actionsAfterEndMismatch = 0;
     this.prefix = {
       replayedActions: outcome.summaries,
-      totalActions: outcome.total,
+      // Counted like the list, which leaves out the read-only tool calls.
+      totalActions: trace.actions.filter((action) => action.name !== 'callTool').length,
       stopReason,
+      ...(outcome.executed > outcome.summaries.length ? { replayedTools: true as const } : {}),
       ...(outcome.uncertainAction === undefined ? {} : { uncertainAction: outcome.uncertainAction }),
     };
     this.info = {
@@ -680,8 +741,22 @@ export class StepTraceSession {
       return 'skipped';
     }
     const templated = templateTrace(trace, this.options.templates);
-    if (templated === undefined) return 'skipped';
-    this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, stepIndex: this.options.stepIndex });
+    // Read back as the next run reads it: a slot can stand longer than the
+    // value it replaced and take a field past its cap.
+    if (templated === undefined || !readsBack(templated)) return 'skipped';
+    const written = () => {
+      const cut = recorder.withoutLateSecrets(templated);
+      // Checked as the staged recording was: the gap's prose is the action's, redacted again.
+      return cut === undefined || !readsBack(cut) ? undefined : cut;
+    };
+    this.cache.staged.push({
+      kind: 'write',
+      keyHash: this.keyHash,
+      trace: templated,
+      stepIndex: this.options.stepIndex,
+      written,
+      learnedSecret: () => this.options.secretsRevision() !== this.secretsAtStart,
+    });
     return 'staged';
   }
 
@@ -731,6 +806,11 @@ export class StepTraceSession {
 interface EndStateCheck {
   readonly matches: boolean;
   readonly failure?: 'already-showing' | DeltaMismatch;
+}
+
+/** Whether `trace`, written and read back as the next run reads it, is an entry still. */
+function readsBack(trace: ActionTrace): boolean {
+  return readTraceEntry(JSON.parse(JSON.stringify(buildTraceEntry(trace)))) !== undefined;
 }
 
 /**

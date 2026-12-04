@@ -428,10 +428,10 @@ export interface ExecutorBudgets {
    * Runs one project tool (a `defineTool` value) under the step's accounting:
    * a mutating tool reserves an action-budget slot before its body runs and
    * may throw `STEP_BUDGET_EXHAUSTED`; mutations are serialized with grammar
-   * actions; every call is recorded as a step event. What the body returns
-   * is kept as what the model read, so a new recording does not replay a
-   * value typed from it (`derived.ts` has the rules): return what you hand
-   * the model.
+   * actions; every call (mutating or read-only) is recorded as a step event
+   * and leaves a replay cache gap. What the body returns is kept as what the
+   * model read, so a new recording does not replay a value typed from it
+   * (`derived.ts` has the rules): return what you hand the model.
    */
   runTool<T>(call: { name: string; mutates: boolean }, body: () => Promise<T>): Promise<T>;
 }
@@ -458,10 +458,15 @@ export type ReplayHandOffReason =
  * the current application state and must not redo them.
  */
 export interface ReplayedPrefix {
-  /** Prose summaries of the actions replay performed, in order. */
+  /**
+   * Prose summaries of the actions replay performed, in order. Read-only
+   * project-tool calls are left out: the executor may call them again.
+   */
   readonly replayedActions: readonly string[];
   readonly totalActions: number;
   readonly stopReason: ReplayHandOffReason;
+  /** Present when the replay also ran read-only project tools, which `replayedActions` leaves out. */
+  readonly replayedTools?: true;
   /**
    * Present exactly when `stopReason` is `action-uncertain`: the summary of a
    * replayed action whose input may have reached the app even though it

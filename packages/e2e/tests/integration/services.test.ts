@@ -9,7 +9,9 @@
  * config file share one start, and `openHost` starts them for its host. An
  * agent tool built from the services by a factory calls them the same ways,
  * a factory that fails stops the services before any app command starts, and
- * a read-only factory tool ends a cached replay where a static one does not.
+ * a cached replay runs every read-only tool again and hands the step to the
+ * model when one returns anything new, keeping the entry as it was, or held a
+ * secret the run learned later.
  */
 
 import { spawn } from 'node:child_process';
@@ -22,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
+import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { defineService } from '../../src/index.ts';
@@ -30,7 +33,7 @@ import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { installFakeLoopModel, nodeIdFor, type LoopResponder } from '../helpers/fake-loop-model.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { credentials, hostHarness, secrets } from '../helpers/open-host.ts';
-import { createProject, listProject, resultByTitle, runExisting, runExistingWithConfigFile, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
+import { contentsUnder, createProject, listProject, resultByTitle, runExisting, runExistingWithConfigFile, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 
 const resolveModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
@@ -1775,12 +1778,19 @@ test('reads each type', async ({ services }) => {
     expect(factory).not.toHaveBeenCalled();
   });
 
-  it('replays a step whole when a tool passed to the call replaces a configured factory tool of its name', async () => {
+  it('replays a step whole, calling again the tool passed to the call in place of a configured factory tool of its name', async () => {
+    let serviceReads = 0;
     const factory: AgentToolEntry = ({ services }) =>
       defineTool({ inputSchema: z.object({}), execute: async () => (services['inbox'] as { read(): Promise<string> }).read() }, { mutates: false });
     const inbox = defineService({
       async *start() {
-        yield { read: async () => 'from the service' };
+        yield {
+          read: async () => {
+            serviceReads += 1;
+
+            return 'from the service';
+          },
+        };
       },
     });
     const model = installFakeLoopModel((call) => {
@@ -1831,8 +1841,9 @@ test('reads the inbox the call passes', async ({ app, agent, screen }) => {
 
     const replayed = await runExisting(project, { config });
 
-    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 2, totalActions: 2 });
+    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 3, totalActions: 3 });
     expect(actStep(replayed)?.metrics?.modelCalls).toBe(0);
+    expect(serviceReads).toBe(0);
   });
 
   it('refuses a tool factory passed to one agent.act call', async () => {
@@ -1857,38 +1868,48 @@ test('passes a factory', async ({ agent }) => {
     expect(error).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('agent.act options.tools.read_inbox is a function') });
   });
 
-  it('replays a step up to its read-only service tool, which runs live and reads fresh data, and replays a step with a static read-only tool whole', async () => {
-    let inboxReads = 0;
-    let noteReads = 0;
-    const inbox = defineService({
+  it('replays each step up to the first service tool whose data changed since the recording', async () => {
+    let round = 0;
+    const reads = { inbox: 0, profile: 0, note: 0 };
+    const backend = defineService({
       async *start() {
         yield {
-          read: async () => {
-            inboxReads += 1;
+          inbox: async () => {
+            reads.inbox += 1;
 
-            return `code ${String(inboxReads)}`;
+            return `code ${String(round)}`;
+          },
+          profile: async () => {
+            reads.profile += 1;
+
+            return 'ada@test';
           },
         };
       },
     });
+    const backendOf = (services: Readonly<Record<string, unknown>>) => services['backend'] as { inbox(): Promise<string>; profile(): Promise<string> };
     const readInbox: AgentToolEntry = ({ services }) =>
-      defineTool({ inputSchema: z.object({}), execute: async () => (services['inbox'] as { read(): Promise<string> }).read() }, { mutates: false });
+      defineTool({ inputSchema: z.object({}), execute: async () => backendOf(services).inbox() }, { mutates: false });
+    const readProfile: AgentToolEntry = ({ services }) =>
+      defineTool({ inputSchema: z.object({}), execute: async () => backendOf(services).profile() }, { mutates: false });
     const readNote = defineTool({
       inputSchema: z.object({}),
       execute: async () => {
-        noteReads += 1;
+        reads.note += 1;
 
-        return `note ${String(noteReads)}`;
+        return 'note';
       },
     }, { mutates: false });
+    const tools = { inbox: 'read_inbox', profile: 'read_profile', note: 'read_note' } as const;
     const model = installFakeLoopModel((call) => {
       const replayed = call.prompt.includes('Cached replay already performed');
       const turn = replayed ? call.toolResults.length + 1 : call.toolResults.length;
+      const source = (Object.keys(tools) as (keyof typeof tools)[]).find((key) => call.prompt.includes(`from the ${key}`)) ?? 'note';
       if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Start"/) } }];
-      if (turn === 1) return [{ toolName: call.prompt.includes('inbox') ? 'read_inbox' : 'read_note', input: {} }];
+      if (turn === 1) return [{ toolName: tools[source], input: {} }];
       if (turn === 2) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
 
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: call.toolResults.find((result) => /^(code|note) /.test(result)) ?? 'nothing read' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: call.toolResults.find((result) => /^(code|ada|note)/.test(result)) ?? 'nothing read' } }];
     });
     const scene = (): ScriptedNode[] => {
       const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
@@ -1901,10 +1922,10 @@ test('passes a factory', async ({ agent }) => {
     };
     const project = createProject({
       'tests/codes.e2e.ts': `import { test, expect } from 'e2e';
-for (const source of ['inbox', 'note']) {
-  test(\`enters the code from the \${source}\`, async ({ app, agent, screen }) => {
+for (const source of ['inbox', 'profile', 'note']) {
+  test(\`uses what it reads from the \${source}\`, async ({ app, agent, screen }) => {
     await app.open('/');
-    await agent.act(\`enter the code from the \${source}\`);
+    await agent.act(\`use what you read from the \${source}\`);
     await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
   });
 }
@@ -1915,25 +1936,284 @@ for (const source of ['inbox', 'note']) {
 
     const config: Partial<E2EConfig> = {
       cache: 'read-write',
-      services: { inbox },
+      services: { backend },
       targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
-      agents: { default: { model, tools: { read_inbox: readInbox, read_note: readNote } } },
+      agents: { default: { model, tools: { read_inbox: readInbox, read_profile: readProfile, read_note: readNote } } },
     };
-    const actStep = (outcome: RunOutcome, source: string) => resultByTitle(outcome, `enters the code from the ${source}`).attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+    const actStep = (outcome: RunOutcome, source: string) => resultByTitle(outcome, `uses what it reads from the ${source}`).attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+
+    round = 1;
+    const recorded = await runExisting(project, { config });
+
+    expect(recorded.results.map((result) => result.status)).toEqual(['passed', 'passed', 'passed']);
+
+    round = 2;
+    const replayed = await runExisting(project, { config });
+
+    expect(replayed.results.map((result) => result.status)).toEqual(['passed', 'passed', 'passed']);
+    expect(actStep(replayed, 'inbox')?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 3 });
+    expect(actStep(replayed, 'inbox')?.explanation).toBe('code 2');
+    for (const source of ['profile', 'note']) {
+      expect(actStep(replayed, source)?.cache, source).toMatchObject({ mode: 'self-finalized', replayedActions: 3, totalActions: 3 });
+      expect(actStep(replayed, source)?.metrics?.modelCalls, source).toBe(0);
+    }
+    // The replay runs every tool again; the model runs the inbox once more after the hand-off.
+    expect(reads).toEqual({ inbox: 3, profile: 2, note: 2 });
+  });
+
+  it('keeps a sign-in entry byte for byte while the fresh code each run types stays on screen', async () => {
+    let code = '481920';
+    const submitted: string[] = [];
+    const mail = defineService({
+      async *start() {
+        yield { latest: async (address: string) => ({ to: address, code, subject: 'Your sign-in code' }) };
+      },
+    });
+    const readCode: AgentToolEntry = ({ services }) =>
+      defineTool({
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) => (services['mail'] as { latest(address: string): Promise<unknown> }).latest(address),
+      }, { mutates: false });
+    const model = installFakeLoopModel((call) => {
+      const screen = [call.prompt, ...call.toolResults].join('\n');
+      const turn = call.prompt.includes('Cached replay already performed') ? call.toolResults.length + 1 : call.toolResults.length;
+      if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Send code"/) } }];
+      if (turn === 1) return [{ toolName: 'read_code', input: { address: 'ada@test' } }];
+      if (turn === 2) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: code } }];
+      if (turn === 3) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Verify"/) } }];
+
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: `signed in with ${code}` } }];
+    });
+    const scene = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+      const field: ScriptedNode = { id: 'code', role: 'textbox', name: 'Code', value: '' };
+
+      return [
+        { id: 'send', role: 'button', name: 'Send code', on: () => { status.text = 'Sent'; } },
+        field,
+        {
+          id: 'verify',
+          role: 'button',
+          name: 'Verify',
+          on: () => {
+            submitted.push(String(field.value));
+            status.text = field.value === code ? 'Verified' : 'Rejected';
+          },
+        },
+        status,
+      ];
+    };
+    const project = createProject({
+      'tests/sign-in.e2e.ts': `import { test, expect } from 'e2e';
+test('signs in with the emailed code', async ({ app, agent, screen }) => {
+  await app.open('/');
+  await agent.act('sign in as ada@test with the code from the inbox');
+  await expect(screen.getByRole('status', 'Status')).toHaveText('Verified');
+});
+`,
+    });
+
+    projects.push(project);
+
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      services: { mail },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { read_code: readCode } } },
+    };
+    const actStep = (outcome: RunOutcome) => resultByTitle(outcome, 'signs in with the emailed code').attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
 
     const recorded = await runExisting(project, { config });
 
-    expect(recorded.results.map((result) => result.status)).toEqual(['passed', 'passed']);
-    expect([inboxReads, noteReads]).toEqual([1, 1]);
+    expect(actStep(recorded)?.cache).toMatchObject({ mode: 'missed' });
 
+    const cached = () => contentsUnder(path.join(project.dir, '.e2e', 'cache'));
+    const first = cached();
+
+    for (const next of ['773311', '550142']) {
+      code = next;
+      const replayed = await runExisting(project, { config });
+
+      expect(resultByTitle(replayed, 'signs in with the emailed code').status).toBe('passed');
+      expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 4 });
+      expect(cached()).toEqual(first);
+    }
+    expect(submitted).toEqual(['481920', '773311', '550142']);
+  });
+
+  it('never writes a tool input that a later step of the test learns is a secret', async () => {
+    const secret = 'acct-S3cret-991';
+    const lookup = defineTool({ inputSchema: z.object({ account: z.string() }), execute: async () => ({ plan: 'pro' }) }, { mutates: false });
+    const model = installFakeLoopModel((call) => {
+      const turn = call.toolResults.length;
+      if (!call.prompt.includes('sign in with the token')) {
+        if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Start"/) } }];
+        if (turn === 1) return [{ toolName: 'lookup', input: { account: secret } }];
+      } else if (turn === 0) {
+        return [{ toolName: 'type_secret', input: { target: nodeIdFor(call.prompt, /textbox "Token"/), name: 'token' } }];
+      } else if (turn === 1) {
+        return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
+      }
+
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+    });
+    const scene = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
+
+      return [
+        { id: 'start', role: 'button', name: 'Start', on: () => { status.text = 'Started'; } },
+        { id: 'token', role: 'textbox', name: 'Token', inputPurpose: 'password', states: { secure: true }, value: '' },
+        { id: 'finish', role: 'button', name: 'Finish', on: () => { status.text = 'Done'; } },
+        status,
+      ];
+    };
+    const project = createProject({
+      'tests/account.e2e.ts': `import { test, expect, secrets } from 'e2e';
+test('signs in to the account', async ({ app, agent, screen }) => {
+  await app.open('/');
+  await agent.act('look up the account');
+  await expect(screen.getByRole('status', 'Progress')).toHaveText('Started');
+  await agent.act('sign in with the token', { params: { token: secrets.get('token') } });
+  await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
+});
+`,
+    });
+
+    projects.push(project);
+
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      secrets: { token: () => secret },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { lookup } } },
+    };
+    const lookUp = (outcome: RunOutcome) => resultByTitle(outcome, 'signs in to the account').attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+
+    const recorded = await runExisting(project, { config });
+
+    expect(resultByTitle(recorded, 'signs in to the account').status).toBe('passed');
+    expect(contentsUnder(path.join(project.dir, '.e2e', 'cache')).map(([, text]) => text).join('\n')).not.toContain(secret);
+
+    // The entry keeps the tap before the tool, and ends at the tool, cut there as a gap.
     const replayed = await runExisting(project, { config });
 
-    expect(replayed.results.map((result) => result.status)).toEqual(['passed', 'passed']);
-    expect(actStep(replayed, 'inbox')?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 3 });
-    expect(actStep(replayed, 'inbox')?.explanation).toBe('code 2');
-    expect(actStep(replayed, 'note')?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 2, totalActions: 2 });
-    expect(actStep(replayed, 'note')?.metrics?.modelCalls).toBe(0);
-    expect([inboxReads, noteReads]).toEqual([2, 1]);
+    expect(lookUp(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 2, detail: expect.stringContaining('at action 2 of 2') });
+  });
+
+  it('writes the new recording over an entry whose tool output the run learns is a secret after the step', async () => {
+    const first = 'A-481920';
+    let code = first;
+    let token = 'unrelated-token-1';
+    const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code }) }, { mutates: false });
+    const model = installFakeLoopModel((call) => {
+      if (call.prompt.includes('sign in with the token')) {
+        return call.toolResults.length === 0
+          ? [{ toolName: 'type_secret', input: { target: nodeIdFor(call.prompt, /textbox "Token"/), name: 'token' } }]
+          : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'signed in' } }];
+      }
+      const turn = call.prompt.includes('Cached replay already performed') ? call.toolResults.length + 1 : call.toolResults.length;
+      if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Start"/) } }];
+      if (turn === 1) return [{ toolName: 'read_code', input: {} }];
+      if (turn === 2) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
+
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read the code' } }];
+    });
+    const scene = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
+
+      return [
+        { id: 'start', role: 'button', name: 'Start', on: () => { status.text = 'Started'; } },
+        { id: 'finish', role: 'button', name: 'Finish', on: () => { status.text = 'Done'; } },
+        { id: 'token', role: 'textbox', name: 'Token', inputPurpose: 'password', states: { secure: true }, value: '' },
+        status,
+      ];
+    };
+    const project = createProject({
+      'tests/code.e2e.ts': `import { test, expect, secrets } from 'e2e';
+test('reads the code, then signs in', async ({ app, agent, screen }) => {
+  await app.open('/');
+  await agent.act('read the code');
+  await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
+  await agent.act('sign in with the token', { params: { token: secrets.get('token') } });
+});
+`,
+    });
+
+    projects.push(project);
+
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      secrets: { token: () => token },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { read_code: readCode } } },
+    };
+    const cached = () => contentsUnder(path.join(project.dir, '.e2e', 'cache')).map(([, text]) => text).join('\n');
+
+    expect(resultByTitle(await runExisting(project, { config }), 'reads the code, then signs in').status).toBe('passed');
+    expect(cached()).toContain(canonicalDigest({ code: first }));
+
+    // The next run's tool returns another code, and a later step learns the first one is a secret.
+    code = 'B-773311';
+    token = first;
+    expect(resultByTitle(await runExisting(project, { config }), 'reads the code, then signs in').status).toBe('passed');
+    expect(cached()).not.toContain(canonicalDigest({ code: first }));
+    expect(cached()).toContain(canonicalDigest({ code }));
+  });
+
+  it('replays a step up to the tool that returned a value the run then learns is a secret, and keeps the secret out of the cache', async () => {
+    const secret = 'late-S3cret-token-77';
+    const readToken = defineTool({ inputSchema: z.object({}), execute: async () => ({ token: secret }) }, { mutates: false });
+    const model = installFakeLoopModel((call) => {
+      const turn = call.prompt.includes('Cached replay already performed') ? call.toolResults.length + 1 : call.toolResults.length;
+      if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Start"/) } }];
+      if (turn === 1) return [{ toolName: 'read_token', input: {} }];
+      if (turn === 2) return [{ toolName: 'type_secret', input: { target: nodeIdFor(call.prompt, /textbox "Token"/), name: 'token' } }];
+      if (turn === 3) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
+
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+    });
+    const scene = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
+
+      return [
+        { id: 'start', role: 'button', name: 'Start', on: () => { status.text = 'Started'; } },
+        { id: 'token', role: 'textbox', name: 'Token', inputPurpose: 'password', states: { secure: true }, value: '' },
+        { id: 'finish', role: 'button', name: 'Finish', on: () => { status.text = 'Done'; } },
+        status,
+      ];
+    };
+    const project = createProject({
+      'tests/token.e2e.ts': `import { test, expect, secrets } from 'e2e';
+test('signs in with the token', async ({ app, agent, screen }) => {
+  await app.open('/');
+  await agent.act('sign in with the token', { params: { token: secrets.get('token') } });
+  await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
+});
+`,
+    });
+
+    projects.push(project);
+
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      secrets: { token: () => secret },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { read_token: readToken } } },
+    };
+    const actStep = (outcome: RunOutcome) => resultByTitle(outcome, 'signs in with the token').attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+
+    const cached = () => contentsUnder(path.join(project.dir, '.e2e', 'cache'));
+
+    await runExisting(project, { config });
+    const first = cached();
+    const replayed = await runExisting(project, { config });
+
+    expect(resultByTitle(replayed, 'signs in with the token').status).toBe('passed');
+    // The replay taps "Start" and hands off where the tool call was.
+    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 1 });
+    expect(first.map(([, text]) => text).join('\n')).not.toContain(secret);
+    // The run that cut its recording at the same place keeps the entry.
+    expect(cached()).toEqual(first);
   });
 
   describe('openHost', () => {

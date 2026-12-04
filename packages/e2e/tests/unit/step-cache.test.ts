@@ -11,6 +11,7 @@ import { StoredRecordings } from '@e2e-dev/core/lib/cache/rekeyed';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES } from '@e2e-dev/core/lib/cache/store';
 import { buildTraceEntry, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type DerivedReason, type TraceEntry } from '@e2e-dev/core/lib/cache/trace';
 import { failedStepOutcome, recordedVerdictOf, StepTraceSession, type StepCacheHost, type StepCacheOptions } from '@e2e-dev/core/lib/agent/step-cache';
+import type { ReplayToolResult } from '@e2e-dev/core/lib/agent/replay';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import type { ExecutorActions } from '@e2e-dev/core/lib/agent/executor';
 import type { SettleMode } from '@e2e-dev/core/lib/agent/settle-policy';
@@ -18,6 +19,7 @@ import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { redacted, redactedNodes } from '../helpers/redacted.ts';
 import type { JsonValue } from '@e2e-dev/core/lib/types';
+import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 
 const savedMarker: SemanticNode = {
@@ -116,6 +118,7 @@ function makeSession(cache: AgentCacheContext, host: StepCacheHost, overrides: P
     redact: (text) => text,
     redactCut: (text) => text,
     maxActions: 25,
+    secretsRevision: () => 0,
     stepIndex: 1,
     ...overrides,
   });
@@ -656,6 +659,19 @@ describe('StepTraceSession', () => {
     expect(recordedWait).toBeLessThan(END_WAIT_MARGIN_MS + SETTLED_READ_MS);
   });
 
+  it.each([
+    ['a gap', undefined, 'tool'],
+    ['a replayable call', { tool: 'read_status', input: {}, output: { saved: true } }, 'callTool'],
+  ] as const)('heals stale anchors when the executor only read a tool after an end-mismatch, recorded as %s', async (_label, completed, recorded) => {
+    const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
+    const session = recordingSession(context, ['/pricing', '/customers', '/customers']);
+    await session.begin();
+    expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
+    session.recordToolCall('read_status', completed);
+    await session.conclude('passed', 'the customers page is open');
+    expect(stagedTrace(context).actions.map((action) => action.name)).toEqual(['navigate', recorded]);
+  });
+
   it('evicts instead of re-staging when the executor had to repair after an end-mismatch', async () => {
     const deleted: string[] = [];
     const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
@@ -1010,7 +1026,7 @@ describe('StepTraceSession', () => {
     // A kept entry carries no payload, so the replay's expansion of it can
     // never be written: confirmed, the file stands as it is; unconfirmed, it
     // is evicted. The passing screen is never captured for it.
-    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), stepIndex: 1, recordedFor: exampleStep }]);
+    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), stepIndex: 1, recordedFor: exampleStep, returnedSecret: expect.any(Function) }]);
     expect(captures).toBe(2);
   });
 
@@ -1201,6 +1217,35 @@ describe('destination path settling', () => {
 });
 
 describe('settleStagedTraces and a re-recorded flow', () => {
+  it('keeps an entry whose re-recording first differs at what a tool returned, and replaces one that differs before it', async () => {
+    const directory = await tempDir('e2e-flush-');
+    const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: true });
+    const file = join(directory, `${'c'.repeat(64)}.json`);
+    const recording = (code: string, button = 'Send code'): ActionTrace => ({
+      actions: [
+        { name: 'tap', summary: `tap button "${button}"`, target: { role: 'button', name: button } },
+        { name: 'callTool', summary: 'tool read_code', tool: 'read_code', input: {}, outputDigest: canonicalDigest({ code }) },
+        { name: 'type', summary: `type "${code}" into textbox "Code"`, target: { role: 'textbox', name: 'Code' }, value: code },
+        { name: 'navigate', summary: `navigate to "/verify/${code}"`, url: `/verify/${code}` },
+      ],
+      executor: { name: 'scripted' },
+      summary: 'step passed',
+      startPath: '/sign-in',
+      endPath: `/verify/${code}`,
+      endAnchors: [{ role: 'textbox', name: 'Code', value: code }, { role: 'status', name: 'Status', text: 'Verified' }],
+    });
+    const flush = async (staged: ActionTrace) => {
+      const context: AgentCacheContext = { mode: 'read-write', store, replayEligible: true, strict: false, claimKey: () => claimedKey('c'.repeat(64)), staged: [] };
+      context.staged.push({ kind: 'write', keyHash: 'c'.repeat(64), stepIndex: 0, trace: staged });
+      return settleStagedTraces(context, { lastVerifiedStepIndex: 1, implicatesUnconfirmed: true });
+    };
+    await flush(recording('481920'));
+    const first = await readFile(file, 'utf8');
+    expect((await flush(recording('773311'))).get(0)).toBe('kept');
+    expect(await readFile(file, 'utf8')).toBe(first);
+    expect((await flush(recording('773311', 'Resend code'))).get(0)).toBe('saved');
+  });
+
   it('leaves an entry the same flow re-recorded untouched, and replaces it when the actions change', async () => {
     const directory = await tempDir('e2e-flush-');
     const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: true });
@@ -1537,5 +1582,152 @@ describe('cache.strict and a step whose key changed under its recording', () => 
     const failure = session.begin();
     await expect(failure).rejects.toMatchObject({ code: 'REPLAY_STALE' });
     await expect(failure).rejects.not.toThrow('hunter2');
+  });
+});
+
+describe('a replay that stops at a tool', () => {
+  const call = { name: 'callTool', summary: 'tool read_code', tool: 'read_code', input: {}, outputDigest: canonicalDigest({ code: '481920' }) } as const;
+  const verify = { name: 'tap', summary: 'tap button "Verify"', target: { role: 'button', name: 'Verify' } } as const;
+  const gone = { name: 'tap', summary: 'tap button "Gone"', target: { role: 'button', name: 'Gone' } } as const;
+  const replayed = (result: ReplayToolResult) => {
+    const context = entryContext({ startPath: '/verify', actions: [verify, call, gone] });
+    const session = makeSession(context, {
+      ...makeHost(['/verify'], [[{ ref: { id: 'v', revision: 'r1' }, role: 'button', name: 'Verify' }]]),
+      actions: { tap: async () => undefined } as unknown as ExecutorActions,
+      callTool: async () => result,
+    });
+    return session;
+  };
+
+  it.each<[string, ReplayToolResult, Record<string, unknown>]>([
+    ['as a gap at a tool whose output changed', { status: 'ok', output: { code: '773311' } }, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 3 }],
+    ['as action-failed at a tool that no longer runs as recorded', { status: 'failed', why: 'tool "read_code" is unavailable or changed' }, { reason: 'action-failed', detail: expect.stringContaining('unavailable or changed') }],
+  ])('hands the step to the agent %s', async (_label, result, expected) => {
+    const session = replayed(result);
+    await session.begin();
+    expect(session.cacheInfo).toMatchObject(expected);
+  });
+
+  it('records a step that read a tool and changed nothing else like any other step, with the generic verdict', async () => {
+    const context = fakeContext(async () => ({ status: 'miss' }));
+    const status: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'status', name: 'Status' };
+    const session = makeSession(context, makeHost(['/verify', '/verify'], [[{ ...status, text: 'Waiting' }], [{ ...status, text: 'Done' }]]));
+    await session.begin();
+    session.recordToolCall('read_code', { tool: 'read_code', input: {}, output: { code: '481920' } });
+    await session.conclude('passed', 'read 481920');
+    expect(stagedTrace(context)).toMatchObject({ actions: [{ name: 'callTool' }], summary: 'step passed' });
+  });
+});
+
+describe('a replay that runs a tool after its last action', () => {
+  const call = { name: 'callTool', summary: 'tool read_code', tool: 'read_code', input: {}, outputDigest: canonicalDigest({ ok: true }) } as const;
+  const done: SemanticNode = { ref: { id: 'done', revision: 'r1' }, role: 'status', name: 'Status', text: 'Done' };
+  const go: SemanticNode = { ref: { id: 'go', revision: 'r1' }, role: 'button', name: 'Go' };
+
+  it.each<[string, ActionTrace['actions'][number]]>([
+    ['a navigate', { name: 'navigate', summary: 'navigate to "/done"', url: '/done' }],
+    ['a tap', { name: 'tap', summary: 'tap button "Go"', target: { role: 'button', name: 'Go' } }],
+  ])('completes when %s moved to the end route before the tool', async (_label, last) => {
+    let at = '/start';
+    const context = entryContext({ startPath: '/start', endPath: '/done', endAnchors: [{ role: 'status', name: 'Status', text: 'Done' }], actions: [last, call] });
+    const session = makeSession(context, {
+      ...makeHost([]),
+      observe: async () => ({ kind: 'semantic', nodes: nodeMap(at === '/done' ? [done] : [go]), viewport: { width: 1280, height: 720 }, path: at }),
+      actions: {
+        navigate: async () => { at = '/done'; },
+        tap: async () => { at = '/done'; },
+      } as unknown as ExecutorActions,
+      callTool: async () => ({ status: 'ok', output: { ok: true } }),
+    });
+    const verdict = await session.begin();
+    expect(session.cacheInfo).toMatchObject({ mode: 'self-finalized', replayedActions: 2 });
+    expect(verdict?.status).toBe('passed');
+  });
+
+  it('evicts the entry it replayed whole once the run learns that what the tool returned is a secret', async () => {
+    const ledger = new SecretLedger();
+    const deleted: string[] = [];
+    const context = entryContext({
+      startPath: '/start',
+      actions: [{ name: 'navigate', summary: 'navigate to "/done"', url: '/done' }, { ...call, outputDigest: canonicalDigest({ token: 'late-s3cret-42' }) }],
+    });
+    context.store.delete = async (keyHash) => void deleted.push(keyHash);
+    let at = '/start';
+    const session = makeSession(context, {
+      ...makeHost([]),
+      observe: async () => ({ kind: 'semantic', nodes: nodeMap([at === '/done' ? done : go]), viewport: { width: 1280, height: 720 }, path: at }),
+      actions: { navigate: async () => { at = '/done'; } } as unknown as ExecutorActions,
+      callTool: async () => ({ status: 'ok', output: { token: 'late-s3cret-42' } }),
+    }, { redact: ledger.redact, redactCut: ledger.redactCut });
+    await session.begin();
+    expect(session.cacheInfo).toMatchObject({ mode: 'self-finalized' });
+    await session.conclude('passed', 'done');
+    ledger.register('tok', 'late-s3cret-42');
+    expect((await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true })).get(1)).toBe('evicted');
+    expect(deleted).toEqual(['a'.repeat(64)]);
+  });
+});
+
+describe('writing a recording', () => {
+  /** A step of `testId` that passed after `record` recorded into it, settled at attempt end with the run's ledger, and the recordings the store wrote. */
+  const settled = async (ledger: SecretLedger, record: (session: StepTraceSession) => void, overrides: Partial<StepCacheOptions> = {}, testId: string = exampleStep.testId) => {
+    const writes: ActionTrace[] = [];
+    const context: AgentCacheContext = {
+      ...fakeContext(async () => ({ status: 'miss' })),
+      claimKey: () => ({ ...claimedKey('a'.repeat(64)), step: { ...exampleStep, testId } }),
+      store: { writable: true, read: async () => ({ status: 'miss' }), write: async (_keyHash, trace) => { writes.push(trace); return { bytes: 1 }; } },
+    };
+    const status: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'status', name: 'Status' };
+    const session = makeSession(context, makeHost(['/form', '/form'], [[{ ...status, text: 'Waiting' }], [{ ...status, text: 'Done' }]]), {
+      redact: ledger.redact,
+      redactCut: ledger.redactCut,
+      ...overrides,
+    });
+    await session.begin();
+    record(session);
+    await session.conclude('passed', 'done');
+    return { settle: () => settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true }), writes };
+  };
+
+  it('writes no recording when templating a unique() value takes a tool input past its cap', async () => {
+    const { settle, writes } = await settled(new SecretLedger(), (session) => {
+      session.recordToolCall('search', { tool: 'search', input: { q: `ab${'x'.repeat(4094)}` }, output: { hits: 1 } });
+    }, { params: { term: 'ab' }, templates: [{ pointer: '/term', value: 'ab' }] });
+    await settle();
+    expect(writes).toEqual([]);
+  });
+
+  it.each<[string, (session: StepTraceSession) => void]>([
+    ['a typed value', (session) => session.record({ name: 'typeText', value: 'late-s3cret-42', replace: false })],
+    ['the name of a tool gap', (session) => session.recordGap('lookup late-s3cret-42')],
+    ['the name of a tool call', (session) => session.recordToolCall('late-s3cret-42', { tool: 'late-s3cret-42', input: {}, output: { ok: true } })],
+    ['a tool input', (session) => session.recordToolCall('lookup', { tool: 'lookup', input: { token: 'late-s3cret-42' }, output: { ok: true } })],
+    ['a key of a tool input', (session) => session.recordToolCall('lookup', { tool: 'lookup', input: { 'late-s3cret-42': true }, output: { ok: true } })],
+    ['a number in a tool input', (session) => session.recordToolCall('lookup', { tool: 'lookup', input: { account: 4242424242 }, output: { ok: true } })],
+    ['what a tool returned', (session) => session.recordToolCall('lookup', { tool: 'lookup', input: {}, output: { token: 'late-s3cret-42' } })],
+    ['a key of what a tool returned', (session) => session.recordToolCall('lookup', { tool: 'lookup', input: {}, output: { 'late-s3cret-42': 'x' } })],
+  ])('cuts the recording with a gap at %s that holds a secret the run learned after the step', async (_label, record) => {
+    const ledger = new SecretLedger();
+    const go = redacted({ ref: { id: 'go', revision: 'r1' }, role: 'button', name: 'Go' });
+    const { settle, writes } = await settled(ledger, (session) => {
+      session.record({ name: 'tap', node: go });
+      record(session);
+      session.record({ name: 'tap', node: go });
+    });
+    ledger.register('tok', 'late-s3cret-42');
+    ledger.register('num', '4242424242');
+    expect((await settle()).get(1)).toBe('saved');
+    expect(writes.map((trace) => trace.actions.map((action) => action.name))).toEqual([['tap', 'tool']]);
+    expect(JSON.stringify(writes)).not.toMatch(/late-s3cret-42|4242424242/u);
+  });
+
+  it('writes no recording whose test title holds a secret the run learned after the step', async () => {
+    const ledger = new SecretLedger();
+    const { settle, writes } = await settled(ledger, (session) => {
+      session.record({ name: 'tap', node: redacted({ ref: { id: 'go', revision: 'r1' }, role: 'button', name: 'Go' }) });
+    }, {}, 'tests/a.e2e.ts::uses late-s3cret-42');
+    ledger.register('tok', 'late-s3cret-42');
+    expect((await settle()).get(1)).toBe('not-written');
+    expect(writes).toEqual([]);
   });
 });

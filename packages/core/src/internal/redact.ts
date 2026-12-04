@@ -783,6 +783,11 @@ export class SecretLedger {
     return true;
   }
 
+  /** Moves whenever the ledger redacts another value: one registered here, or a change beside it. */
+  get revision(): number {
+    return this.values.length + this.beside.revision;
+  }
+
   /** Whether this ledger or a session beside it holds an app secret value. */
   get hasAppSecrets(): boolean {
     return this.values.some(([, value]) => value.length > 0) ||

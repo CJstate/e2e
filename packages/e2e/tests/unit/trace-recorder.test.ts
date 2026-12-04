@@ -2,10 +2,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
-import { TraceRecorder } from '@e2e-dev/core/lib/cache/recorder';
+import { TraceRecorder, type CompletedToolCall } from '@e2e-dev/core/lib/cache/recorder';
 import { buildTraceEntry, MAX_TRACE_INPUT_CHARS } from '@e2e-dev/core/lib/cache/trace';
 import { readTraceEntry } from '@e2e-dev/core/lib/cache/trace-read';
+import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { createRedactor, SecretLedger } from '@e2e-dev/core/lib/internal/redact';
+import type { JsonValue } from '@e2e-dev/core/lib/types';
 import { redacted } from '../helpers/redacted.ts';
 
 const upgradeButton = redacted({
@@ -32,6 +34,10 @@ function makeRecorder(options: { maxActions?: number; secrets?: ReadonlyMap<stri
     redactCut: redact,
     ...(options.maxActions === undefined ? {} : { maxActions: options.maxActions }),
   });
+}
+
+function completed(tool: string, input: JsonValue, output: JsonValue): CompletedToolCall {
+  return { tool, input, output };
 }
 
 const conclusion = {
@@ -310,6 +316,66 @@ describe('TraceRecorder', () => {
     const trace = recorder.finalize(conclusion);
     expect(trace?.actions.map((action) => action.name)).toEqual(['tap', 'tool']);
     expect(trace?.truncated).toBeUndefined();
+  });
+
+  describe('tool calls', () => {
+    it('stores the digest of the whole output, and no value of it', () => {
+      const recorder = makeRecorder();
+      recorder.recordToolCall('read_inbox', completed('read_inbox', {}, { code: '481920', subject: 'Your code' }));
+      const trace = recorder.finalize(conclusion);
+      expect(trace?.actions).toEqual([
+        { name: 'callTool', summary: 'tool read_inbox', tool: 'read_inbox', input: {}, outputDigest: canonicalDigest({ code: '481920', subject: 'Your code' }) },
+      ]);
+      expect(JSON.stringify(trace)).not.toContain('481920');
+      expect(readTraceEntry(JSON.parse(JSON.stringify(buildTraceEntry(trace!))))?.payload.actions).toEqual(trace?.actions);
+    });
+
+    it.each<[string, (recorder: TraceRecorder) => void]>([
+      ['a gap', (recorder) => recorder.recordToolCall('read_ref')],
+      ['a replayable call', (recorder) => recorder.recordToolCall('read_ref', completed('read_ref', {}, { ref: 'demo-ref' }))],
+    ])('stores the generic verdict for a step that called a tool, recorded as %s, since a verdict can quote what it returned', (_label, call) => {
+      const recorder = makeRecorder();
+      recorder.record({ name: 'tap', node: upgradeButton });
+      call(recorder);
+      expect(recorder.finalize({ ...conclusion, summary: 'Observed reference demo-ref' })?.summary).toBe('step passed');
+    });
+
+    it('records a call after a gap as a gap, which replay never reaches', () => {
+      const recorder = makeRecorder();
+      recorder.recordGap('seed_cart');
+      recorder.recordToolCall('read_inbox', completed('read_inbox', {}, { code: '481920' }));
+      expect(recorder.finalize(conclusion)?.actions).toEqual([{ name: 'tool', summary: 'tool seed_cart' }, { name: 'tool', summary: 'tool read_inbox' }]);
+    });
+
+    it('leaves out a call that repeats one the replay ran, with only replayed calls since', () => {
+      const recorder = makeRecorder();
+      recorder.record({ name: 'tap', node: upgradeButton });
+      recorder.recordReplayedCall(completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      recorder.recordReplayedCall(completed('read_profile', {}, { name: 'Ada' }));
+      recorder.recordToolCall('read_code', completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      expect(recorder.finalize(conclusion)?.actions.map((action) => (action.name === 'callTool' ? action.tool : action.name))).toEqual(['tap', 'read_code', 'read_profile']);
+    });
+
+    it.each<[string, (recorder: TraceRecorder) => void]>([
+      ['another input', (recorder) => recorder.recordToolCall('read_code', completed('read_code', { to: 'bob@test' }, { code: '481920' }))],
+      ['another output', (recorder) => recorder.recordToolCall('read_code', completed('read_code', { to: 'ada@test' }, { code: '773311' }))],
+      ['an action between', (recorder) => {
+        recorder.record({ name: 'tap', node: upgradeButton });
+        recorder.recordToolCall('read_code', completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      }],
+    ])('records a call again with %s', (_label, repeat) => {
+      const recorder = makeRecorder();
+      recorder.recordReplayedCall(completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      repeat(recorder);
+      expect(recorder.finalize(conclusion)?.actions.filter((action) => action.name === 'callTool')).toHaveLength(2);
+    });
+
+    it('records a call again that repeats one the agent made itself', () => {
+      const recorder = makeRecorder();
+      recorder.recordToolCall('read_code', completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      recorder.recordToolCall('read_code', completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      expect(recorder.finalize(conclusion)?.actions.filter((action) => action.name === 'callTool')).toHaveLength(2);
+    });
   });
 
   it('returns no trace for a step that committed nothing', () => {

@@ -2,8 +2,11 @@
 
 import type { Tool, ToolExecutionOptions } from 'ai';
 import type { StepExecutorContext } from './executor.ts';
+import type { AgentTool, JsonValue } from '../types.ts';
 import { TestError } from '../internal/errors.ts';
 import { AgentError } from './error.ts';
+import { sameToolInput } from '../cache/tool-call.ts';
+import { isStandardSchema } from '../internal/standard-schema.ts';
 
 /** Cross-realm identity marker for defined tools. */
 const DEFINED_TOOL_MARKER = Symbol.for('e2e.defined-tool.v1');
@@ -12,7 +15,8 @@ export interface ToolAnnotations {
   /**
    * Whether executing the tool can change application state. A mutating tool
    * consumes an action-budget slot and ends trace replay for the step. A
-   * read-only tool from a `({ services })` factory ends trace replay too.
+   * read-only tool replays (`replayCheck`): the replay runs it again and goes
+   * on only when its whole output matches the recording's.
    */
   readonly mutates: boolean;
   /**
@@ -99,4 +103,86 @@ const TOOL_CONTEXT = Symbol.for('e2e.tool-context.v1');
 /** Carries harness capabilities alongside SDK options without replacing the project's SDK context. */
 export function withToolContext(options: ToolExecutionOptions<unknown>, context: ToolContext): ToolExecutionOptions<unknown> {
   return Object.assign({}, options, { [TOOL_CONTEXT]: context });
+}
+
+/** What checks an input against a tool's `inputSchema`: a Standard Schema, or an AI SDK schema with a `validate` function. */
+export type InputCheck = (input: unknown) => Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }>;
+
+function inputCheck(schema: unknown): InputCheck | undefined {
+  if (isStandardSchema(schema)) {
+    return async (input) => {
+      const result = await schema['~standard'].validate(input);
+      return result.issues === undefined ? { ok: true, value: result.value } : { ok: false };
+    };
+  }
+  const validate: unknown = typeof schema === 'object' && schema !== null ? Reflect.get(schema, 'validate') : undefined;
+  if (typeof validate !== 'function') return undefined;
+  return async (input) => {
+    const result: unknown = await Reflect.apply(validate, schema, [input]);
+    const success = typeof result === 'object' && result !== null && Reflect.get(result, 'success') === true;
+    return success ? { ok: true, value: Reflect.get(result, 'value') } : { ok: false };
+  };
+}
+
+/**
+ * The check of a recorded input when a trace replay may run the tool again,
+ * else undefined: a read-only tool whose result reaches the model as it
+ * returned it, and whose `inputSchema` can check a recorded input. A tool
+ * that asks for approval, rewrites its result for the model
+ * (`toModelOutput`), or has no schema with a runtime check ends replay as a
+ * gap, as a mutating one does.
+ */
+export function replayCheck(defined: AgentTool): InputCheck | undefined {
+  const tool = defined.tool as Tool;
+  const replays = !defined.annotations.mutates && (tool.needsApproval === undefined || tool.needsApproval === false) && tool.toModelOutput === undefined;
+  return replays ? inputCheck(tool.inputSchema) : undefined;
+}
+
+/**
+ * Why `input` cannot replay through the tool's `inputSchema`, or undefined
+ * when the schema accepts a copy of it unchanged. The recorded input is what
+ * the schema already produced, so a schema that transforms it would hand
+ * `execute` a value the recording never used.
+ */
+export async function replayInputProblem(check: InputCheck, input: JsonValue): Promise<string | undefined> {
+  let result: Awaited<ReturnType<InputCheck>>;
+  // The validator gets a copy, so the input stays as stored. One it throws
+  // on is no input a replay could feed back: the call is a gap, never a
+  // failed tool.
+  try {
+    result = await check(structuredClone(input));
+  } catch {
+    return 'tool input cannot be checked again';
+  }
+  if (!result.ok) return 'recorded tool input no longer matches schema';
+  return sameToolInput(result.value, input) ? undefined : 'tool inputSchema transforms its input';
+}
+
+/**
+ * Runs a project tool's `execute` with the step's tool context, as the model
+ * loop and a trace replay both do. A mutating tool may neither observe nor
+ * read node properties.
+ */
+export function executeProjectTool(
+  defined: AgentTool,
+  input: unknown,
+  options: ToolExecutionOptions<unknown>,
+  context: ToolContext,
+): unknown {
+  const { mutates } = defined.annotations;
+  // Config resolution admitted only `defineTool` values, whose tool has an execute function.
+  const tool = defined.tool as Tool;
+  return tool.execute!(input as never, withToolContext(options, {
+    observe: (observeOptions) => {
+      if (mutates) {
+        throw new AgentError('POLICY_DENIED', 'only read-only tools may request observations; observe in a separate tool call');
+      }
+      return context.observe(observeOptions);
+    },
+    attachScreenshot: (pixels, label) => context.attachScreenshot(pixels, label),
+    read: (target, readOptions) => {
+      if (mutates) throw new AgentError('POLICY_DENIED', 'only read-only tools may read node properties');
+      return context.read(target, readOptions);
+    },
+  }));
 }

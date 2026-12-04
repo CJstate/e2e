@@ -13,6 +13,7 @@
  */
 
 import { isRelocatableDescriptor, MAIN_LIST_SHARE, matchedTierRank, relocateDescriptor, relocationGroupCounter, type RelocationFailure, type RelocationResult } from '../cache/relocate.ts';
+import type { CompletedToolCall } from '../cache/recorder.ts';
 import {
   isNodeAction,
   isTapActionName,
@@ -26,9 +27,10 @@ import {
 import type { SemanticNode, ViewportPoint } from '../engine/surface.ts';
 import type { RedactedNode } from './observation.ts';
 import { hasCause } from '../internal/errors.ts';
+import { canonicalDigest } from '../internal/ids.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { sleep } from '../internal/time.ts';
-import type { ScrollDirection } from '../types.ts';
+import type { JsonValue, ScrollDirection } from '../types.ts';
 import {
   isRuntimeHardStop,
   type ExecutorActions,
@@ -63,6 +65,23 @@ export type ObservedScreen = {
 /** The only capture variant that can establish trace targets or anchors. */
 export type SemanticScreen = Extract<ObservedScreen, { kind: 'semantic' }>;
 
+/** One recorded read-only project-tool call handed to the host during replay. */
+export interface ReplayToolCall {
+  readonly name: string;
+  readonly input: JsonValue;
+}
+
+/**
+ * What the host returned from replaying one recorded call: its output as
+ * plain JSON, or why the call cannot replay. A `gap` is this run's data (an
+ * output that cannot be stored); `failed` is a tool that no longer runs as
+ * recorded (gone, renamed, mutating, or with a schema that no longer takes
+ * the recorded input), which a recording made now would not hold.
+ */
+export type ReplayToolResult =
+  | { readonly status: 'ok'; readonly output: JsonValue }
+  | { readonly status: 'gap' | 'failed'; readonly why: string };
+
 /** What the replay engine needs from the dispatch, and nothing more. */
 export interface ReplayHost {
   /** False once any capture in this step loses semantic evidence. */
@@ -73,8 +92,19 @@ export interface ReplayHost {
    * one, and the pacing can never drift from the executor-facing observe.
    */
   observe(mode: SettleMode): Promise<ObservedScreen>;
+  /**
+   * Waits for the screen to settle as `mode` asks before a project tool
+   * runs, with `observe` when absent. Not one of the screens the replay saw
+   * on its way to the end state: the end check measures its evidence from
+   * those.
+   */
+  readonly settle?: (mode: SettleMode) => Promise<void>;
   /** The step's policed action grammar; targets are fresh-observation ids. */
   readonly actions: ExecutorActions;
+  /** Runs a recorded project tool again, when the agent exposes project tools. */
+  readonly callTool?: (call: ReplayToolCall) => Promise<ReplayToolResult>;
+  /** Records a replayed project-tool call once replay decides to continue past it. */
+  readonly commitReplayedTool?: (call: CompletedToolCall) => void;
   readonly signal: AbortSignal;
   remainingMs(): number;
 }
@@ -84,7 +114,11 @@ export interface ReplayOutcome {
   readonly completed: boolean;
   readonly executed: number;
   readonly total: number;
-  /** Prose summaries of the executed actions, for the hand-off notice. */
+  /**
+   * Prose summaries of the executed actions, for the hand-off notice. A
+   * read-only tool call is counted in `executed` but not listed: the
+   * executor may call it again for what it returned.
+   */
   readonly summaries: readonly string[];
   /** Present exactly when `completed` is false. */
   readonly stopReason?: ReplayHandOffReason;
@@ -92,6 +126,8 @@ export interface ReplayOutcome {
   readonly uncertainAction?: string;
   /** On a `gap` at a typed value: the rule that made the value this run's data. */
   readonly derived?: DerivedReason;
+  /** On a `gap` at a read-only project-tool call: the tool, and whether it returned other output than recorded, or threw. */
+  readonly toolStop?: { readonly tool: string; readonly kind: 'changed' | 'threw' };
   /** The recorded action the replay stopped at, one-based, and what went wrong there when more than the reason says. */
   readonly stoppedAt?: ReplayStop;
 }
@@ -171,7 +207,7 @@ function pointEnd({ point, within }: TracePointEnd): PointEnd {
     : { point, within: { descriptor: within.target, fx: within.fx, fy: within.fy } };
 }
 
-function planCall(action: RecordedAction, actions: ExecutorActions): PlannedCall {
+function planCall(action: Exclude<RecordedAction, { readonly name: 'callTool' }>, actions: ExecutorActions): PlannedCall {
   if (isNodeAction(action)) {
     const { name, modifiers } = action;
     return {
@@ -290,30 +326,66 @@ export async function replayTrace(
 ): Promise<ReplayOutcome> {
   const summaries: string[] = [];
   const total = trace.actions.length;
+  let toolCalls = 0;
   let current: ReplayStop | undefined;
   const stop = (stopReason: ReplayHandOffReason, partial?: string, why?: string): ReplayOutcome => {
     const stoppedAt = current === undefined ? undefined : { ...current, ...(why === undefined ? {} : { why }) };
     if (partial !== undefined) summaries.push(partial);
-    return { completed: false, executed: summaries.length, total, summaries, stopReason, ...(stoppedAt === undefined ? {} : { stoppedAt }) };
+    return { completed: false, executed: summaries.length + toolCalls, total, summaries, stopReason, ...(stoppedAt === undefined ? {} : { stoppedAt }) };
   };
 
   let previous: RecordedAction | undefined;
+  // The start capture serves the first action's look, until a tool runs: it took as long as it took.
+  let initial = options.initial;
   for (const [position, action] of trace.actions.entries()) {
     current = { index: position + 1, summary: action.summary };
     if (!host.traceEligible) return stop('action-failed');
-    const planned = planCall(action, host.actions);
-    if (planned.kind === 'gap') {
-      return { ...stop('gap'), ...(planned.derived === undefined ? {} : { derived: planned.derived }) };
+    if (action.name === 'callTool') {
+      const { callTool } = host;
+      if (callTool === undefined) return stop('gap');
+      // A tool reads no screen, but what the action before it set off (a
+      // code "Send code" mailed) must land before the tool looks for it.
+      if (previous !== undefined && previous === trace.actions[position - 1]) {
+        try {
+          const mode = SETTLE_AFTER[previous.name].look;
+          await (host.settle === undefined ? host.observe(mode) : host.settle(mode));
+        } catch (cause) {
+          if (isReplayFatal(cause, host.signal)) throw cause;
+          return stop('action-failed', undefined, firstLine(cause));
+        }
+        if (!host.traceEligible) return stop('action-failed');
+      }
+      initial = undefined;
+      let result: ReplayToolResult;
+      try {
+        result = await callTool({ name: action.tool, input: action.input });
+      } catch (cause) {
+        if (isReplayFatal(cause, host.signal)) throw cause;
+        // A tool that throws may work on the next run: a gap, never stale.
+        // Its message is the project's own and may quote what the tool read,
+        // a secret split over lines included, so no part of it is kept.
+        return { ...stop('gap', undefined, 'tool threw'), toolStop: { tool: action.tool, kind: 'threw' } };
+      }
+      if (result.status !== 'ok') return stop(result.status === 'gap' ? 'gap' : 'action-failed', undefined, result.why);
+      // A changed output is this run's data, as a fresh code is: a gap.
+      if (canonicalDigest(result.output) !== action.outputDigest) return { ...stop('gap', undefined, 'tool output changed'), toolStop: { tool: action.tool, kind: 'changed' } };
+      host.commitReplayedTool?.({ tool: action.tool, input: action.input, output: result.output });
+      toolCalls += 1;
+      continue;
     }
     // The look before this action: the start capture serves the first one;
     // after that, the previous action's settle policy says how far a fresh
     // capture settles.
     const look: Look =
       previous === undefined
-        ? options.initial === undefined
+        ? initial === undefined
           ? HELD_STILL
-          : { kind: 'in-hand', screen: options.initial }
+          : { kind: 'in-hand', screen: initial }
         : { kind: 'capture', settle: SETTLE_AFTER[previous.name].look };
+    const planned = planCall(action, host.actions);
+    if (planned.kind === 'gap') {
+      return { ...stop('gap'), ...(planned.derived === undefined ? {} : { derived: planned.derived }) };
+    }
     // Repeats of a folded scroll done before it failed moved the screen: the
     // hand-off counts them as executed, so the executor is not told the
     // screen is untouched.
@@ -404,7 +476,7 @@ export async function replayTrace(
     summaries.push(action.summary);
     previous = action;
   }
-  return { completed: true, executed: summaries.length, total, summaries };
+  return { completed: true, executed: summaries.length + toolCalls, total, summaries };
 }
 
 /**

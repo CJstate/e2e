@@ -88,13 +88,13 @@ fixture. A custom executor must
 [declare `tools: true`](/executors#what-the-executor-handles) to take them.
 
 A value the agent types after a tool returned it, or failed with it, is
-not [replayed](/cache#limits-and-gaps): that part of the step runs live
-on every run. Releases before `e2e` 0.27.0 replay the recorded value, and
-a recording they made still does. To record the step again, delete its
-file under the [cache directory](/reference/config#cache), or its entry in
-a custom `cache.store`. `npx e2e cache clear` deletes every file in the
-directory. Pass a value that stays the same between runs in `params`
-instead.
+not [replayed](/cache#limits-and-gaps) unless a [cached run](#cached-runs)
+calls that tool again: that part of the step runs live on every run.
+Releases before `e2e` 0.27.0 replay the recorded value, and a recording
+they made still does. To record the step again, delete its file under the
+[cache directory](/reference/config#cache), or its entry in a custom
+`cache.store`. `npx e2e cache clear` deletes every file in the directory.
+Pass a value that stays the same between runs in `params` instead.
 
 ## Declare what a tool does
 
@@ -103,8 +103,78 @@ instead.
 | Annotation | Meaning |
 | --- | --- |
 | `mutates: true` | Changes state. The call takes a slot of the step's action budget before it runs, failed or not, and runs in order with the other actions. The [replay cache](/cache) can't replay it, so the agent runs that part of the step live. |
-| `mutates: false` | Read-only. Runs without an action slot and may observe the screen or read node properties. |
+| `mutates: false` | Read-only. Runs without an action slot and may observe the screen or read node properties. A [cached run](#cached-runs) calls it again. |
 | `platforms: ['ios', 'android']` | Offers the tool only on those platforms. Omit it to offer the tool on every target. |
+
+## Cached runs
+
+A step that calls a read-only tool can replay from the
+[cache](/cache#limits-and-gaps) without calling the model. The cached run
+calls the tool again with the input the model gave it, and goes on only when
+the tool returns exactly what it returned before. Available from `e2e` 0.27.0:
+earlier releases skip read-only tools on replay. Any difference hands the
+rest of the step to the agent, or fails the step with `REPLAY_MISSING` under
+[`cache.strict`](/cache#fail-on-a-stale-recording). A tool passed to one `agent.act` call
+replays the same way, since the cached run passes it again.
+
+The input replays exactly as recorded and is part of the recorded flow. Give
+a tool an input that is the same on every run, such as a
+[`unique()`](/reference/agent#unique) address, rather than a time or anything
+else the model works out afresh: a new input each run rewrites the cache
+entry each run, and the replay calls the tool with last run's input.
+
+A read-only tool must depend only on its input. A cached run calls it with
+no conversation messages, so a tool that reads the `messages` its `execute`
+options carry gets none of them on that run.
+
+A value the agent typed, selected, opened, or scrolled to that the tool
+returned, such as a test account's name, replays as recorded: the cached run
+reaches it only once the tool returned what it returned before. When the
+tool returns another value, the cached run stops at the tool, and the agent's
+new value doesn't change the cache entry.
+
+A cached run can call a read-only tool twice: once during the replay, and
+once more when the agent takes over and needs what the tool returned. So a
+read-only tool must return the same data when called again: no cursor,
+"mark as read", or other state it moves forward. e2e doesn't record that
+second call, so the cache entry doesn't grow.
+
+A tool that returns a new value on every run costs a model call on every
+run. For a one-time code, the cached run replays up to the tool that reads
+the code, and the agent finishes the step:
+
+```ts
+const readCode = defineTool(
+  tool({
+    description: 'Read the sign-in code last sent to an address',
+    inputSchema: z.object({ address: z.string() }),
+    execute: async ({ address }) => {
+      const message = await inbox.waitForCodeSince(address, inbox.lastSendTime(address));
+      return { code: message.code };
+    },
+  }),
+  { mutates: false },
+);
+```
+
+The cached run calls a tool right after the action before it, so a tool that
+reads another system must wait for the data that action produced. The inbox
+service above records when it sent the last code, and the tool waits for a
+message received after that, so its input stays the address and it returns
+the same message when it is called again. A tool that returns the newest
+email it finds can return last run's email.
+
+- Leave out of the output what changes on every run and doesn't matter to
+  the step, such as a timestamp or a generated ID. It stops the cached run
+  at the tool on every run.
+- e2e records a call as a gap when the cached run couldn't run it again: a
+  tool with `needsApproval` or `toModelOutput`, one with no `inputSchema`, a
+  `jsonSchema()` schema without a `validate` function, a schema that changes
+  its input, a call that ran at the same time as another action or tool
+  call, or a call a [custom executor](/executors) makes through `runTool`.
+- The output must be plain JSON: objects, arrays, strings, finite numbers,
+  booleans, and `null`. The input must be plain JSON of at most 16 KB.
+  Otherwise the call is a gap.
 
 ## Use a service from a tool
 
@@ -147,10 +217,8 @@ Return the `defineTool` value synchronously and call the service inside
 `execute`. e2e may call the function more than once, so don't start anything or
 keep state in it.
 
-A step that calls a tool that reads `services` replays from the
-[cache](/cache#limits-and-gaps) only up to that call, so the agent runs the tool
-live and reads fresh data, even with `mutates: false`. Under `cache.strict`,
-that call fails the step with `REPLAY_MISSING`, as any gap does.
+A [cached run](#cached-runs) calls the tool again, so it reads fresh data from
+the service.
 
 Return only what the step needs, such as the subjects rather than the whole emails.
 Configured secrets are redacted from tool results wherever they match, but
@@ -218,6 +286,10 @@ const captureEvidence = defineTool(
 - `attachScreenshot(pixels, label)` adds the image to the step's artifacts
   and returns its artifact id. A reused label gets a numbered file
   (`evidence-2.png`).
+- A [cached run](#cached-runs) calls this tool again, and the `evidence` id
+  it returns changes on every run, so the cached run stops at the call.
+  Return a value that stays the same, such as `{ saved: true }`, to keep the
+  step replaying.
 
 ## Read a node's computed style
 

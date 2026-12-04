@@ -1,6 +1,7 @@
 import { ActionDispatcher, type ActionDispatcherOptions } from './action-dispatcher.ts';
-import type { StepExecutorContext } from './executor.ts';
+import type { ExecutorBudgets, StepExecutorContext } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
+import type { JsonValue } from '../types.ts';
 import { tokenUpperBound } from './model/adapter.ts';
 import { ObservationFeed, type ObservationFeedOptions } from './observation-feed.ts';
 import { OperationQueue } from './operation-queue.ts';
@@ -13,6 +14,33 @@ type StepExecutionOptions = {
 };
 
 export type StepExecutionBindings = Pick<StepExecutorContext, 'budgets' | 'observe' | 'read' | 'actions'>;
+
+/** How a step runs a project tool: the dispatcher's `runTool`, with what the tool returned kept as evidence. */
+type ToolRunner = <T>(call: Parameters<ActionDispatcher['runTool']>[0], body: () => Promise<T>) => Promise<T>;
+
+/**
+ * The tool runner behind each step's budgets. The public `runTool` takes no
+ * input, so an executor's contract stays as it was; the built-in agent's
+ * project tools hand the input replay needs through `runProjectTool`.
+ */
+const toolRunners = new WeakMap<ExecutorBudgets, ToolRunner>();
+
+/**
+ * Runs a project tool through `budgets.runTool`. A read-only one a trace
+ * replay may run again (`replayCheck`) hands over its `replay`: its input
+ * and the check that the replay can feed that input back through the tool's
+ * schema, which runs only while the step records. Budgets this module did
+ * not build run the call without it, which records a replay-ending gap.
+ */
+export function runProjectTool<T>(
+  budgets: ExecutorBudgets,
+  call: { readonly name: string; readonly mutates: boolean; readonly replay?: { readonly input: unknown; readonly replayable: (stored: JsonValue) => Promise<boolean> } },
+  body: () => Promise<T>,
+): Promise<T> {
+  const runTool = toolRunners.get(budgets);
+  const { name, mutates, replay } = call;
+  return runTool === undefined || replay === undefined ? budgets.runTool({ name, mutates }, body) : runTool({ name, mutates, replay }, body);
+}
 
 export type StepExecution = {
   accounting: StepAccounting;
@@ -35,6 +63,17 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
       (options.actions.params === undefined ? 0 : tokenUpperBound(JSON.stringify(options.actions.params))),
   });
   const dispatcher = new ActionDispatcher(runtime, accounting, feed, queue, options.actions);
+  const runTool: ToolRunner = async (call, body) => {
+    try {
+      const output = await dispatcher.runTool(call, body);
+      feed.noteToolOutput(output);
+      return output;
+    } catch (error) {
+      // The loop hands a failure to the model as text, so a value in it is read like a result.
+      feed.noteToolOutput(error instanceof Error ? error.message : error);
+      throw error;
+    }
+  };
   const bindings: StepExecutionBindings = {
     budgets: {
       maxActions: accounting.maxActions,
@@ -42,21 +81,12 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
       actionsUsed: () => accounting.metrics.actionSteps,
       remainingMs: () => accounting.remainingMs(),
       recordModelCall: (usage) => accounting.recordModelCall(usage),
-      runTool: async (call, body) => {
-        try {
-          const output = await dispatcher.runTool(call, body);
-          feed.noteToolOutput(output);
-          return output;
-        } catch (error) {
-          // The loop hands a failure to the model as text, so a value in it is read like a result.
-          feed.noteToolOutput(error instanceof Error ? error.message : error);
-          throw error;
-        }
-      },
+      runTool: (call, body) => runTool({ name: call.name, mutates: call.mutates }, body),
     },
     observe: (observeOptions) => feed.observe(observeOptions),
     read: (target, readOptions) => feed.read(target, readOptions),
     actions: dispatcher.actions,
   };
+  toolRunners.set(bindings.budgets, runTool);
   return { accounting, feed, bindings };
 }
