@@ -75,8 +75,22 @@ export function runnableOn(target: Pick<ResolvedTarget, 'name' | 'platform'>, op
 
 /** Whether a test's `platforms` and `targets` let it onto the target, which no run of a target they keep it off changes. */
 export function letsOnto(target: Pick<ResolvedTarget, 'name' | 'platform'>, options: Runnability): boolean {
-  return (options.platforms === undefined || options.platforms.includes(target.platform))
-    && (options.targets === undefined || options.targets.includes(target.name));
+  return optionKeepingOff(target, options) === undefined;
+}
+
+/**
+ * The test option that keeps a test off `target`: `platforms` when the
+ * target's platform is not among them, else `targets` when its name is not
+ * among them, else undefined. The one place a scoping option is checked, for
+ * both selection and the reason a skipped pair reports.
+ */
+export function optionKeepingOff(
+  target: Pick<ResolvedTarget, 'name' | 'platform'>,
+  options: Pick<Runnability, 'platforms' | 'targets'>,
+): 'platforms' | 'targets' | undefined {
+  if (options.platforms !== undefined && !options.platforms.includes(target.platform)) return 'platforms';
+  if (options.targets !== undefined && !options.targets.includes(target.name)) return 'targets';
+  return undefined;
 }
 
 /**

@@ -739,15 +739,23 @@ describe('select', () => {
     );
   });
 
-  it('runs a test with targets and platforms only where both match', async () => {
+  it('runs a test with targets and platforms only where both match, and reports platforms when both keep it off', async () => {
     const col = await collection(() => {
       test('both', { targets: ['web', 'phone'], platforms: ['ios'] }, noop);
     });
-    const cfg = config({ targets: [{ name: 'web', engine: WEB_ENGINE }, { name: 'phone', engine: stubEngine('ios') }, { name: 'tablet', engine: stubEngine('ios') }] });
+    const cfg = config({
+      targets: [
+        { name: 'web', engine: WEB_ENGINE },
+        { name: 'phone', engine: stubEngine('ios') },
+        { name: 'tablet', engine: stubEngine('ios') },
+        { name: 'desk', engine: WEB_ENGINE },
+      ],
+    });
     expect(select(col, cfg).pairs.map((pair) => [pair.target.name, pair.disposition, pair.skip?.cause])).toEqual([
       ['web', 'filtered', 'platform-unavailable'],
       ['phone', 'run', undefined],
       ['tablet', 'filtered', 'target-unavailable'],
+      ['desk', 'filtered', 'platform-unavailable'],
     ]);
   });
 

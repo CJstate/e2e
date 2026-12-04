@@ -11,7 +11,7 @@ import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from
 import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
-import { describeOffTarget, describeTargetTests, grepText, letsOnto, nameFiles, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
+import { describeOffTarget, describeTargetTests, grepText, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
 import { groupChain } from './registry.ts';
 import { isOffTarget, type SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -781,24 +781,14 @@ function classifyPair(
     }
   }
 
-  if (options.platforms !== undefined && !options.platforms.includes(target.platform)) {
+  const keptOffBy = optionKeepingOff(target, options);
+  if (keptOffBy !== undefined) {
     return {
       ...base,
       disposition: 'filtered',
       skip: {
-        cause: 'platform-unavailable',
-        reason: offTargetReason('platforms', options.platforms),
-      },
-    };
-  }
-
-  if (options.targets !== undefined && !options.targets.includes(target.name)) {
-    return {
-      ...base,
-      disposition: 'filtered',
-      skip: {
-        cause: 'target-unavailable',
-        reason: offTargetReason('targets', options.targets),
+        cause: keptOffBy === 'platforms' ? 'platform-unavailable' : 'target-unavailable',
+        reason: offTargetReason(keptOffBy, options[keptOffBy]!),
       },
     };
   }
