@@ -927,8 +927,12 @@ or the config's [`output`](/reference/config#output)):
   run and every rerun since as one report-1 document, with the same run id
   as `report.json`. It keeps the first run's passes, and each test's
   attempts across the runs, so a test that failed and then passed is
-  `flaky`. The history drops tests that collection confirms were removed. A
-  run without `--last-failed` removes the history file.
+  `flaky`. The history drops tests that collection confirms were removed.
+  It also drops a test's results on a target that no longer runs it, because
+  the target's `tests`, `grep`, or `grepInvert`, or the test's `platforms`
+  or `targets`, changed, or because the config dropped the target. Changing
+  them back doesn't restore those results. A run without `--last-failed`
+  removes the history file.
 - A test is named per target and agent.
 - No report is `NO_LAST_RUN`. When nothing failed in the previous run, it
   selects nothing: `NO_TESTS` unless `--pass-with-no-tests`.
