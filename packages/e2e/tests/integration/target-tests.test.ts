@@ -637,6 +637,17 @@ test.describe('flow', { serial: true }, () => {
     expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
   });
 
+  it('carries no failure of a serial sibling a grep target no longer brings, when the member its grep takes is off its platform', async () => {
+    const flow = "import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test.describe('inner', { platforms: ['ios'] }, () => {\n    test('step a', async () => {});\n  });\n  test('step b', async () => { throw new Error('not yet'); });\n});\n";
+    const created = project({ 'tests/flow.e2e.ts': flow, 'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]) });
+    expect((await runIt(created)).results.filter((result) => result.status === 'failed').map((result) => result.target.name)).toEqual(['api', 'ui']);
+    // api's grep takes only step a, which its platforms keep off api, so nothing brings step b there any more.
+    writeFileSync(path.join(created.dir, 'e2e.config.ts'), configSource([fakeTarget('api', ', grep: /step a/'), fakeTarget('ui')]));
+    const rerun = await runIt(created, { lastFailed: true });
+    expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
+    expect(rerun.results.filter((result) => result.target.name === 'api' && result.selected !== false).map((result) => result.status)).toEqual([]);
+  });
+
   it('keeps a failure only on the targets that still find a file that no longer collects', async () => {
     const created = project({
       'tests/a.e2e.ts': failsUntil('a', 'never'),
