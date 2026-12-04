@@ -35,6 +35,7 @@ import {
   type PointTapResult,
   type PollExpectation,
   type RecordingMode,
+  type UpdateSnapshotsMode,
   type Reporter,
   type Role,
   type RoleAlias,
@@ -240,6 +241,9 @@ customExecutorObservation.keyboardVisible satisfies boolean | undefined;
 ({ targets: [{ engine, fullyParallel: false }], fullyParallel: true }) satisfies E2EConfig;
 ({ targets, snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}{ext}' }) satisfies E2EConfig;
 ({ targets, toPass: { timeout: 200, intervals: [10, 20] } }) satisfies E2EConfig;
+({ targets, updateSnapshots: 'none' }) satisfies E2EConfig;
+// @ts-expect-error updateSnapshots is a mode, not a boolean.
+({ targets, updateSnapshots: true }) satisfies E2EConfig;
 // @ts-expect-error Only timeout and intervals are valid in toPass config.
 ({ targets, toPass: { timeout: 200, interval: 10 } }) satisfies E2EConfig;
 ({ targets, expect: { timeout: 250, toPass: { timeout: 200, intervals: [10, 20] } } }) satisfies E2EConfig;
@@ -383,6 +387,7 @@ unique(7);
 ({ targets, trace: 'on-all-retries', video: 'retain-on-failure' }) satisfies E2EConfig;
 ({ targets: [{ name: 'phone', engine, trace: 'off', video: 'on-first-retry' }], trace: 'on', video: 'off' }) satisfies E2EConfig;
 'on-all-retries' satisfies RecordingMode;
+'all' satisfies UpdateSnapshotsMode;
 // @ts-expect-error trace is a closed set of modes; record: 'retries' is on-all-retries
 ({ targets, trace: 'retries' }) satisfies E2EConfig;
 // @ts-expect-error video is a closed set of modes
