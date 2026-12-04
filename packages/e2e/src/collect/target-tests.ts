@@ -74,7 +74,7 @@ export function runnableOn(target: Pick<ResolvedTarget, 'name' | 'platform'>, op
 }
 
 /** Whether a test's `platforms` and `targets` let it onto the target, which no run of a target they keep it off changes. */
-function letsOnto(target: Pick<ResolvedTarget, 'name' | 'platform'>, options: Runnability): boolean {
+export function letsOnto(target: Pick<ResolvedTarget, 'name' | 'platform'>, options: Runnability): boolean {
   return (options.platforms === undefined || options.platforms.includes(target.platform))
     && (options.targets === undefined || options.targets.includes(target.name));
 }

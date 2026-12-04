@@ -11,7 +11,7 @@ import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from
 import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
-import { describeOffTarget, describeTargetTests, grepText, nameFiles, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
+import { describeOffTarget, describeTargetTests, grepText, letsOnto, nameFiles, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
 import { groupChain } from './registry.ts';
 import { isOffTarget, type SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -333,7 +333,8 @@ export function select(
 
   // Focus is decided among the tests positionals selected that a selected
   // target runs: a `.only` left in a file the run did not name, or on a test
-  // only another target runs, neither runs nor silences the rest.
+  // only another target runs (its globs, grep, `targets`, or `platforms`),
+  // neither runs nor silences the rest.
   const targetsOfFile = targetsOfFiles(collection);
   const optionsByTest = new Map<string, ResolvedTestOptions>();
   for (const test of collection.tests) {
@@ -342,7 +343,8 @@ export function select(
   const runsOn = new Map(
     targets.map((target) => [target.name, testsTargetRuns(target, collection.tests, targetsOfFile, (test) => runnableOn(target, optionsByTest.get(test.id)!))] as const),
   );
-  const takenBySelected = (test: CollectedTest): boolean => targets.some((target) => takesOwn(target, test, targetsOfFile));
+  const takenBySelected = (test: CollectedTest): boolean =>
+    targets.some((target) => takesOwn(target, test, targetsOfFile) && letsOnto(target, optionsByTest.get(test.id)!));
   const focused = focusedTests(collection.tests, (test) => test.selected && takenBySelected(test));
   if (focused.size > 0 && config.ci) {
     throw new ConfigurationError(
