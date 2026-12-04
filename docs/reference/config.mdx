@@ -245,6 +245,14 @@ retries: 2, // default: 1 in CI, else 0
 ```
 
 - 0 through 10.
+- A failed or timed-out attempt is retried whether the test, the engine, the
+  device, the app, or the model provider failed. A test that then passes is
+  `flaky`.
+- Not retried: a configuration failure (exit code 2), which fails the same
+  way again; an engine that could not start on its worker; a
+  [`HOOK_FAILED`](/reference/test#hooks) suite hook failure; an
+  [expected failure](/reference/test#test-fail); and an attempt whose worker
+  process crashed or hung.
 
 #### `failOnSkippedFailure`
 
@@ -385,7 +393,8 @@ targets: [
 | `grepInvert` | `RegExp \| RegExp[]` | - |
 
 - `{ engine: web(), app: { url } }` is a complete target.
-- A test whose `platforms` leaves out the target's platform is skipped for
+- A test whose `platforms` leaves out the target's platform, or whose
+  [`targets`](/reference/test#targets) leaves out its name, is skipped for
   it. A `test.setup` that a selected test depends on must be runnable there,
   or selection fails with `COLLECTION_ERROR`.
 - A target's `tests` takes the same globs as the top-level
@@ -1007,7 +1016,7 @@ export type RecordingMode = 'off' | 'on' | 'retain-on-failure' | 'on-first-retry
 | `on-all-retries` | each test that was retried | every attempt after the first |
 
 Under a retry mode, a test with `retries: 0` records nothing, and neither
-does a failure the runner does not retry, such as `LAUNCH_TIMEOUT`. The run
+does a failure the runner does not retry, such as `REPLAY_STALE`. The run
 prints a notice before the tests start when such a test will run.
 
 Four places set a mode, lowest first. Each replaces the one before it, for
@@ -1658,8 +1667,9 @@ cache: { dir: '.cache/e2e' }, // default: '.e2e/cache'
 
 #### `strict`
 
-Fails a step whose recording exists but no longer replays with
-`REPLAY_STALE`, instead of handing it to the agent.
+`agent.act` replays its recording or fails, and never calls a model. A
+recording that no longer replays fails with `REPLAY_STALE`, and a step with
+no replayable recording fails with `REPLAY_MISSING`.
 
 ```ts
 cache: { strict: true }, // default: false
@@ -1667,6 +1677,14 @@ cache: { strict: true }, // default: false
 
 - `--strict-cache` turns it on for one run.
 - The run then never writes the cache.
+- With `mode: 'off'` it is `INVALID_CONFIG`. `--no-cache` still overrides a
+  config that sets it.
+- `agent.assert`, `agent.waitFor`, and `agent.extract` still call their model.
+- It applies where the cache does: `e2e explore`, `e2e mcp` sessions (except
+  [`open_session {test}`](/reference/mcp#running-a-test)), and `openHost`
+  sessions don't use the cache, so they still run `agent.act` live.
+- An [executor](/executors) with `cache: 'off'` fails its `act` steps with
+  `REPLAY_MISSING`.
 
 See [Fail on a stale recording](/cache#fail-on-a-stale-recording).
 

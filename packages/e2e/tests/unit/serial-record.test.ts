@@ -24,7 +24,7 @@ import { stubEngine } from '../helpers/fake-engine.ts';
 const OPTIONS: ResolvedTestOptions = {
   timeout: 30_000,
   retries: 0,
-  platforms: undefined,
+  platforms: undefined, targets: undefined,
   session: undefined,
   agents: ['default'],
   agentContext: undefined,
@@ -144,6 +144,7 @@ describe('serial attempt record provenance', () => {
       runId: '018f0f5c-7b2a-7abc-8abc-0123456789ab',
       artifactStore: undefined,
       interruptSignal: controller.signal,
+      canRetry: true,
       realms,
       launchSession: async () => {
         if (created === 2 && mode === 'launch') throw new Error('retry launch failed');
