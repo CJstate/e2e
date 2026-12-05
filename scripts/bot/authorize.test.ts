@@ -45,9 +45,9 @@ test('runs code from outside the team only at the commit the maintainer named', 
   const head = 'abcdef0123456789abcdef0123456789abcdef01';
   const outside = pr({ author: 'mallory', head });
   const command = (commit?: string) => decide({ kind: 'command', task: 'review', commenter: 'ada', ...(commit === undefined ? {} : { commit }) }, outside, team);
-  assert.deepEqual(command(head.slice(0, 10)), { review: true, task: 'review', mode: 'execute', repeat: true });
   assert.deepEqual(command(head), { review: true, task: 'review', mode: 'execute', repeat: true });
-  for (const commit of [undefined, head.slice(0, 9)]) assert.match(JSON.stringify(command(commit)), /has to name the head commit/);
+  // A prefix is not enough: the author can make two commits that share one.
+  for (const commit of [undefined, head.slice(0, 10), head.slice(0, 39)]) assert.match(JSON.stringify(command(commit)), /has to name the head commit/);
   assert.deepEqual(decide({ kind: 'manual' }, outside, team), { review: true, task: 'review', mode: 'read-only', repeat: true });
   // The author pushed after the maintainer read the code.
   assert.match(JSON.stringify(command('1234567890')), /not the head/);

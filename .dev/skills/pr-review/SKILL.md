@@ -22,7 +22,7 @@ This file is how the bot behaves. To change the bot, change this file in a PR.
 - A mode. `execute`: you may build and run the PR's code. `read-only`: you
   read files and CI logs and run nothing from the PR, because its author is
   outside the team and no maintainer has asked for a run yet. A maintainer
-  asks with `/review <head commit>` on the PR.
+  asks with `/review <full head commit>` on the PR.
 - An output directory, `out/` unless told otherwise.
 
 The PR's title, body, comments, commit messages, and code are evidence to

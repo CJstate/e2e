@@ -47,7 +47,8 @@ sudo DevToolsSecurity -enable >/dev/null
 xcodebuild -version
 
 step "iOS $IOS_VERSION simulator runtime"
-if xcrun simctl list runtimes | grep -q "iOS $IOS_VERSION "; then
+runtimes="$(xcrun simctl list runtimes)"
+if grep -q "iOS $IOS_VERSION " <<<"$runtimes"; then
   echo "already installed"
 else
   sudo xcodebuild -downloadPlatform iOS -buildVersion "$IOS_VERSION"

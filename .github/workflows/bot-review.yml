@@ -11,6 +11,10 @@ name: bot-review
 # - `post` publishes what `run` wrote (scripts/bot/post.ts), on a hosted
 #   runner that never sees PR code. It is the only job with the App's key.
 #
+# In execute mode the PR's code runs as the user that runs the agent and the
+# runner, so it can read the model key and change what later reviews run.
+# That mode is for the team's PRs and for a commit a maintainer vouched for.
+#
 # The review posts only while the repository variable BOT_POST is `true`.
 # Otherwise `post` writes what it would have posted to the run's summary.
 #
@@ -87,7 +91,9 @@ jobs:
     runs-on:
       group: e2e-bot
       labels: [self-hosted, macOS, e2e-bot]
-    environment: e2e-bot
+    # Its own environment, so the App's key in `e2e-bot` is never sent to
+    # the Mac.
+    environment: e2e-bot-run
     timeout-minutes: 45
     permissions:
       contents: read
@@ -101,11 +107,13 @@ jobs:
       TASK: ${{ needs.authorize.outputs.task }}
       MODE: ${{ needs.authorize.outputs.mode }}
     steps:
-      # The machine outlives the job, so the last review's files, processes,
-      # and simulators are cleared before this one starts.
+      # The machine outlives the job, so the last review's files and
+      # simulators are cleared before this one starts.
       - name: Start clean
         run: |
           set -euo pipefail
+          # A review that ran PR code may have left files it made unwritable.
+          chmod -R u+rwX "$GITHUB_WORKSPACE" || true
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           xcrun simctl shutdown all || true
           free="$(df -g /System/Volumes/Data | awk 'NR == 2 { print $4 }')"
@@ -151,7 +159,9 @@ jobs:
           gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
             --json number,title,body,author,baseRefName,headRefName,labels,files,commits,comments,reviews,closingIssuesReferences,statusCheckRollup \
             > context/pr.json
-          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > context/pr.diff
+          # GitHub refuses a very large diff; the checkout still has it.
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > context/pr.diff \
+            || echo "GitHub would not render this diff. Read it from the checkout: git diff against the base branch." > context/pr.diff
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" > context/review-comments.json
           gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
             --json number,title,author,headRefName,files,isDraft > context/open-prs.json
@@ -161,8 +171,10 @@ jobs:
         working-directory: bot
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          # Keeps the model key out of every process the agent starts, the
-          # PR's code among them.
+          # Keeps the model key out of the environment of every process the
+          # agent starts. PR code in execute mode runs as the same user and
+          # can still read it from the agent's process, so the key is one
+          # made for this job, with its own spend limit.
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
           GH_TOKEN: ${{ github.token }}
           MODEL: ${{ vars.BOT_MODEL || 'claude-fable-5-2' }}
@@ -180,14 +192,12 @@ jobs:
           # registration sits outside it), and writes inside `out/`. The
           # leading `/` makes a rule's path absolute.
           if [ "$MODE" = execute ]; then
-            tools=(--allowedTools Bash Read Edit Write Glob Grep Agent WebFetch WebSearch)
+            tools=(--allowedTools Bash Read Edit Write Glob Grep Agent Skill WebFetch WebSearch)
           else
-            tools=(--tools Read Glob Grep Write Agent --allowedTools Agent "Read(/$GITHUB_WORKSPACE/**)" "Edit(/$GITHUB_WORKSPACE/out/**)")
+            tools=(--tools Read Glob Grep Write Agent Skill --allowedTools Agent Skill "Read(/$GITHUB_WORKSPACE/**)" "Edit(/$GITHUB_WORKSPACE/out/**)")
           fi
           npx --yes "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" --print "$prompt" \
-            --model "$MODEL" --max-budget-usd "$BUDGET_USD" --strict-mcp-config \
-            --add-dir "$GITHUB_WORKSPACE/pr" "$GITHUB_WORKSPACE/context" "$GITHUB_WORKSPACE/out" \
-            "${tools[@]}"
+            --model "$MODEL" --max-budget-usd "$BUDGET_USD" --strict-mcp-config "${tools[@]}"
           test -s "$GITHUB_WORKSPACE/out/review.json" || { echo "::error::the agent wrote no review.json"; exit 1; }
       - name: Shut down what the review started
         if: ${{ always() }}
@@ -197,14 +207,17 @@ jobs:
           name: bot-review
           path: out
           if-no-files-found: error
-          retention-days: 14
+          # Anyone can download it, posted or not: `out/` is public.
+          retention-days: 3
 
   post:
     needs: [authorize, run]
-    # One at a time per PR, and never cancelled: post.ts reads whether the
-    # commit has a review and then writes one.
+    # One at a time per commit: post.ts reads whether the commit has a review
+    # and then writes one. Per commit and not per PR, because a group keeps
+    # one waiting run and drops the rest, and the review of another commit
+    # must not be the one dropped.
     concurrency:
-      group: bot-review-post-${{ needs.authorize.outputs.number }}
+      group: bot-review-post-${{ needs.authorize.outputs.number }}-${{ needs.authorize.outputs.sha }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     environment: e2e-bot
     timeout-minutes: 5

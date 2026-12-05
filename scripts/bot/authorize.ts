@@ -14,7 +14,8 @@
  *
  * A comment names no commit, and an outside author can push between the
  * maintainer reading the code and the job starting. So a command on such a
- * PR has to name the commit it vouches for: `/review 1a2b3c4d5e`.
+ * PR has to name the commit it vouches for, in full: an author who picks
+ * both commits can make two that share a short prefix.
  *
  * Reads the event from `GITHUB_EVENT_PATH`, the PR live, and the team from
  * `.github/team.txt` in the default branch checkout. Never checks out or
@@ -28,8 +29,8 @@ import { snapshot } from '../review-label/snapshot.ts';
 import { triggeringPullRequest } from '../workflow-run/pull-request.ts';
 import { reviewedHeads } from './reviews.ts';
 
-/** How much of a commit a command has to spell out to name it. */
-const MIN_COMMIT = 10;
+/** A full commit id: how much of one a command has to spell out to vouch for it. */
+const FULL_COMMIT = 40;
 
 export type Task = 'review' | 'walkthrough';
 
@@ -76,8 +77,8 @@ export function decide(trigger: Trigger, pr: Subject, team: ReadonlySet<string>)
   if (trigger.kind === 'command') {
     if (!team.has(trigger.commenter.toLowerCase())) return { review: false, reason: 'the command did not come from a maintainer' };
     if (trigger.commit !== undefined && !pr.head.startsWith(trigger.commit)) return { review: false, reason: 'the command names a commit that is not the head' };
-    if (!fromTeam && (trigger.commit === undefined || trigger.commit.length < MIN_COMMIT)) {
-      return { review: false, reason: `a command on a PR from outside the team has to name the head commit, at least ${MIN_COMMIT} characters of it` };
+    if (!fromTeam && (trigger.commit === undefined || trigger.commit.length < FULL_COMMIT)) {
+      return { review: false, reason: `a command on a PR from outside the team has to name the head commit in full, all ${FULL_COMMIT} characters` };
     }
     return { review: true, task: trigger.task, mode: 'execute', repeat: true };
   }
