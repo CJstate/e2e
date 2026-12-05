@@ -165,6 +165,21 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" > context/review-comments.json
           gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
             --json number,title,author,headRefName,files,isDraft > context/open-prs.json
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 \
+            --json number,title,labels,author > context/open-issues.json
+          # The issues the PR says it closes, with their discussion.
+          mkdir -p context/issues
+          for issue in $(jq -r '.closingIssuesReferences[].number' context/pr.json); do
+            gh issue view "$issue" --repo "$GITHUB_REPOSITORY" \
+              --json number,title,body,state,labels,author,comments > "context/issues/$issue.json" || true
+          done
+          # What failed on this commit, the end of each log.
+          mkdir -p context/ci
+          gh run list --repo "$GITHUB_REPOSITORY" --commit "$SHA" --limit 50 \
+            --json databaseId,workflowName,status,conclusion,url > context/ci/runs.json
+          for run in $(jq -r '.[] | select(.conclusion == "failure") | .databaseId' context/ci/runs.json); do
+            gh run view "$run" --repo "$GITHUB_REPOSITORY" --log-failed | tail -n 400 > "context/ci/$run.log" || true
+          done
       # The agent starts in `bot/`, so the skills, settings, and instructions
       # it loads are the default branch's, never the pull request's.
       - name: Review
@@ -184,7 +199,7 @@ jobs:
           prompt="Use the pr-review skill to review pull request #$PR of $GITHUB_REPOSITORY at commit $SHA.
           Mode: $MODE. Task: $TASK.
           The pull request is checked out at $GITHUB_WORKSPACE/pr, at that commit.
-          What GitHub knows about it is in $GITHUB_WORKSPACE/context: pr.json, pr.diff, review-comments.json, and open-prs.json.
+          What GitHub knows about it is in $GITHUB_WORKSPACE/context: pr.json, pr.diff, review-comments.json, open-prs.json, open-issues.json, issues/ (the issues it closes), and ci/ (the runs on this commit and the end of each failed log).
           Write your output to $GITHUB_WORKSPACE/out."
           # The scrub above turns off every blanket permission mode, so each
           # tool is allowed by name. Read-only: no shell, so nothing from the

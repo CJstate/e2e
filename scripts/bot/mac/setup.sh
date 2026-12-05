@@ -22,6 +22,8 @@ set -euo pipefail
 
 BOT_USER=e2ebot
 RUNNER_VERSION=2.338.2
+# From the release notes of that version, for actions-runner-osx-arm64.
+RUNNER_SHA256=25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388
 # The runtime `.github/workflows/mobile.yml` pins as IOS_RUNTIME.
 IOS_VERSION=26.5
 RUNNER_LABELS=e2e-bot
@@ -114,18 +116,30 @@ step "Actions runner"
 runner="/Users/$BOT_USER/actions-runner"
 if [ -z "${RUNNER_TOKEN:-}" ]; then
   echo "no RUNNER_TOKEN: skipped"
-elif bot test -f "$runner/.runner"; then
-  echo "already registered"
 else
-  : "${RUNNER_URL:?RUNNER_URL is the organization or repository the runner joins}"
-  bot mkdir -p "$runner"
-  curl -fsSL "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-osx-arm64-$RUNNER_VERSION.tar.gz" | bot tar -xz -C "$runner"
-  # The token is good for an hour and for one registration.
-  bot env -C "$runner" ./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
-    --name "$(scutil --get LocalHostName)" --labels "$RUNNER_LABELS" ${RUNNER_GROUP:+--runnergroup "$RUNNER_GROUP"}
+  if bot test -f "$runner/.runner"; then
+    echo "already registered"
+  else
+    : "${RUNNER_URL:?RUNNER_URL is the organization or repository the runner joins}"
+    archive="$(mktemp -d)/runner.tar.gz"
+    curl -fsSL -o "$archive" "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-osx-arm64-$RUNNER_VERSION.tar.gz"
+    echo "$RUNNER_SHA256  $archive" | shasum -a 256 -c -
+    bot mkdir -p "$runner"
+    bot tar -xz -C "$runner" < "$archive"
+    rm -f "$archive"
+    # The token is good for an hour and for one registration.
+    bot env -C "$runner" ./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
+      --name "$(scutil --get LocalHostName)" --labels "$RUNNER_LABELS" ${RUNNER_GROUP:+--runnergroup "$RUNNER_GROUP"}
+  fi
   # A LaunchAgent, not a daemon: the runner has to live in the GUI session
   # for a simulator to have a screen. It loads at the user's next login.
-  bot env -C "$runner" ./svc.sh install
+  # Checked apart from the registration, so a run that failed between the
+  # two finishes here.
+  if bot sh -c 'ls "$HOME"/Library/LaunchAgents/actions.runner.*.plist >/dev/null 2>&1'; then
+    echo "service already installed"
+  else
+    bot env -C "$runner" ./svc.sh install
+  fi
 fi
 
 step "Done"
