@@ -1,0 +1,255 @@
+name: bot-review
+
+# The e2e-oss-bot's review of a pull request, in three jobs that each hold
+# one thing the others must not:
+# - `authorize` decides whether this head gets a review and in which mode
+#   (scripts/bot/authorize.ts). It reads the event and the PR, on a hosted
+#   runner, with a read token.
+# - `run` is the review itself (.dev/skills/pr-review), on the bot's Mac
+#   (scripts/bot/mac/setup.sh). It is the only job near PR code and the only
+#   one with the model key. Its token reads and cannot write.
+# - `post` publishes what `run` wrote (scripts/bot/post.ts), on a hosted
+#   runner that never sees PR code. It is the only job with the App's key.
+#
+# The review posts only while the repository variable BOT_POST is `true`.
+# Otherwise `post` writes what it would have posted to the run's summary.
+#
+# A fork cannot reach the Mac by editing this file: the runner group takes
+# jobs from this workflow on `main` only, and the `e2e-bot` environment that
+# holds the keys is restricted to `main`. `workflow_run` and `issue_comment`
+# always run the default branch's copy.
+on:
+  workflow_run:
+    workflows: [spec, mobile, examples, examples-registry, benchmark, microbench, docs]
+    types: [completed]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request to review
+        required: true
+
+permissions: {}
+
+env:
+  CLAUDE_CODE_VERSION: 2.1.337
+
+jobs:
+  authorize:
+    # A cheap filter so other runs and comments start no runner; authorize.ts decides.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request
+      && (startsWith(github.event.comment.body, '/review') || startsWith(github.event.comment.body, '/walkthrough'))) }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    outputs:
+      review: ${{ steps.decide.outputs.review }}
+      number: ${{ steps.decide.outputs.number }}
+      sha: ${{ steps.decide.outputs.sha }}
+      task: ${{ steps.decide.outputs.task }}
+      mode: ${{ steps.decide.outputs.mode }}
+      repeat: ${{ steps.decide.outputs.repeat }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/bot
+            scripts/review-label
+            scripts/workflow-run
+            .github/actions/node
+            .github/team.txt
+          persist-credentials: false
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+      - name: Decide
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/bot/authorize.ts
+
+  run:
+    needs: authorize
+    if: ${{ needs.authorize.outputs.review == 'true' }}
+    # A newer head, or a second command, replaces a review still being written.
+    concurrency:
+      group: bot-review-run-${{ needs.authorize.outputs.number }}
+      cancel-in-progress: true
+    runs-on:
+      group: e2e-bot
+      labels: [self-hosted, macOS, e2e-bot]
+    environment: e2e-bot
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    env:
+      PR: ${{ needs.authorize.outputs.number }}
+      SHA: ${{ needs.authorize.outputs.sha }}
+      TASK: ${{ needs.authorize.outputs.task }}
+      MODE: ${{ needs.authorize.outputs.mode }}
+    steps:
+      # The machine outlives the job, so the last review's files, processes,
+      # and simulators are cleared before this one starts.
+      - name: Start clean
+        run: |
+          set -euo pipefail
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          xcrun simctl shutdown all || true
+          free="$(df -g /System/Volumes/Data | awk 'NR == 2 { print $4 }')"
+          echo "${free} GB free"
+          if [ "$free" -lt 40 ]; then
+            echo "::error::under 40 GB free on the bot's Mac; clean it up before the next review"
+            exit 1
+          fi
+      - name: Check out the bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bot
+          persist-credentials: false
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ needs.authorize.outputs.number }}/head
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm the head
+        run: |
+          set -euo pipefail
+          head="$(git -C pr rev-parse HEAD)"
+          if [ "$head" != "$SHA" ]; then
+            echo "#$PR moved from $SHA to $head; the run of the newer head reviews it"
+            exit 1
+          fi
+      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
+        with:
+          package_json_file: bot/package.json
+      - uses: ./bot/.github/actions/node
+        with:
+          node-version: 26
+      # What a read-only review may know about the PR beyond its files: it has
+      # no shell to ask GitHub with.
+      - name: Collect the pull request's context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p context out
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json number,title,body,author,baseRefName,headRefName,labels,files,commits,comments,reviews,closingIssuesReferences,statusCheckRollup \
+            > context/pr.json
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > context/pr.diff
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" > context/review-comments.json
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json number,title,author,headRefName,files,isDraft > context/open-prs.json
+      # The agent starts in `bot/`, so the skills, settings, and instructions
+      # it loads are the default branch's, never the pull request's.
+      - name: Review
+        working-directory: bot
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Keeps the model key out of every process the agent starts, the
+          # PR's code among them.
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ vars.BOT_MODEL || 'claude-fable-5-2' }}
+          BUDGET_USD: ${{ vars.BOT_BUDGET_USD || '15' }}
+        run: |
+          set -euo pipefail
+          prompt="Use the pr-review skill to review pull request #$PR of $GITHUB_REPOSITORY at commit $SHA.
+          Mode: $MODE. Task: $TASK.
+          The pull request is checked out at $GITHUB_WORKSPACE/pr, at that commit.
+          What GitHub knows about it is in $GITHUB_WORKSPACE/context: pr.json, pr.diff, review-comments.json, and open-prs.json.
+          Write your output to $GITHUB_WORKSPACE/out."
+          # The scrub above turns off every blanket permission mode, so each
+          # tool is allowed by name. Read-only: no shell, so nothing from the
+          # PR runs, reads stay inside the workspace (the runner's own
+          # registration sits outside it), and writes inside `out/`. The
+          # leading `/` makes a rule's path absolute.
+          if [ "$MODE" = execute ]; then
+            tools=(--allowedTools Bash Read Edit Write Glob Grep Agent WebFetch WebSearch)
+          else
+            tools=(--tools Read Glob Grep Write Agent --allowedTools Agent "Read(/$GITHUB_WORKSPACE/**)" "Edit(/$GITHUB_WORKSPACE/out/**)")
+          fi
+          npx --yes "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" --print "$prompt" \
+            --model "$MODEL" --max-budget-usd "$BUDGET_USD" --strict-mcp-config \
+            --add-dir "$GITHUB_WORKSPACE/pr" "$GITHUB_WORKSPACE/context" "$GITHUB_WORKSPACE/out" \
+            "${tools[@]}"
+          test -s "$GITHUB_WORKSPACE/out/review.json" || { echo "::error::the agent wrote no review.json"; exit 1; }
+      - name: Shut down what the review started
+        if: ${{ always() }}
+        run: xcrun simctl shutdown all || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bot-review
+          path: out
+          if-no-files-found: error
+          retention-days: 14
+
+  post:
+    needs: [authorize, run]
+    # One at a time per PR, and never cancelled: post.ts reads whether the
+    # commit has a review and then writes one.
+    concurrency:
+      group: bot-review-post-${{ needs.authorize.outputs.number }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    environment: e2e-bot
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      PR: ${{ needs.authorize.outputs.number }}
+      SHA: ${{ needs.authorize.outputs.sha }}
+      REPEAT: ${{ needs.authorize.outputs.repeat }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/bot
+            scripts/review-label
+            .github/actions/node
+          persist-credentials: false
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bot-review
+          path: ${{ runner.temp }}/review
+      - name: Preview the review
+        if: ${{ vars.BOT_POST != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/bot/post.ts "$RUNNER_TEMP/review" --dry-run
+      - name: Mint the bot's token
+        id: app
+        if: ${{ vars.BOT_POST == 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-checks: write
+      - name: Post the review
+        if: ${{ vars.BOT_POST == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$REPEAT" = true ]; then args+=(--repeat); fi
+          node scripts/bot/post.ts "$RUNNER_TEMP/review" "${args[@]}"

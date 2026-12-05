@@ -49,7 +49,6 @@
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
-    "scripts/bot/post.ts",
     "scripts/microbench/child.mjs"
   ],
   "ignorePatterns": [
