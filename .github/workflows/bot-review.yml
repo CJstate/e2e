@@ -100,6 +100,7 @@ jobs:
       actions: read
       checks: read
       statuses: read
+      issues: read
       pull-requests: read
     env:
       PR: ${{ needs.authorize.outputs.number }}
