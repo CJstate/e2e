@@ -188,8 +188,9 @@ screen looks: `run_code` reads the accessibility tree, not pixels.
    `alert`, or `listitem` by its text: match an unlabelled status with
    `getByRole('status').filter({ hasText: 'Saved.' })` or `getByText`.
 
-   When a `run_code` line fails, the lines before it already ran: check
-   where the app is before resuming so you do not repeat an action.
+   When a `run_code` line fails, the lines before it already ran, and the
+   failed line may have acted too, as a `request` the server answered has:
+   check where the app is before resuming so you do not repeat an action.
 
    A walk that goes on to a second behavior goes into a second test in the
    same `describe`, with its own assert block: `navigate` back to the path
