@@ -924,13 +924,16 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         Err(ax::AX_API_DISABLED) => return Err(Failure::refused(codes::PERM_DENIED, "this process has no Accessibility permission")),
         Err(_) => {}
     }
+    // A page Chromium was still building when the walk began may have been read before it was in: the check below takes
+    // that instant, not the walk's end.
+    let started = Instant::now();
     let tree = walk
         .node(&window, 1, At { depth: 1, web: false }, true, window_bounds)
         .ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} could not be read", request.window)));
     // A busy renderer publishes its page late, seconds late while a script holds it, and until then the window holds no
     // page at all. A read cut at its depth limit may have left the page below the cut: it reads as cut there, not as one
     // whose page is missing.
-    if !walk.depth_cut && page_missing(walk.pages, walk.hosts_page, walk.building_until, Instant::now()) {
+    if !walk.depth_cut && page_missing(walk.pages, walk.hosts_page, walk.building_until, started) {
         walk.lose();
     }
     // Accessibility permission taken away during the walk answers every read with an error the walk takes for an
