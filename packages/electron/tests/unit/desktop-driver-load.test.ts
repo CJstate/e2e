@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The modules the mocked `require` answers, by specifier; any other throws as a missing module does. */
@@ -37,13 +38,13 @@ vi.mock('node:module', () => ({
 const PACKAGE = '@e2e-dev/desktop-darwin-arm64';
 const resolves = () => Promise.resolve({ ok: true, data: [] });
 /** A checkout: the platform package inside the desktop package, which `build:native` writes the addon beside. */
-const DESKTOP = '/repo/packages/desktop';
-const CHECKOUT_BUILD = `${DESKTOP}/desktop.darwin-arm64.node`;
+const DESKTOP = path.resolve('/repo/packages/desktop');
+const CHECKOUT_BUILD = path.join(DESKTOP, 'desktop.darwin-arm64.node');
 
-/** Lays out a checkout whose desktop package holds a build of the addon. */
+/** Lays out a checkout whose desktop package holds a build of the addon, in the host's path form, as the loader joins them. */
 function checkout(): void {
-  resolved.set(`${PACKAGE}/package.json`, `${DESKTOP}/npm/darwin-arm64/package.json`);
-  files.set(`${DESKTOP}/package.json`, JSON.stringify({ name: '@e2e-dev/desktop' }));
+  resolved.set(`${PACKAGE}/package.json`, path.join(DESKTOP, 'npm', 'darwin-arm64', 'package.json'));
+  files.set(path.join(DESKTOP, 'package.json'), JSON.stringify({ name: '@e2e-dev/desktop' }));
   files.set(CHECKOUT_BUILD, '');
 }
 
