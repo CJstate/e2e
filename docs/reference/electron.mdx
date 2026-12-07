@@ -630,7 +630,8 @@ await electron.keyboard.type('hello', { delay: 20 });
   `ShiftLeft` keeps `Shift` held while `ShiftRight` is, and releasing the
   plain `Shift` releases both. A held `Shift` does not shift a
   character passed to `press` or `type`: pass `'A'` or `'!'`, not `'a'` or
-  `'1'`.
+  `'1'`. A native press is the exception: it goes through macOS, where a
+  held `Shift` shifts the key, so `press('1', { native: true })` types `!`.
 - `type` types plain text key by key, `delay` milliseconds apart (default
   `0`). `insertText` sends input events and no key events, as an input
   method's commit does.
