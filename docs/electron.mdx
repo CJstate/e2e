@@ -103,8 +103,8 @@ test('signs in and opens settings', async ({ app, screen, context, electron }) =
 ## The electron fixture
 
 The `electron` fixture controls the app itself: its launch, windows, main
-process, keys, menu bar, dialogs, and downloads. The sections below show each one. The
-[Electron engine reference](/reference/electron#the-electron-fixture) lists
+process, keys, menu bar, dialogs, and downloads. The sections below show
+each one. The [Electron engine reference](/reference/electron#the-electron-fixture) lists
 every member with its parameters, defaults, and errors.
 
 ## Launch with per-test arguments
@@ -450,9 +450,8 @@ details.
 - **Headless mode:** Electron always opens windows unless your app hides
   them, and `--headed` has no effect. Use `xvfb-run` on Linux CI.
 - **Menu accelerators:** keyboard events go straight to the page, so menu
-  shortcuts and `before-input-event` don't receive them. On macOS, press
-  them with `{ native: true }`; elsewhere, trigger the menu item with
-  `electron.evaluate()`. See [Use the menu bar](#use-the-menu-bar).
+  shortcuts and `before-input-event` don't receive them. See
+  [Use the menu bar](#use-the-menu-bar) for a native press on macOS.
 - **Very long pages:** a `fullPage` screenshot more than 16384 image pixels
   on a side is refused, since Chromium repeats the top of the page past that
   size. Capture a `clip` of the page instead.
