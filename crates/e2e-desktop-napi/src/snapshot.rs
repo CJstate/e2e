@@ -739,7 +739,7 @@ impl Walk {
             hint: read.help.clone(),
             level: if role == "heading" { read.heading_level.or_else(|| level_of(read.value.clone())) } else { None },
             placeholder: read.placeholder.clone(),
-            native_id: native_id(read.identifier.clone(), read.dom_identifier.clone()),
+            native_id: native_id(read.identifier.clone(), read.dom_identifier.clone(), at.web),
             states,
             available_actions: actions,
             scroll_axes,
@@ -854,9 +854,10 @@ fn unnamed(read: &Read) -> bool {
     read.title.is_none() && read.title_element.is_none() && read.description.is_none() && read.identifier.is_none() && read.dom_identifier.is_none()
 }
 
-/// A node's developer id: its `AXIdentifier`, else, in a web page, its element `id`.
-fn native_id(identifier: Option<String>, dom_identifier: Option<String>) -> Option<NativeId> {
-    identifier.map(|value| NativeId { kind: "ax_identifier", value }).or_else(|| dom_identifier.map(|value| NativeId { kind: "dom_id", value }))
+/// A node's developer id: its `AXIdentifier`, else, in a web page (`web`), its element `id`. A browser's own toolbar
+/// answers element ids too (`reload`), which would make a page's control of that id ambiguous.
+fn native_id(identifier: Option<String>, dom_identifier: Option<String>, web: bool) -> Option<NativeId> {
+    identifier.map(|value| NativeId { kind: "ax_identifier", value }).or_else(|| dom_identifier.filter(|_| web).map(|value| NativeId { kind: "dom_id", value }))
 }
 
 /// The name a row or cell takes from the text inside it, as an accessible name comes from content: every text, in
@@ -1062,16 +1063,20 @@ mod tests {
         assert!(!wrapper(&RawNode { name: Some("Sidebar".into()), ..group() }));
         assert!(!wrapper(&RawNode { ref_id: Some("@s:e1".into()), ..group() }));
         assert!(!wrapper(&RawNode { value: Some("3 items".into()), ..group() }));
-        assert!(!wrapper(&RawNode { native_id: native_id(None, Some("editor".into())), ..group() }));
+        assert!(!wrapper(&RawNode { native_id: native_id(None, Some("editor".into()), true), ..group() }));
         assert!(!wrapper(&RawNode { role: "main", ..group() }));
     }
 
     #[test]
-    fn takes_a_pages_element_id_only_when_there_is_no_accessibility_identifier() {
-        let id = |identifier: Option<&str>, dom: Option<&str>| native_id(identifier.map(str::to_owned), dom.map(str::to_owned)).map(|id| (id.kind, id.value));
-        assert_eq!(id(Some("save"), Some("save-button")), Some(("ax_identifier", "save".to_owned())));
-        assert_eq!(id(None, Some("save-button")), Some(("dom_id", "save-button".to_owned())));
-        assert_eq!(id(None, None), None);
+    fn takes_a_pages_element_id_only_in_the_page_and_when_there_is_no_accessibility_identifier() {
+        let id = |identifier: Option<&str>, dom: Option<&str>, web: bool| {
+            native_id(identifier.map(str::to_owned), dom.map(str::to_owned), web).map(|id| (id.kind, id.value))
+        };
+        assert_eq!(id(Some("save"), Some("save-button"), true), Some(("ax_identifier", "save".to_owned())));
+        assert_eq!(id(None, Some("save-button"), true), Some(("dom_id", "save-button".to_owned())));
+        assert_eq!(id(None, None, true), None);
+        // A browser's toolbar button, outside the page.
+        assert_eq!(id(None, Some("reload"), false), None);
     }
 
     #[test]
