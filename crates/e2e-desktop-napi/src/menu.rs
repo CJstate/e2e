@@ -270,7 +270,7 @@ pub fn level(pid: i32, path: &[String], deadline: Instant) -> Outcome<Vec<LevelI
             return Err(Failure::timeout("read a menu"));
         }
         walked.push(title);
-        let Some((element, facts)) = find(level_items(&current, in_menu_bar)?, title, &walked)? else {
+        let Some((element, facts)) = find(level_items(&current, in_menu_bar, deadline)?, title, &walked)? else {
             return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the menu has no item {}", quoted(&walked))));
         };
         if !facts.has_submenu {
@@ -279,7 +279,7 @@ pub fn level(pid: i32, path: &[String], deadline: Instant) -> Outcome<Vec<LevelI
         current = element;
         in_menu_bar = false;
     }
-    Ok(level_items(&current, in_menu_bar)?
+    Ok(level_items(&current, in_menu_bar, deadline)?
         .into_iter()
         .map(|(_, facts)| LevelItem { title: facts.title, enabled: facts.enabled, has_submenu: facts.has_submenu })
         .collect())
@@ -303,7 +303,7 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
         let mut walked: Vec<&str> = Vec::new();
         for (index, (title, read)) in path.iter().zip(titles).enumerate() {
             walked.push(title);
-            let items = level_items(&current, in_menu_bar)?;
+            let items = level_items(&current, in_menu_bar, deadline)?;
             if !items.iter().map(|(_, facts)| facts.title.as_str()).eq(read.iter().map(String::as_str)) {
                 let at = if index == 0 { "the menu bar".to_owned() } else { quoted(&walked[..index]) };
                 return Err(Failure::refused(codes::ACTION_FAILED, format!("{at} changed since it was read")));
@@ -331,10 +331,13 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
     })
 }
 
-/// The items of one menu with their facts, separators left out.
-fn level_items(parent: &Element, menu_bar: bool) -> Outcome<Vec<(Element, ItemFacts)>> {
+/// The items of one menu with their facts, separators left out, read until the deadline.
+fn level_items(parent: &Element, menu_bar: bool, deadline: Instant) -> Outcome<Vec<(Element, ItemFacts)>> {
     let mut out = Vec::new();
     for item in items_of(parent, menu_bar)? {
+        if Instant::now() >= deadline {
+            return Err(Failure::timeout("read a menu"));
+        }
         if let Some(facts) = facts(&item, menu_bar, None)? {
             out.push((item, facts));
         }
