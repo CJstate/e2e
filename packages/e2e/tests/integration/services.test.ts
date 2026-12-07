@@ -35,8 +35,8 @@ import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 
 const resolveModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
 const { resolveConfig } = (await import(resolveModule)) as typeof import('../../src/config/resolve-run.ts');
-const sessionModule = new URL('../../dist/mcp/session.js', import.meta.url).href;
-const { SessionHost } = (await import(sessionModule)) as typeof import('../../src/mcp/session.ts');
+const sessionModule = new URL('../../dist/session/host.js', import.meta.url).href;
+const { SessionHost } = (await import(sessionModule)) as typeof import('../../src/session/host.ts');
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 
 /** An app that logs its start, with `PORT` and `ALPHA_URL`, and its stop, then serves on `PORT`. */

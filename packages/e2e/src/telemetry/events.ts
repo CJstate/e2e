@@ -16,7 +16,7 @@ import { GRAMMAR_ACTION_NAMES, GRAMMAR_TOOL_NAMES, HARNESS_TOOL_NAMES, MCP_SESSI
 import { modelLabel } from '@e2e-dev/core/lib/config/agent';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
 import type { McpClient } from '../mcp/server.ts';
-import type { McpSessionSummary } from '../mcp/usage.ts';
+import type { McpSessionSummary } from '../session/usage.ts';
 import { builtinId } from '../report/builtin-id.ts';
 import type { Report1Document, ReportError, ReportExplore, ReportStep, ReportUsage } from '../report/build.ts';
 import { memberRan } from '@e2e-dev/core/lib/run/records';

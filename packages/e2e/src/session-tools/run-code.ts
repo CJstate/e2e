@@ -30,6 +30,7 @@ import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import { expect } from '../expect/index.ts';
 import { KeptFailure, Recorder, type Outcome } from './code-recorder.ts';
 import { asRunCodeCall, queueRunCodeMicrotask } from './code-strays.ts';
+import { sessionHints, type SessionGateway } from './surface.ts';
 
 /** How long one screen action or matcher may wait unless the call says otherwise, in milliseconds. */
 const RUN_CODE_TIMEOUT_MS = 5_000;
@@ -60,8 +61,8 @@ interface RunCodeOptions extends RunCodeSession {
   readonly screen: Pick<ScreenPresenter, 'update'>;
   /** Told the source of every line that passed and is not a read, in the order they ran, for `test_lines`. */
   readonly record?: ((passed: readonly string[]) => void) | undefined;
-  /** Told the code a call failed with, for the session's count of failures by code. */
-  readonly onFailed?: ((code: string) => void) | undefined;
+  /** Told the code and cause a call failed with, for usage counting and error classification. */
+  readonly onFailed?: ((code: string, cause: unknown) => void) | undefined;
 }
 
 interface RunCodeArgs {
@@ -85,8 +86,13 @@ interface Ended {
 }
 
 /** What `run_code`'s code may call, as the session's opening and the tool's description both spell it. */
-export function runCodeApi(session: RunCodeSession): readonly string[] {
-  return [...RUN_CODE_API, ...fixtureNames(session).map((name) => fixtureLine(session, name))];
+export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'mcp'): readonly string[] {
+  const hints = sessionHints(gateway);
+  return [
+    ...RUN_CODE_API,
+    `Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones ${hints.openName} lists.`,
+    ...fixtureNames(session).map((name) => fixtureLine(session, name)),
+  ];
 }
 
 /** One engine fixture and the members it has, read off the fixture itself: core names none of them. */
@@ -108,7 +114,6 @@ const RUN_CODE_API: readonly string[] = [
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
   'app: open(path?), restart(), clearState(), back().',
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
-  "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
 
 function scopeNames(session: RunCodeSession): string {
@@ -209,7 +214,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const failure = thrown ?? lost ?? stray[0] ?? (softFailure === undefined ? undefined : { cause: softFailure });
   const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(scope)), logs, notes };
   const { outcomes } = recorder;
-  if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR');
+  if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR', failure?.cause);
   options.record?.(outcomes.flatMap((outcome) => ('error' in outcome || outcome.read ? [] : [outcome.source])));
   let screen: string;
   try {

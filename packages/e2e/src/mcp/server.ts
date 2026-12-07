@@ -13,12 +13,11 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { readGuide, skillTopics } from '../cli/skill.ts';
 import { ConfigurationError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import { loadEngineConfig, loadProjectConfig, locateProjectConfig } from './config.ts';
-import { userEnginesDir } from './default-engine.ts';
-import type { McpOutput } from './output.ts';
-import { READ_WRITING_GUIDE, SessionHost } from './session.ts';
-import { connectHeldTest } from './step-attachment.ts';
-import type { McpSessionSummary } from './usage.ts';
+import type { SessionOutput } from '../session/output.ts';
+import { READ_WRITING_GUIDE } from '../session/host.ts';
+import { createProjectSessionHost } from '../session/process.ts';
+import type { McpSessionSummary } from '../session/usage.ts';
+import { mcpToolSpecs } from './tools.ts';
 
 /** The client as it named itself in `initialize`. */
 export interface McpClient {
@@ -44,7 +43,7 @@ export interface ServeOptions {
   /** Diagnostics for the operator, normally stderr. */
   readonly log: (line: string) => void;
   /** What user code in this process prints: held while a config loads, and its unfinished lines released once no tool call is in flight. */
-  readonly output?: Pick<McpOutput, 'withholdDuring' | 'duringCall'> | undefined;
+  readonly output?: Pick<SessionOutput, 'withholdDuring' | 'duringCall'> | undefined;
   /** Ends the server from outside: a process signal. */
   readonly signal?: AbortSignal | undefined;
   /** Told once per `open_session`, when its session closes or its open fails, with the client that asked; undefined before `initialize`. */
@@ -71,17 +70,16 @@ export async function serveMcp(options: ServeOptions): Promise<number> {
   };
 
   const output = options.output;
-  const host = new SessionHost({
-    connectAttachment: (id, sessionId, signal) =>
-      connectHeldTest(options.cwd, options.version, id, sessionId, signal, (text) => log('info', text)),
-    locateConfig: (configPath) => locateProjectConfig({ cwd: options.cwd, configPath: configPath ?? options.configPath }),
-    loadConfig: (configPath, graph) => loadProjectConfig(configPath, options.env, graph),
-    loadEngineConfig: (session) => loadEngineConfig({ cwd: options.cwd, configPath: options.configPath, env: options.env, enginesDir: userEnginesDir() }, session),
-    withholdOutput: output === undefined ? undefined : (load) => output.withholdDuring(load),
-    env: options.env,
+  const host = createProjectSessionHost({
+    cwd: options.cwd,
+    version: options.version,
+    gateway: 'mcp',
+    configPath: options.configPath,
+    defaultTarget: options.target,
     headed: options.headed,
     maxSessions: options.maxSessions,
-    defaultTarget: options.target,
+    env: options.env,
+    output,
     log,
     onSessionEnd: (summary) => {
       const client = server.server.getClientVersion();
@@ -89,7 +87,7 @@ export async function serveMcp(options: ServeOptions): Promise<number> {
     },
   });
 
-  for (const spec of host.toolSpecs()) {
+  for (const spec of mcpToolSpecs(host)) {
     server.registerTool(
       spec.name,
       {

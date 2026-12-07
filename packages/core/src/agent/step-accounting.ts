@@ -39,8 +39,8 @@ export interface StepAccountingOptions {
   readonly maxModelCalls: number;
   /** Bytes of trusted agent context every model turn resends; a fixed cost the metrics carry. */
   readonly contextBytes: number;
-  /** Supply a per-call signal when accounting is shared across attachment calls. */
-  readonly callSignal?: () => AbortSignal;
+  /** Supply a per-call signal when accounting is shared across session or attachment calls. */
+  readonly callSignal?: () => AbortSignal | undefined;
 }
 
 export class StepAccounting {
@@ -215,7 +215,10 @@ export class StepAccounting {
 
   /** Every operation inside a replayed span is the test's, navigation included; outside it, the agent's. */
   private stamped(operation: OperationContext): OperationContext {
-    return this.inReplay ? { ...operation, origin: 'test' } : operation;
+    const perCall = this.callSignal?.();
+    const signal = perCall === undefined ? operation.signal : AbortSignal.any([operation.signal, perCall]);
+    const origin = this.inReplay ? ('test' as const) : operation.origin;
+    return signal === operation.signal && origin === operation.origin ? operation : { ...operation, signal, origin };
   }
 
   /** Marks the span in which the step's actions come from a recorded trace rather than the model. */

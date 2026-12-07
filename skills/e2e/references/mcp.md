@@ -11,6 +11,13 @@ writing them. Tests run with `npx e2e run` (topics `running` and
 `debugging`); to fix one failing test, a session can run it and stop on the
 screen where it failed.
 
+When you do not want to register or keep a stdio MCP server running, use the
+CLI gateway instead: `npx e2e session open`, `npx e2e session tools [tool]`,
+`npx e2e session call <tool> [args]`, `npx e2e session list`, and
+`npx e2e session close`. It runs the same session host, tool catalog,
+`run_code`, and secret redaction in a detached local daemon that exits when
+the last session closes.
+
 ## Contents
 
 - Setup

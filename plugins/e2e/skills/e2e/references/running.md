@@ -24,6 +24,7 @@ npx e2e guide [topic]              # print this skill; topics: setup, writing-te
                                    # running, explore, debugging, mcp, bug-bash
 npx e2e cache ls|clear|stats       # inspect or empty the replay cache
 npx e2e mcp [--target <name>]      # MCP server for a coding agent (topic mcp)
+npx e2e session open|tools|call|close  # drive a live session from the CLI without MCP (topic mcp)
 npx e2e upgrade [version|tag]      # e2e and its @e2e-dev packages, and this skill's copies
 npx e2e feedback -m <text> [opts]  # report a problem with e2e itself (topic debugging)
 ```

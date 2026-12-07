@@ -79,6 +79,8 @@ export interface DispatchSpec {
   readonly onAction?: ActionHook | undefined;
   /** Act only: the test's hook before each action. */
   readonly onBeforeAction?: BeforeActionHook | undefined;
+  /** Optional per-call cancellation signal when a host drives one step across independent calls. */
+  readonly callSignal?: (() => AbortSignal | undefined) | undefined;
 }
 
 /** Runs one `agent.act()` call as a harness-dispatched executor step. */
@@ -254,6 +256,7 @@ class ActDispatch {
         maxActions: resolveBoundedBudget(spec.maxSteps, agent.config.maxSteps, 'maxSteps'),
         maxModelCalls: resolveBoundedBudget(spec.maxModelCalls, agent.config.maxModelCalls, 'maxModelCalls'),
         contextBytes: new TextEncoder().encode(agent.agentContext ?? '').byteLength,
+        ...(spec.callSignal === undefined ? {} : { callSignal: spec.callSignal }),
       },
       observation: {
         // A file app's pixels can show a frame of another local file, which no tree lists and no rule can place.

@@ -200,14 +200,17 @@ export class StepAttachmentRelay {
               cancel === undefined ? signal : AbortSignal.any([signal, cancel]),
             );
 
-            return call.errorCode === undefined ? call.result : {
+            return {
               ...call.result,
-              errorCode: call.errorCode,
+              ...(call.errorCode === undefined ? {} : { errorCode: call.errorCode }),
+              ...(call.errorCategory === undefined ? {} : { errorCategory: call.errorCategory }),
             };
           } catch (cause) {
+            const classified = classifyError(cause);
             return {
               ...errorResult(cause),
-              errorCode: classifyError(cause).code,
+              errorCode: classified.code,
+              errorCategory: classified.category,
             };
           }
         },

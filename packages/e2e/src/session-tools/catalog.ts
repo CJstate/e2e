@@ -85,8 +85,8 @@ export interface CatalogOptions {
   readonly warn: (message: string) => void;
   /** Told the cause of every grammar action that failed into a result. */
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
-  /** Told the code a `run_code` call failed with: its result is rendered text, which carries no code of its own. */
-  readonly onRunCodeFailed?: ((code: string) => void) | undefined;
+  /** Told the code and cause a `run_code` call failed with: its result is rendered text, which carries no code of its own. */
+  readonly onRunCodeFailed?: ((code: string, cause: unknown) => void) | undefined;
   /** The attempt's fixtures and what guards them, for `run_code`; without them the catalog has no `run_code`. */
   readonly runCode?: RunCodeSession | undefined;
 }

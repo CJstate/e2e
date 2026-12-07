@@ -52,6 +52,7 @@ export const AttachReply = z.discriminatedUnion('type', [
     type: z.literal('result'),
     requestId,
     errorCode: z.string().optional(),
+    errorCategory: z.enum(['configuration', 'infrastructure', 'test', 'internal', 'interrupted']).optional(),
     result: z.object({
       content: z.array(z.discriminatedUnion('type', [
         z.object({ type: z.literal('text'), text: z.string() }),
@@ -82,6 +83,8 @@ type AttachmentResult = Omit<Extract<AttachReply, { type: 'result' }>['result'],
   readonly isError?: boolean;
   /** The runner code of a failed call, when the worker reported one. */
   readonly errorCode?: string;
+  /** The error category of a failed call, when the worker reported one. */
+  readonly errorCategory?: Extract<AttachReply, { type: 'result' }>['errorCategory'];
 };
 
 /** The summary, catalog, and the line naming the first screen for a new attachment. */

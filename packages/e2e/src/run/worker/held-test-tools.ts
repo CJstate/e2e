@@ -123,15 +123,22 @@ export class HeldTestTools {
             return await this.run(requestId, attachment, async (signal) => {
               const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal });
               const output = GRAMMAR_TOOL_NAMES.has(request.name) ? actionResult(request.name, result) : result;
-              const errorCode = heldTestToolCallScope.getStore()?.errorCode;
+              const store = heldTestToolCallScope.getStore();
 
-              return { kind: 'call', result: redactResult(output, redact), errorCode };
+              return {
+                kind: 'call',
+                result: redactResult(output, redact),
+                errorCode: store?.errorCode,
+                ...(store?.errorCategory === undefined ? {} : { errorCategory: store.errorCategory }),
+              };
             });
           } catch (cause) {
+            const classified = classifyError(cause);
             return {
               kind: 'call',
               result: redactResult(errorResult(cause), redact),
-              errorCode: redact(classifyError(cause).code),
+              errorCode: redact(classified.code),
+              errorCategory: classified.category,
             };
           }
         }
@@ -303,6 +310,7 @@ export class HeldTestTools {
           signal,
           running: true,
           errorCode: undefined,
+          errorCategory: undefined,
         };
         attachment.running = true;
 
@@ -491,14 +499,17 @@ export class HeldTestTools {
         const call = heldTestToolCallScope.getStore();
 
         if (call !== undefined) {
-          call.errorCode = redact(classifyError(cause).code);
+          const classified = classifyError(cause);
+          call.errorCode = redact(classified.code);
+          call.errorCategory = classified.category;
         }
       },
-      onRunCodeFailed: (code) => {
+      onRunCodeFailed: (code, cause) => {
         const call = heldTestToolCallScope.getStore();
 
         if (call !== undefined) {
           call.errorCode = redact(code);
+          call.errorCategory = cause === undefined ? 'test' : classifyError(cause).category;
         }
       },
       runCode: {

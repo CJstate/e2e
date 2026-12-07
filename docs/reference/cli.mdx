@@ -690,6 +690,51 @@ bunx e2e mcp [--config <path>] [--target <name>] [--headed] [--max-sessions <n>]
 The [MCP server](/reference/mcp) page covers these options in full, plus the
 tools and the session rules.
 
+#### `e2e session`
+
+Drives a live app session from the CLI without starting an MCP server. Available from `e2e` 0.27.0.
+
+The first `open` boots a detached background daemon for the project config (or the current directory when there is no config) listening on a user-private Unix socket or Windows named pipe. Subsequent `list`, `tools`, `call`, and `close` commands talk to that daemon, and the daemon exits automatically once the last session closes.
+
+<CodeGroup>
+```bash npm
+npx e2e session open [--target <name>] [--headed]
+npx e2e session open --engine @e2e-dev/web --url http://localhost:3000
+npx e2e session list [--all] [--json]
+npx e2e session tools [tool] [--session <id>] [--json]
+npx e2e session call <tool> [args-json] [--session <id>] [--file <field=path>] [--out <path>] [--json]
+npx e2e session close [--session <id>] [--all]
+```
+
+```bash pnpm
+pnpm exec e2e session open [--target <name>] [--headed]
+pnpm exec e2e session open --engine @e2e-dev/web --url http://localhost:3000
+pnpm exec e2e session list [--all] [--json]
+pnpm exec e2e session tools [tool] [--session <id>] [--json]
+pnpm exec e2e session call <tool> [args-json] [--session <id>] [--file <field=path>] [--out <path>] [--json]
+pnpm exec e2e session close [--session <id>] [--all]
+```
+
+```bash bun
+bunx e2e session open [--target <name>] [--headed]
+bunx e2e session open --engine @e2e-dev/web --url http://localhost:3000
+bunx e2e session list [--all] [--json]
+bunx e2e session tools [tool] [--session <id>] [--json]
+bunx e2e session call <tool> [args-json] [--session <id>] [--file <field=path>] [--out <path>] [--json]
+bunx e2e session close [--session <id>] [--all]
+```
+</CodeGroup>
+
+| Subcommand | Description |
+| --- | --- |
+| `open` | Opens a session on a target from `e2e.config.ts`, a held test (`--attach <id>`), or an engine package without a config (`--engine` with `--url`, `--bundle-id`, `--app-path`, or `--app <json>`). Also accepts `--config`, `--target`, `--headed`, `--path`, `--test`, `--max-sessions`, and `--json`. |
+| `list` | Prints open sessions for the current scope, or across every live daemon with `--all`. |
+| `tools [tool]` | Lists every tool available for the open session's config and engine, or prints one tool's full description and JSON Schema. Pass `--json` for machine-readable output. |
+| `call <tool> [args]` | Validates arguments against the tool's schema, runs the tool, and prints its redacted result. Pass a JSON object or `-` to read JSON from stdin; pass `--file <field=path>` (or `field=-` for stdin) for multi-line values such as `run_code`. Inline images from `screenshot` are saved to `--out <path>` or the session artifact directory and printed as file paths (pass `--inline-images` with `--json` to keep base64). |
+| `close` | Closes one session (or every open session with `--all`), saving any running recording and stopping its engine, app processes, and services. |
+
+A `SIGINT` during an in-flight `call` cancels only that call and exits `130`, leaving the session open. Tool action failures exit `1`; configuration, validation, or missing-session errors exit `2`; daemon or engine infrastructure failures exit `3`.
+
 #### `e2e run`
 
 Runs the tests the config discovers and writes `report.json` under the

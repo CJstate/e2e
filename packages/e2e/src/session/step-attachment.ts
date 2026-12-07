@@ -142,6 +142,7 @@ class AttachmentClient {
       content,
       ...(isError === undefined ? {} : { isError }),
       ...(reply.errorCode === undefined ? {} : { errorCode: reply.errorCode }),
+      ...(reply.errorCategory === undefined ? {} : { errorCategory: reply.errorCategory }),
     };
   }
 

@@ -30,6 +30,7 @@ import { initCompletedEvent, runCompletedEvent, upgradeCompletedEvent, USAGE_ERR
 import { Telemetry } from '../telemetry/telemetry.ts';
 import { CACHE_DIR_DESCRIPTION, registerCacheCommand } from './cache.ts';
 import { registerMergeReportsCommand } from './merge-reports-command.ts';
+import { registerSessionCommand } from './session-command.ts';
 import { docsLine, examples, helpSection, pc } from './help.ts';
 import { EXIT_CODES } from './exit-codes.ts';
 import type { DoctorReport } from './doctor.ts';
@@ -662,6 +663,8 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
       const { mcp } = await import('../mcp-command.ts');
       process.exitCode = await mcp(version, options, telemetry);
     });
+
+  registerSessionCommand(program, version, telemetry, parseBoundedInt(SESSION_BOUNDS));
 
   const runCommand = program
     .command('run')

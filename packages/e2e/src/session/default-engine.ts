@@ -16,6 +16,7 @@ import { resolveModuleURL } from 'exsolve';
 import { ENGINE_SPI_VERSION } from '@e2e-dev/core/lib/engine/contract';
 import { isEngineHandle, type EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import { ConfigurationError, errorMessage, isE2EError } from '@e2e-dev/core/lib/internal/errors';
+import { sessionHints, type SessionGateway } from '../session-tools/surface.ts';
 
 const ENGINE_CONDITIONS = [
   'node',
@@ -49,6 +50,8 @@ export interface EngineLookup {
   readonly cwd: string;
   /** The directory engines are installed into for every project (`userEnginesDir()`), searched last. */
   readonly enginesDir: string;
+  /** Gateway phrasing for error hints; defaults to MCP. */
+  readonly gateway?: SessionGateway | undefined;
 }
 
 /** `~/.e2e/engines`: where an engine installed once serves every project that has no config. */
@@ -82,13 +85,14 @@ export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise
  * an `option` value read as a call by its shape.
  */
 async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option'): Promise<unknown> {
+  const hints = sessionHints(lookup.gateway);
   // A builtin's name resolves to itself, which a file URL would then read as a path in the project.
   if (!PACKAGE.test(ref.package) || isBuiltin(ref.package)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `open_session: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
   }
   const name = ref.export ?? 'default';
   if (!EXPORT_NAME.test(name)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `open_session: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
   }
   const entry = resolveEntry(ref.package, lookup, role);
   let exports: Record<string, unknown>;
@@ -176,9 +180,10 @@ function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'opti
   }
   // An option is only read as a call by its shape, so the message says how it was read before it names a command.
   const read = role === 'engine' ? '' : `an option value with only package, export, and options keys is read as a factory call, and `;
+  const hints = sessionHints(lookup.gateway);
   throw new ConfigurationError(
     'ENGINE_NOT_INSTALLED',
-    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with: npm install --prefix ${JSON.stringify(lookup.enginesDir)} ${installable}; then call open_session again. If you cannot run it, for example without network access, ask the user to run it`,
+    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with: npm install --prefix ${JSON.stringify(lookup.enginesDir)} ${installable}; then call ${hints.openName} again. If you cannot run it, for example without network access, ask the user to run it`,
   );
 }
 

@@ -8,8 +8,10 @@
  * hard-stops the same way; only the brain is the host instead of a model.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ResolvedAgentConfig } from '@e2e-dev/core/lib/config/agent';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import type { AgentParams } from '@e2e-dev/core/lib/types';
 import { dispatchAgentStep, type DispatchAgent } from '@e2e-dev/core/lib/agent/act';
 import { validateParams } from '@e2e-dev/core/lib/agent/act-validation';
@@ -30,8 +32,8 @@ export interface InteractiveStepOptions {
 
 export interface InteractiveStep {
   readonly context: StepExecutorContext;
-  /** Runs one body inside the step, after every body submitted before it; what it records attributes to the step. */
-  run<Value>(body: (context: StepExecutorContext) => Promise<Value>): Promise<Value>;
+  /** Runs one body inside the step, after every body submitted before it; `signal` cancels just this call. */
+  run<Value>(body: (context: StepExecutorContext) => Promise<Value>, signal?: AbortSignal): Promise<Value>;
   /** Ends the step with the host's verdict and waits for it to be recorded; bodies still queued are refused. */
   end(verdict: StepVerdict): Promise<void>;
   /** Settles when the step has ended for any reason: `end`, its timeout, or a hard stop. */
@@ -45,7 +47,8 @@ export interface InteractiveStep {
  */
 export async function openInteractiveStep(runtime: AgentContext, options: InteractiveStepOptions): Promise<InteractiveStep> {
   const { projected, secrets, templates } = validateParams(options.params, 'session');
-  const executor = new HostExecutor();
+  const callSignal = new AsyncLocalStorage<AbortSignal>();
+  const executor = new HostExecutor(callSignal);
   const config: ResolvedAgentConfig = { ...runtime.config.agent, maxSteps: UNBOUNDED, maxModelCalls: UNBOUNDED };
   const agent: DispatchAgent = { name: executor.name, config, executor, agentContext: undefined };
   const done: Promise<{ readonly error?: unknown }> = dispatchAgentStep(
@@ -62,6 +65,7 @@ export async function openInteractiveStep(runtime: AgentContext, options: Intera
       maxSteps: undefined,
       maxModelCalls: undefined,
       agent: undefined,
+      callSignal: () => callSignal.getStore(),
     },
     agent,
   ).then(
@@ -76,7 +80,7 @@ export async function openInteractiveStep(runtime: AgentContext, options: Intera
   ]);
   return {
     context,
-    run: (body) => executor.submit(body),
+    run: (body, signal) => executor.submit(body, signal),
     end: async (verdict) => {
       executor.finish(verdict);
       await done;
@@ -87,6 +91,7 @@ export async function openInteractiveStep(runtime: AgentContext, options: Intera
 
 interface Job {
   run: (context: StepExecutorContext) => Promise<unknown>;
+  signal: AbortSignal | undefined;
   settle: (outcome: { value?: unknown; error?: unknown }) => void;
 }
 
@@ -110,6 +115,8 @@ class HostExecutor implements StepExecutor {
     this.resolveContext = resolve;
   });
 
+  constructor(private readonly callSignal: AsyncLocalStorage<AbortSignal>) {}
+
   async runStep(context: StepExecutorContext): Promise<StepVerdict> {
     this.resolveContext(context);
     const onAbort = (): void => this.stop(context.signal.reason ?? new Error('the step was stopped'));
@@ -123,8 +130,17 @@ class HostExecutor implements StepExecutor {
           });
           continue;
         }
+        if (job.signal?.aborted === true) {
+          job.settle({ error: abortError(job.signal, cancelledError) });
+          continue;
+        }
+        const activeSignal = job.signal === undefined ? context.signal : AbortSignal.any([context.signal, job.signal]);
         try {
-          job.settle({ value: await job.run(context) });
+          // Always await the body to completion inside the per-call signal scope:
+          // abandoning a cancelled run_code or action early would let the next job
+          // interleave with its teardown and screen observation.
+          const value = await this.callSignal.run(activeSignal, () => job.run(context));
+          job.settle({ value });
         } catch (error) {
           job.settle({ error });
         }
@@ -137,13 +153,17 @@ class HostExecutor implements StepExecutor {
     throw this.stopped;
   }
 
-  submit<Value>(run: (context: StepExecutorContext) => Promise<Value>): Promise<Value> {
+  submit<Value>(run: (context: StepExecutorContext) => Promise<Value>, signal?: AbortSignal): Promise<Value> {
     if (this.verdict !== undefined || this.stopped !== undefined) {
-      return Promise.reject(new ConfigurationError('NO_SESSION', 'the session has ended; open_session again'));
+      return Promise.reject(new ConfigurationError('NO_SESSION', 'the session has ended; open a new session'));
+    }
+    if (signal?.aborted === true) {
+      return Promise.reject(abortError(signal, cancelledError));
     }
     return new Promise<Value>((resolve, reject) => {
       this.jobs.push({
         run,
+        signal,
         settle: (outcome) => (outcome.error === undefined ? resolve(outcome.value as Value) : reject(outcome.error)),
       });
       this.wakeUp();

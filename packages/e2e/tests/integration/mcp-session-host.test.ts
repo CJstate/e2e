@@ -20,12 +20,14 @@ import { createFakeEngine, FAKE_APP, type FakeEngineBehavior, type FakeEngineHan
 import { freePort } from '../helpers/free-port.ts';
 import { gate } from '../helpers/gate.ts';
 import { startupLog, writeStartupScripts } from '../helpers/startup-scripts.ts';
-import type { EngineSession } from '../../src/mcp/config.ts';
-import type { McpSessionSummary } from '../../src/mcp/usage.ts';
+import type { EngineSession } from '../../src/session/config.ts';
+import type { McpSessionSummary } from '../../src/session/usage.ts';
 import type { RecordingMode, TargetApp } from '@e2e-dev/core/lib/types';
 
-const sessionModule = new URL('../../dist/mcp/session.js', import.meta.url).href;
-const { SessionHost } = (await import(sessionModule)) as typeof import('../../src/mcp/session.ts');
+const sessionModule = new URL('../../dist/session/host.js', import.meta.url).href;
+const { SessionHost } = (await import(sessionModule)) as typeof import('../../src/session/host.ts');
+const mcpToolsModule = new URL('../../dist/mcp/tools.js', import.meta.url).href;
+const { mcpToolSpecs } = (await import(mcpToolsModule)) as typeof import('../../src/mcp/tools.ts');
 const resolveModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
 const { resolveConfig } = (await import(resolveModule)) as typeof import('../../src/config/resolve-run.ts');
 const secretsModule = '@e2e-dev/core/lib/secrets';
@@ -482,7 +484,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       },
     });
     const leaky = host(() => fake);
-    const specs = Object.fromEntries(leaky.toolSpecs().map((spec) => [spec.name, spec]));
+    const specs = Object.fromEntries(mcpToolSpecs(leaky).map((spec) => [spec.name, spec]));
     const signal = new AbortController().signal;
     await specs['open_session']!.call({}, { signal });
     const closed = await specs['close_session']!.call({}, { signal });
@@ -504,7 +506,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       },
     });
     const leaky = host(() => fake, { secrets: { bootToken: 'open-fail-token-1' } });
-    const [open] = leaky.toolSpecs();
+    const [open] = mcpToolSpecs(leaky);
     const result = await open!.call({}, { signal: new AbortController().signal });
     const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
     expect(result.isError).toBe(true);
@@ -704,6 +706,53 @@ require('./server.cjs');
       await shared.close('done', second);
     } finally {
       await shared.close('done', first).catch(() => undefined);
+    }
+  });
+
+  it('aborts an in-flight grammar action via the per-call signal and keeps the session usable', async () => {
+    const started = gate();
+    let engineSignalAborted = false;
+    const fake = createFakeEngine({
+      tree: {
+        ref: { id: 'root', revision: '' },
+        role: 'root',
+        children: [{ ref: { id: 'b1', revision: '' }, role: 'button', name: 'Go', states: { hidden: false } }],
+      },
+      perform: (_ref, _action, operation) =>
+        new Promise<void>((_resolve, reject) => {
+          started.open();
+          operation.signal.addEventListener(
+            'abort',
+            () => {
+              engineSignalAborted = true;
+              reject(new Error('engine aborted'));
+            },
+            { once: true },
+          );
+        }),
+    });
+    const session = host(() => fake);
+    const id = sessionId(await session.open({}));
+    try {
+      const obs = await session.call(id, 'observe', {}, { signal: new AbortController().signal });
+      const obsText = obs.content.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+      const target = /#(\S+) button/.exec(obsText)?.[1];
+      expect(target).toBeDefined();
+
+      const callAbort = new AbortController();
+      const pending = session.call(id, 'tap', { target: target! }, { signal: callAbort.signal });
+      await started.promise;
+      callAbort.abort();
+
+      const result = await pending;
+      await expect.poll(() => engineSignalAborted).toBe(true);
+      expect(result.isError).toBe(true);
+
+      // Session remains alive and serves the next call cleanly.
+      const after = await session.call(id, 'observe', {}, { signal: new AbortController().signal });
+      expect(after.isError).not.toBe(true);
+    } finally {
+      await session.close('done', id);
     }
   });
 });
