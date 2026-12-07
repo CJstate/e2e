@@ -538,14 +538,15 @@ more than the accessibility tree.
 
 - Chromium builds the accessibility tree of a page only when an assistive
   app asks for it. The engine asks the first time it reads a window of an
-  app that starts Chromium renderer processes, and that read waits about
-  2.5 seconds for the tree. The engine never asks a native app.
+  app that ships Chromium or starts Chromium renderer processes, and that
+  read waits about 2.5 seconds for the tree. The engine never asks a
+  native app.
 - Until the tree is built, a read is partial: locators retry, and
-  screenshots are refused. That includes an app that ships Chromium but
-  hasn't started a renderer yet, and a browser window or an Electron
+  screenshots are refused. That includes a browser window or an Electron
   window that shows no page yet, for as long as its page takes, as on a
-  page whose script keeps the renderer busy. If the app doesn't build the
-  tree, every read of it is partial.
+  page whose script keeps the renderer busy. A native dialog the app shows
+  before its first page reads whole. If the app doesn't build the tree,
+  every read of it is partial.
 - An unnamed wrapper element, such as a `<div>` with no role or name, doesn't
   count toward [`maxDepth`](#maxdepth) and is never a control, even when
   Chromium says it takes a click.

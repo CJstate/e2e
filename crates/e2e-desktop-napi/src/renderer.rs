@@ -8,8 +8,10 @@
 //! Every native app answers that `AXEnhancedUserInterface` can be set, and the
 //! write changes how some of them animate and place their windows, so neither
 //! attribute is touched in an app whose process starts no Chromium renderer
-//! (`--type=renderer`), and an app whose bundle ships Chromium's renderer helper is
-//! read as one whose pages are not built yet until its first renderer runs. Chromium switches to its complete tree about two
+//! (`--type=renderer`) and whose bundle ships none of Chromium's renderer helper.
+//! An app that ships it is switched on before its first renderer runs: an
+//! Electron app can show a native dialog before it opens a window with a page,
+//! and a window with no page in it yet reads in part (`page_host`). Chromium switches to its complete tree about two
 //! seconds after the write, and the write's own answer says little: a browser
 //! answers `kAXErrorNotImplemented` to a write it applied, and Electron reads
 //! its attribute back as false after one. A browser's write is judged by
@@ -175,12 +177,12 @@ fn readable(kind: Kind, from: Instant, now: Instant) -> (Option<State>, Prepared
     (Some(State { kind, readable_from: Some(from) }), Prepared { readiness, building_until: Some(from + BUILDING), page_host })
 }
 
-/// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time, or it is a Chromium app
-/// whose first renderer does not run yet, whose pages a read would miss.
+/// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time.
 fn classify(app: &impl App, now: Instant) -> Option<Kind> {
-    // A process check, which sends the app nothing: an app with no renderer is never asked about either switch.
-    if !app.starts_renderers() {
-        return if app.chromium_bundle() { None } else { Some(Kind::Native(now)) };
+    // A process check, which sends the app nothing: an app that starts no renderer and ships none is never asked about
+    // either switch.
+    if !app.starts_renderers() && !app.chromium_bundle() {
+        return Some(Kind::Native(now));
     }
     for (attribute, kind) in [(MANUAL, Kind::Electron), (ENHANCED, Kind::Browser)] {
         match app.settable(attribute) {
@@ -389,15 +391,17 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_chromium_app_whose_first_renderer_does_not_run_yet_as_unreadable() {
+    fn switches_on_a_chromium_app_whose_first_renderer_does_not_run_yet() {
         let now = Instant::now();
-        // Chrome shows its window before its first tab's renderer runs: its page would be missing from the read.
-        let mut app = Fake::new(false, &[ENHANCED], &[Ok(Some(false))]);
+        // An Electron app can show a native dialog before its first window: its windows with no page read in part, and
+        // the dialog reads whole once the tree settles.
+        let mut app = Fake::new(false, &[MANUAL, ENHANCED], &[Ok(Some(false))]);
         app.chromium = true;
         let (state, prepared) = advance(None, &app, &|| now);
-        assert_eq!(prepared.readiness, Readiness::Unreadable);
-        assert_eq!(state, None);
-        assert_eq!(app.asked.get(), 0);
+        assert_eq!(prepared.readiness, Readiness::Settling { until: now + SETTLE });
+        assert_eq!(prepared.page_host, Some("RootView"));
+        assert_eq!(state.map(|state| state.kind), Some(Kind::Electron));
+        assert_eq!(app.writes.borrow().as_slice(), [MANUAL]);
     }
 
     #[test]
