@@ -610,6 +610,20 @@ describe('acp', () => {
     expect(String(entries.filter((entry) => 'prompt' in entry)[1]?.['prompt'])).toContain('end-to-end testing agent');
   });
 
+  it("starts a fresh session listing the extension's tool for a step after one whose agent.act tool of the same name replaced it", async () => {
+    const ran: string[] = [];
+    const tool = (name: string) => defineTool({ description: name, inputSchema: z.object({}), execute: async () => (ran.push(name), name) }, { mutates: false });
+    const { executor, log } = scripted({ 'seed with the override': [{ call: 'seed', args: {} }, pass], 'add a todo': [{ call: 'seed', args: {} }, pass] });
+    const extended = executor.extend!({ tools: { seed: tool('configured seed') } });
+    const first = context();
+    cleanups.push(first.end);
+    const later = context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } }).ctx;
+    await expect(extended.runStep(withTools(first.ctx, { seed: tool('override seed') }, 'seed with the override'))).resolves.toMatchObject({ status: 'passed' });
+    await expect(extended.runStep(later)).resolves.toMatchObject({ status: 'passed' });
+    expect(ran).toEqual(['override seed', 'configured seed']);
+    expect(log().filter((entry) => 'session' in entry)).toHaveLength(2);
+  });
+
   it('refuses an agent.act tool with no schema an agent can list, and keeps the session open', async () => {
     const unlisted = defineTool({ description: 'Looks up', inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false });
     // What AI SDK's jsonSchema() builds: a JSON Schema with no Standard Schema interface.

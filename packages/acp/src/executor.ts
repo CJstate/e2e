@@ -171,7 +171,7 @@ async function ready(ctx: StepExecutorContext, agent: Agent, memoryKey: string):
   // A tool of the agent's own that ran as that turn stopped closed the session.
   if (held.agent.closed) return ready(ctx, agent, memoryKey);
   // An agent lists its tools once, when its session starts: a step with an `agent.act` tool the session does not list gets a session that lists it too.
-  if (!lists(held, ctx)) {
+  if (!lists(held, offeredBy(ctx, agent.extra))) {
     held.agent.close();
     return ready(ctx, agent, memoryKey);
   }
@@ -184,8 +184,8 @@ function hold(ctx: StepExecutorContext, agent: Agent, memoryKey: string): Held {
   const existing = memory.get(memoryKey) as Held | undefined;
   if (existing !== undefined && !existing.agent.closed) return existing;
   const slot: StepSlot = { active: undefined, halt: () => session.cancel() };
-  // A session that replaces a closed one keeps listing its tools, so steps that alternate tools do not restart the agent each time.
-  const offered = offeredBy(ctx, existing?.offered ?? agent.extra);
+  // A session that replaces a closed one keeps listing its tools, so steps that alternate tools do not restart the agent each time; this step's own win a name they share.
+  const offered = { ...existing?.offered, ...offeredBy(ctx, agent.extra) };
   const tools = stepTools(slot, ctx, offered);
   const session = holdSession({
     launch: agent.launch,
@@ -210,9 +210,14 @@ function offeredBy(ctx: StepExecutorContext, extra: ExtraTools): ExtraTools {
   return ctx.step.tools === undefined ? extra : { ...extra, ...ctx.step.tools };
 }
 
-/** Whether the session lists each of the step's `agent.act` tools as the step defines it: the same `defineTool` value, since the list shows its description and schema. */
-function lists(held: Held, ctx: StepExecutorContext): boolean {
-  return Object.entries(ctx.step.tools ?? {}).every(([name, tool]) => held.offered[name] === tool);
+/**
+ * Whether the session lists each tool the step offers as the step defines it:
+ * the same `defineTool` value, since the list shows its description and
+ * schema. An extension's tool counts too, for a session an earlier step's
+ * `agent.act` tool of the same name started.
+ */
+function lists(held: Held, offered: ExtraTools): boolean {
+  return Object.entries(offered).every(([name, tool]) => held.offered[name] === tool);
 }
 
 /** Refuses an `agent.act` tool an MCP server cannot list, as core refuses other invalid `agent.act` tools. */
