@@ -46,7 +46,7 @@ const ATTRIBUTES: [&str; 20] = [
     "AXHorizontalScrollBar",
     "AXHeadingLevel",
     "AXDisclosing",
-    // A web page's element `id`, which Chromium and WebKit report.
+    // A web page's element `id`, which Chromium reports.
     "AXDOMIdentifier",
 ];
 
@@ -761,7 +761,8 @@ impl Walk {
         // A page nests its controls in unnamed wrappers (a `<div>` with no role) far deeper than a native window does:
         // those do not count toward `max_depth`, so a dense web app reads as deep as the controls in it.
         let child_level = if at.web && wrapper(&node) { level } else { level + 1 };
-        let child_at = At { depth: at.depth + 1, web: at.web || role == "webarea" };
+        // Only a Chromium app's pages: WebKit's (Safari, a web view) read as before.
+        let child_at = At { depth: at.depth + 1, web: at.web || (role == "webarea" && self.page_host.is_some()) };
         if role == "webarea" {
             self.pages += 1;
         }

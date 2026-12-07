@@ -560,6 +560,8 @@ more than the accessibility tree.
   example under `aria-hidden`, isn't in the tree and isn't masked; the
   browser shows only dots for it. See
   [where redaction stops](/reference/security#where-redaction-stops).
+- Safari, and a WebKit web view in a native app, get none of the handling
+  above: their pages read as native views do.
 - `app.open()` launches a new copy. An app that runs one copy at a time hands
   the launch to the copy you have open: quit that copy first. A Chromium
   browser runs a second copy when you give it its own profile, with
