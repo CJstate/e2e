@@ -267,6 +267,12 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
             Delivery::Unknown => failure,
         })?;
         if until(deadline, || value_text(element).as_deref() == Some(label)) {
+            // Chromium keeps a `<select>`'s menu open after the press that chose, and says so in `AXExpanded`: it is
+            // closed, and the choice stays.
+            if element.attribute("AXExpanded").is_ok_and(|expanded| expanded.boolean() == Some(true)) && !close_menu(entry.pid, &menu) {
+                return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list's menu stayed open after \"{label}\" was chosen"))
+                    .with_details(serde_json::json!({ "menu": "open" })));
+            }
             // The menu fades out after the choice; the next action must not land on it.
             until(deadline, || windows::open_menus(entry.pid) == 0);
             return Ok(());
