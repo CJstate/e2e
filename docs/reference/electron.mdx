@@ -736,7 +736,8 @@ const items = await electron.menu.items();
 - `click(path)` names the item by its labels from the menu bar down: a
   string matches a label exactly, a `RegExp` is tested against it. It waits
   for the item to be there and enabled, then runs it as choosing it from the
-  open menu does. The item must run something, not open a submenu.
+  open menu does. The item must run something, not open a submenu. It runs
+  the app's Quit item too, though a native press refuses `Meta+Q`.
 - It runs on macOS only, with Accessibility permission for the app that
   starts e2e, through the desktop engine's native driver, as a
   [native press](#keyboard) does.

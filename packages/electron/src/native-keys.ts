@@ -81,7 +81,7 @@ export function nativeCombo(key: string, held: Iterable<KeyModifier> = []): stri
   const modifiers = [...held, ...parsed.modifiers].map((modifier) => MODIFIER_NAMES[modifier]);
   const pressed = name.toLowerCase();
   if (REFUSED.some((shortcut) => shortcut.key === pressed && shortcut.modifiers.every((modifier) => modifiers.includes(modifier)))) {
-    throw unsupported(`a native key press refuses "${key}", a shortcut that quits, logs out, or force-quits; close the app with app.close()`);
+    throw unsupported(`a native key press refuses "${key}", a shortcut that quits, logs out, or force-quits; to run the app's Quit item, use electron.menu.click()`);
   }
   return [...new Set(modifiers), name].join('+');
 }
