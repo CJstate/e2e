@@ -109,10 +109,11 @@ pub(super) fn gather_texts<T>(
 }
 
 /// The label of a pop-up button's option: its title, else, for an option of a web page's `<select>`, which Chromium
-/// leaves untitled, its value.
+/// leaves untitled, its value. An option with neither is blank, and `selectOption('')` chooses it.
 fn option_label(item: &Element) -> Result<Option<String>, AXError> {
     let values = item.attributes(&["AXTitle", "AXValue"])?;
-    Ok(values.into_iter().flatten().find_map(|value| value.text().filter(|text| !text.is_empty()).map(str::to_owned)))
+    let texts: Vec<&str> = values.iter().flatten().filter_map(Value::text).collect();
+    Ok(texts.iter().find(|text| !text.is_empty()).or(texts.first()).map(|text| (*text).to_owned()))
 }
 
 /// A pop-up button's options: its menu's items, and the items of each group in it, where Chromium puts the options of a
