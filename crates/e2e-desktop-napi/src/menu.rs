@@ -210,19 +210,29 @@ pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
 }
 
 /// Presses the menu item `path` names, one title per level from the menu bar down, each the one item with exactly
-/// that title. It must run something: an item that opens a submenu, a disabled one, or a title two items share is
-/// refused and nothing is pressed. The press runs the item's action as choosing it from the open menu does.
-pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
+/// that title. `titles` holds, per level, the titles of every item the caller read there: the caller chose the path on
+/// that read (by a pattern, say), so a level that now reads otherwise is refused and the caller reads again. It must
+/// run something: an item that opens a submenu, a disabled one, or a title two items share is refused too, and
+/// nothing is pressed. The press runs the item's action as choosing it from the open menu does.
+pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
     if path.is_empty() {
         return Err(Failure::refused(codes::INVALID_ARGS, "name a menu item by its path from the menu bar"));
+    }
+    if titles.len() != path.len() {
+        return Err(Failure::refused(codes::INVALID_ARGS, "give the titles read at each level of the path"));
     }
     guarded(input_id, deadline, || {
         let mut current = menu_bar(pid)?;
         let mut in_menu_bar = true;
         let mut walked: Vec<&str> = Vec::new();
-        for (index, title) in path.iter().enumerate() {
+        for (index, (title, read)) in path.iter().zip(titles).enumerate() {
             walked.push(title);
-            let found = find(&current, in_menu_bar, title, &walked)?;
+            let items = level(&current, in_menu_bar)?;
+            if !items.iter().map(|(_, facts)| facts.title.as_str()).eq(read.iter().map(String::as_str)) {
+                let at = if index == 0 { "the menu bar".to_owned() } else { quoted(&walked[..index]) };
+                return Err(Failure::refused(codes::ACTION_FAILED, format!("{at} changed since it was read")));
+            }
+            let found = find(items, title, &walked)?;
             let Some((element, facts)) = found else {
                 return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the menu has no item {}", quoted(&walked))));
             };
@@ -248,14 +258,23 @@ pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant
     })
 }
 
-/// The one item of a menu with exactly `title`. Two such items are refused: the app may have changed the menu since the
-/// caller read it, and pressing the first could run another command.
-fn find(parent: &Element, menu_bar: bool, title: &str, walked: &[&str]) -> Outcome<Option<(Element, ItemFacts)>> {
-    let mut found = None;
+/// The items of one menu with their facts, separators left out.
+fn level(parent: &Element, menu_bar: bool) -> Outcome<Vec<(Element, ItemFacts)>> {
+    let mut out = Vec::new();
     for item in items_of(parent, menu_bar)? {
-        if let Some(facts) = facts(&item, menu_bar)?
-            && facts.title == title
-        {
+        if let Some(facts) = facts(&item, menu_bar)? {
+            out.push((item, facts));
+        }
+    }
+    Ok(out)
+}
+
+/// The one item of a menu with exactly `title`. Two such items are refused: pressing the first could run another
+/// command than the one the caller meant.
+fn find(items: Vec<(Element, ItemFacts)>, title: &str, walked: &[&str]) -> Outcome<Option<(Element, ItemFacts)>> {
+    let mut found = None;
+    for (item, facts) in items {
+        if facts.title == title {
             if found.is_some() {
                 return Err(Failure::refused(codes::ACTION_FAILED, format!("the menu has more than one item {}", quoted(walked))));
             }

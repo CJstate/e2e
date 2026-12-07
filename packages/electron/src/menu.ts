@@ -18,9 +18,13 @@ export function menuItems(raw: readonly RawMenuItem[]): ElectronMenuItem[] {
   }));
 }
 
-/** What a path matched: the exact labels to press, or why it matched no single item that runs something. */
+/**
+ * What a path matched: the exact labels to press, with the labels of every
+ * item at each level of the read they were chosen on, or why it matched no
+ * single item that runs something.
+ */
 export type MenuMatch =
-  | { readonly kind: 'item'; readonly labels: string[] }
+  | { readonly kind: 'item'; readonly labels: string[]; readonly titles: string[][] }
   /** Nothing to press yet: the item is missing, disabled, or opens a submenu. A later read may differ. */
   | { readonly kind: 'none'; readonly reason: string }
   /** A level that matched more than one item: the test must name one. */
@@ -43,8 +47,10 @@ function quoted(path: readonly string[]): string {
  */
 export function matchMenuPath(items: readonly RawMenuItem[], path: readonly (string | RegExp)[]): MenuMatch {
   const labels: string[] = [];
+  const titles: string[][] = [];
   let level: readonly RawMenuItem[] = items;
   for (const [index, pattern] of path.entries()) {
+    titles.push(level.map((item) => item.title));
     const found = level.filter((item) => matches(item.title, pattern));
     const shown = quoted([...labels, String(pattern)]);
     if (found.length > 1) return { kind: 'ambiguous', reason: `${shown} matches ${found.length} items (${found.map((item) => JSON.stringify(item.title)).join(', ')}): name one exactly` };
@@ -57,5 +63,5 @@ export function matchMenuPath(items: readonly RawMenuItem[], path: readonly (str
     if (last && !item.enabled) return { kind: 'none', reason: `${quoted(labels)} is disabled` };
     level = item.submenu ?? [];
   }
-  return { kind: 'item', labels };
+  return { kind: 'item', labels, titles };
 }

@@ -75,6 +75,8 @@ export interface MenuClickOptions {
   pid: number
   /** One title per level from the menu bar down, each matched exactly: `["File", "Save"]`. */
   path: Array<string>
+  /** Per level of `path`, the titles of every item the caller read there; a level that reads otherwise now is refused. */
+  titles: Array<Array<string>>
   /** Names this press, so `cancelInput` can stop it before the item is pressed. */
   inputId?: number
   timeoutMs: number

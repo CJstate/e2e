@@ -398,6 +398,8 @@ pub struct MenuClickOptions {
     pub pid: i32,
     /// One title per level from the menu bar down, each matched exactly: `["File", "Save"]`.
     pub path: Vec<String>,
+    /// Per level of `path`, the titles of every item the caller read there; a level that reads otherwise now is refused.
+    pub titles: Vec<Vec<String>>,
     /// Names this press, so `cancelInput` can stop it before the item is pressed.
     pub input_id: Option<u32>,
     pub timeout_ms: f64,
@@ -408,7 +410,7 @@ pub struct MenuClickOptions {
 pub async fn menu_click(options: MenuClickOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        menu::click(options.pid, &options.path, options.input_id, deadline)?;
+        menu::click(options.pid, &options.path, &options.titles, options.input_id, deadline)?;
         Ok(serde_json::json!({}))
     })
     .await

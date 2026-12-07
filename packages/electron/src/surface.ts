@@ -464,9 +464,10 @@ export class ElectronSurface {
   /**
    * `electron.menu.click(path)`: waits for the item the path names to be
    * there and enabled, then presses it as choosing it from the open menu
-   * does, with the menus closed and the app where it is. The driver looks
-   * the labels up again as it presses: when the menu changed in between and
-   * it pressed nothing, the path is matched again on a new read.
+   * does, with the menus closed and the app where it is. The driver checks
+   * each level against the read the path was matched on as it presses: when
+   * the menu changed in between, it presses nothing, and the path is matched
+   * again on a new read.
    */
   async clickMenu(menuPath: readonly (string | RegExp)[], operation: OperationContext): Promise<void> {
     this.failOnDialog();
@@ -495,9 +496,9 @@ export class ElectronSurface {
             return false;
           }
           try {
-            await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: match.labels, ...call }));
+            await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: match.labels, titles: match.titles, ...call }));
           } catch (cause) {
-            // Refused with nothing pressed: the item went, was disabled, or got a twin since the read.
+            // Refused with nothing pressed: a level of the path changed since the read, or the item went or was disabled.
             if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
             reason = cause.message;
             return false;

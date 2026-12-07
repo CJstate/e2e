@@ -50,7 +50,7 @@ export interface DesktopDriver {
   readonly inputId: () => number;
   readonly cancelInput: (inputId: number) => void;
   readonly menuBar: (pid: number, timeoutMs: number) => Promise<Envelope<readonly RawMenuItem[]>>;
-  readonly menuClick: (options: { pid: number; path: string[]; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
+  readonly menuClick: (options: { pid: number; path: string[]; titles: string[][]; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
   readonly press: (options: { pid: number; windowId: string; combo: string; physical: boolean; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
 }
 

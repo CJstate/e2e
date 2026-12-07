@@ -28,15 +28,23 @@ describe('menuItems', () => {
 
 describe('matchMenuPath', () => {
   it('matches a string exactly and a RegExp anywhere, level by level', () => {
-    expect(matchMenuPath(BAR, ['File', 'Open…'])).toEqual({ kind: 'item', labels: ['File', 'Open…'] });
-    expect(matchMenuPath(BAR, [/^Fi/, 'Open Recent', /\.txt$/])).toEqual({ kind: 'item', labels: ['File', 'Open Recent', 'notes.txt'] });
+    // With the labels of each level as read, which the driver checks before it presses.
+    expect(matchMenuPath(BAR, ['File', 'Open…'])).toEqual({
+      kind: 'item',
+      labels: ['File', 'Open…'],
+      titles: [
+        ['Electron', 'File'],
+        ['Open…', 'Open Recent', 'Save', 'Autosave'],
+      ],
+    });
+    expect(matchMenuPath(BAR, [/^Fi/, 'Open Recent', /\.txt$/])).toMatchObject({ kind: 'item', labels: ['File', 'Open Recent', 'notes.txt'] });
     // A global RegExp matches the same every time: its `lastIndex` is not carried over.
     const global = /File/g;
     expect(matchMenuPath(BAR, [global, 'Autosave'])).toMatchObject({ kind: 'item' });
     expect(matchMenuPath(BAR, [global, 'Autosave'])).toMatchObject({ kind: 'item' });
     // A sticky one still matches only at the start of the label.
     expect(matchMenuPath(BAR, ['File', /ave/y])).toEqual({ kind: 'none', reason: 'the menu has no item "File" > "/ave/y"' });
-    expect(matchMenuPath(BAR, ['File', /Auto/y])).toEqual({ kind: 'item', labels: ['File', 'Autosave'] });
+    expect(matchMenuPath(BAR, ['File', /Auto/y])).toMatchObject({ kind: 'item', labels: ['File', 'Autosave'] });
   });
 
   it('says why nothing can be pressed yet: a missing, disabled, or submenu item', () => {
