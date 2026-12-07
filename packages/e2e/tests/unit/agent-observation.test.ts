@@ -45,7 +45,7 @@ const appLog = () => createEngineSession({ engine: stubEngine('web'), targetName
 /** An observation feed for one step over a fake engine session whose screens come from `capture`. */
 function feedOver(
   capture: (...args: never[]) => Promise<Observation>,
-  options: { readonly api?: string; readonly route?: ReturnType<typeof appLog>; readonly redact?: (text: string) => string } = {},
+  options: { readonly api?: string; readonly route?: ReturnType<typeof appLog>; readonly redact?: (text: string) => string; readonly pixelsAllowed?: boolean; readonly checkpoint?: () => void } = {},
 ): ObservationFeed {
   const signal = new AbortController().signal;
   const runtime = {
@@ -54,12 +54,12 @@ function feedOver(
     steps: new StepRecorder('attempt'),
   } as unknown as AgentContext;
   const accounting = {
-    api: options.api ?? 'agent.act', signal, checkpoint: () => undefined,
+    api: options.api ?? 'agent.act', signal, checkpoint: options.checkpoint ?? (() => undefined),
     operation: () => ({ signal, timeoutMs: 1_000 }), remainingMs: () => 1_000,
     metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
   } as unknown as StepAccounting;
   return new ObservationFeed(runtime, accounting, new OperationQueue(), {
-    pixelsAllowed: false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
+    pixelsAllowed: options.pixelsAllowed ?? false, maxObservationBytes: 4_096, maxInputTokens: 10_000, instructionBytes: 0,
   });
 }
 
@@ -156,6 +156,20 @@ it('counts a value a system line showed as this run\'s data, so the replay cache
   route.push({ source: 'system', level: 'info', text: 'alert dialog "Your ticket is TK-4972" opened; accepting it' });
   await feed.observe();
   expect(derivedReason('TK-4972', 'type the ticket number', undefined, feed.evidence())).toBe('minted-token');
+});
+
+it('leaves the system lines for the next look when a look fails after its capture', async () => {
+  const route = appLog();
+  const pixels = { data: new Uint8Array(4), mediaType: 'image/png' as const, width: 2, height: 2, scale: 1 };
+  const screen: Observation = { ...observation(node('root', { role: 'document' }), pixels), redaction: { secureNodeCount: 0, maskedRegionCount: 0 } };
+  let stopped = false;
+  // The step stops once the screen is captured, while its screenshot is prepared for the model.
+  const capture = async (): Promise<Observation> => { stopped = true; return screen; };
+  const feed = feedOver(capture, { route, pixelsAllowed: true, checkpoint: () => { if (stopped) throw new AgentError('ACTION_FAILED', 'stopped'); } });
+  route.push({ source: 'system', level: 'info', text: 'alert dialog "Saved" opened; accepting it' });
+  await expect(feed.observe({ pixels: true })).rejects.toThrow('stopped');
+  stopped = false;
+  expect((await feed.observe()).systemLog).toEqual(['alert dialog "Saved" opened; accepting it']);
 });
 
 describe('prepareObservation', () => {

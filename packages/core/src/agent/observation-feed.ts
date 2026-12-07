@@ -280,6 +280,9 @@ export class ObservationFeed {
    * previous look unless `takeSystemLog` is false, which leaves them for the next.
    */
   private async view(observation: AgentObservation, options: ExecutorObserveOptions, takeSystemLog = true): Promise<ExecutorObservation> {
+    const pixels = this.options.pixelsAllowed && (options.pixels === true || observation.kind === 'pixels') ? await this.pixelsFor(observation) : {};
+    const tree = observation.kind === 'semantic' && options.tree === true ? projectTree(observation.tree, this.runtime.app.base?.origin) : undefined;
+    // Read last, once nothing else can fail: a look that throws leaves its lines for the next one.
     const systemLog = takeSystemLog ? this.systemLog() : undefined;
     const metadata = {
       revision: observation.revision,
@@ -288,7 +291,6 @@ export class ObservationFeed {
       ...(observation.tabs === undefined ? {} : { tabs: observation.tabs }),
       ...(systemLog === undefined ? {} : { systemLog }),
     };
-    const pixels = this.options.pixelsAllowed && (options.pixels === true || observation.kind === 'pixels') ? await this.pixelsFor(observation) : {};
     if (observation.kind === 'pixels') {
       return { ...metadata, text: observation.text, treeUnavailable: true, truncated: true, ...pixels };
     }
@@ -297,7 +299,7 @@ export class ObservationFeed {
       text: observation.text,
       truncated: observation.truncated,
       ...(observation.keyboardVisible === undefined ? {} : { keyboardVisible: observation.keyboardVisible }),
-      ...(options.tree === true ? { tree: projectTree(observation.tree, this.runtime.app.base?.origin) } : {}),
+      ...(tree === undefined ? {} : { tree }),
       ...pixels,
     };
   }
