@@ -169,6 +169,8 @@ struct Walk {
     /// How many reads of an element that still exists failed; a parent whose subtree lost one is truncated.
     lost: usize,
     truncated: bool,
+    /// Whether `maxDepth` (or the recursion bound) left children of some node unread, where a page may be.
+    depth_cut: bool,
     refs: Vec<(String, Entry)>,
     /// The text of every text node read so far, in reading order, pruned ones too: a row or cell with no name of its
     /// own takes it from the text inside it.
@@ -788,6 +790,7 @@ impl Walk {
             };
             if count > 0 {
                 node.children_count = Some(count);
+                self.depth_cut = true;
             }
         } else if self.expired() {
             self.complete = false;
@@ -976,6 +979,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         timed_out: pages_late,
         root_unread: false,
         lost: 0,
+        depth_cut: false,
         truncated: false,
         refs: Vec::new(),
         content: Vec::new(),
@@ -994,8 +998,9 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         .node(&window, 1, At { depth: 1, web: false }, true, window_bounds)
         .ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} could not be read", request.window)));
     // A busy renderer publishes its page late, seconds late while a script holds it, and until then the window holds no
-    // page at all.
-    if page_missing(walk.pages, walk.hosts_page, walk.building_until, Instant::now()) {
+    // page at all. A read cut at its depth limit may have left the page below the cut: it reads as cut there, not as one
+    // whose page is missing.
+    if !walk.depth_cut && page_missing(walk.pages, walk.hosts_page, walk.building_until, Instant::now()) {
         walk.lose();
     }
     // Accessibility permission taken away during the walk answers every read with an error the walk takes for an
