@@ -41,7 +41,7 @@ import { toCombo } from './keys.ts';
 import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './launch-ownership.ts';
 import { launchArgumentList } from './launch-arguments.ts';
 import type { WindowsRead } from './launch-report.ts';
-import { QUIT, windowReadable } from './launch-wait.ts';
+import { lockedScreenError, QUIT, windowReadable } from './launch-wait.ts';
 import { ROOT_ID, projectSnapshot, type NodeBinding, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, encodePng, windowImage } from './png.ts';
@@ -356,16 +356,22 @@ export class DesktopSurface {
           throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments`);
         }
         this.log(`attached to the copy of ${this.appProcess.appName ?? target.label} the user already runs (process ${copy.pid}), with the user's own documents and accounts; closing the session leaves it open`);
+        await this.waitReadable(operation, target.label, { attached: true, runningBefore: [] });
         return;
       }
     }
     const launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
     this.forget();
+    // A checkout's addon built before the driver reported them answers without the list.
+    await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });
+  }
+
+  /** Waits until the window of the app the engine launched or attached to can be read, as `windowReadable` says. */
+  private async waitReadable(operation: OperationContext, label: string, opened: { readonly attached: boolean; readonly runningBefore: readonly number[] }): Promise<void> {
     await windowReadable(operation, {
-      app: this.appProcess.appName ?? target.label,
+      ...opened,
+      app: this.appProcess.appName ?? label,
       foreground: this.foreground,
-      // A checkout's addon built before the driver reported them answers without the list.
-      runningBefore: launched.running_before ?? [],
       read: (timeoutMs) => this.readWindows(withDeadline({ ...operation, timeoutMs })),
       readable: (read) => this.readable(read),
       exited: async () => {
@@ -424,7 +430,7 @@ export class DesktopSurface {
    * The window a test made active, while the app still lists it. Once it
    * closed, commands follow the focused window again, as a closed tab hands
    * the screen to another. A locked screen lists no window, which is no proof
-   * that one closed: it is a retryable `NODE_STALE`.
+   * that one closed: it fails the read instead.
    */
   private activeChoice(windows: readonly RawWindow[]): string | undefined {
     const chosen = this.chosenWindow;
@@ -511,9 +517,9 @@ export class DesktopSurface {
    * `app.open()` and while the running app has no window; a copy of the app
    * the engine did not launch is never read. A read that fails is no empty
    * screen, which would let a negative assertion pass: an app that quit is
-   * `INVALID_STATE`, and windows none of
-   * which could be read, or none listed while the screen is locked, are a
-   * retryable `NODE_STALE`, so a locator reads again until its deadline.
+   * `INVALID_STATE`, a locked screen is `ENGINE_FAILURE`, and windows none of
+   * which could be read are a retryable `NODE_STALE`, so a locator reads
+   * again until its deadline.
    */
   private async capture(operation: OperationContext, windowId?: string, forMask = false, whole = false): Promise<ProjectedScreen | undefined> {
     return this.readable(await this.readWindows(operation, windowId, forMask, whole));
@@ -572,13 +578,13 @@ export class DesktopSurface {
   }
 
   /**
-   * Throws a retryable `NODE_STALE` while the screen is locked: the OS
-   * then lists the app's windows as unreadable, or none of them, which must
-   * not read as a window that closed or an app with none open.
+   * Throws `lockedScreenError` while the screen is locked: the OS then lists
+   * the app's windows as unreadable, or none of them, which must not read
+   * as a window that closed or an app with none open.
    */
   private unlessLocked(): void {
     if (this.requireDriver().screenLocked() !== true) return;
-    throw new EngineError('NODE_STALE', `the screen is locked, so no window of ${this.appProcess.appName ?? 'the app'} can be read through accessibility; reading again`, { retryable: true, cause: UNREADABLE });
+    throw lockedScreenError(this.appProcess.appName ?? 'the app');
   }
 
   /** Throws `INVALID_STATE` unless the process the engine launched still runs. */

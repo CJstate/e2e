@@ -166,6 +166,7 @@ launching a fresh one.
   to quit it, and no later run's cleanup ends it.
 - When no copy runs, `app.open()` launches one as without `attach`, and the
   session quits that copy when it closes.
+- A copy with no window open opens on an empty screen.
 - When several copies run, it attaches to the one in front, and fails with
   `INVALID_STATE` when none is.
 - For an `appPath` target, only a copy started from that bundle counts. For a
@@ -179,6 +180,7 @@ launching a fresh one.
 | Throws | When |
 | --- | --- |
 | `INVALID_STATE` | `app.open()`: several copies run and none is in front, or a copy runs and the target declares `launchArguments`, which a running copy cannot be given. |
+| `ENGINE_FAILURE` | `app.open()`: the screen is locked, the copy quit while the session waited for its window, or its window cannot be read through accessibility within 10 s. |
 | `UNSUPPORTED_CAPABILITY` | `desktop.closeApp()` on a copy the session attached to. |
 
 The model reads what the attached copy shows, such as your messages and
@@ -610,10 +612,11 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   app that is not running.
 - A read goes down [`maxDepth`](#maxdepth) levels and takes at most 8,000
   elements.
-- If the screen is locked, the window tree is deeper than `maxDepth`, or the
-  window holds more than 8,000 elements, locators keep retrying until their
-  timeout instead of returning false negatives, and screenshots of that
-  window are refused.
+- A locked screen fails every read at once with `ENGINE_FAILURE`, never an
+  empty screen. Unlock it and run again.
+- If the window tree is deeper than `maxDepth`, or the window holds more than
+  8,000 elements, locators keep retrying until their timeout instead of
+  returning false negatives, and screenshots of that window are refused.
 - The app's menu bar isn't readable yet. Trigger a menu item with a key
   shortcut (`press`).
 - Browser windows, Electron apps, and web views aren't supported. Use

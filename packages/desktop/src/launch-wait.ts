@@ -10,16 +10,28 @@ export const LAUNCH_READY_MS = 10_000;
 /** The cause of a read of an app that quit since it launched. */
 export const QUIT = new Error('the app quit');
 
+/**
+ * A locked screen hides every window from accessibility. It is no race a
+ * read gets past: only the user can unlock it, so it is never retryable, or
+ * a read would wait out its whole deadline, which in an `e2e mcp` session is
+ * the session's lifetime.
+ */
+export function lockedScreenError(app: string): EngineError {
+  return new EngineError('ENGINE_FAILURE', `the screen is locked, so no window of ${app} can be read through accessibility; unlock it and run again`, { retryable: false });
+}
+
 /** What the launch wait asks of the surface that launched the app. */
 export interface LaunchedApp {
   readonly app: string;
   /** Whether the app was launched in the foreground. */
   readonly foreground: boolean;
+  /** Whether the app is a copy the user already ran, which an `e2e mcp` session attached to instead of launching one. */
+  readonly attached: boolean;
   /** The copies of the app that ran before the launch. */
   readonly runningBefore: readonly number[];
   /** One read of the app's windows, with `timeoutMs` shared by its calls. */
   read(timeoutMs: number): Promise<WindowsRead>;
-  /** The screen of a read; throws the retryable `NODE_STALE` of one that found windows and could read none. */
+  /** The screen of a read; throws the retryable `NODE_STALE` of one that found windows and could read none, and `lockedScreenError` on a locked screen. */
   readable(read: WindowsRead): ProjectedScreen | undefined;
   /** Whether the launched process is gone, which the surface has then forgotten. */
   exited(): Promise<boolean>;
@@ -39,9 +51,13 @@ export interface LaunchedApp {
  * background is never brought forward: one that opens no window there (a
  * document-based app opens its first one only when it comes forward)
  * fails the open, and needs `--headed` or `physicalInput`.
+ * A copy the session attached to has no window to wait for: with none
+ * open it opens on an empty screen, as after a test closes its last one,
+ * and one it has must be readable as a launched app's must.
  */
 export async function windowReadable(operation: OperationContext, launched: LaunchedApp): Promise<void> {
   const { app } = launched;
+  const opened = launched.attached ? 'runs' : 'launched';
   const operationMs = operation.timeoutMs;
   const budgetBound = operationMs < LAUNCH_READY_MS;
   const startedAt = Date.now();
@@ -65,6 +81,7 @@ export async function windowReadable(operation: OperationContext, launched: Laun
       current = await reads.read((timeoutMs) => launched.read(timeoutMs));
       last = current;
       screen = launched.readable(current);
+      if (screen === undefined && launched.attached) return;
     } catch (cause) {
       const answered = cause instanceof EngineError && cause.cause instanceof DriverFailure ? cause.cause : undefined;
       if (current === undefined && answered !== undefined) last = answered;
@@ -88,16 +105,15 @@ export async function windowReadable(operation: OperationContext, launched: Laun
     else if (current !== undefined) listedNone = true;
     // An app that quit (or crashed) on its own never shows a window.
     if (await launched.exited()) {
-      throw new EngineError('ENGINE_FAILURE', `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore)}`, { retryable: false });
+      const quit = launched.attached ? `${app} quit while the session attached to it` : `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore)}`;
+      throw new EngineError('ENGINE_FAILURE', quit, { retryable: false });
     }
     await sleep(Math.min(LAUNCH_POLL_MS, deadline.remaining()), operation.signal);
   }
   // The open's own budget ran out first: that is a timeout, not a window that cannot be read.
-  if (budgetBound) throw new EngineError('OPERATION_TIMEOUT', `${app} launched, but the open ran out of time before its window could be read`, { retryable: false });
-  // A locked screen hides every window from accessibility: neither read tells it from an app with no window, so the OS is asked.
-  if (launched.screenLocked() === true) {
-    throw new EngineError('ENGINE_FAILURE', `${app} launched, but the screen is locked, so no window can be read through accessibility; unlock it and run again`, { retryable: false });
-  }
+  if (budgetBound) throw new EngineError('OPERATION_TIMEOUT', `${app} ${opened}, but the open ran out of time before its window could be read`, { retryable: false });
+  // The surface's read refuses a locked screen, but a read that ran out of time never got that far, so the OS is asked.
+  if (launched.screenLocked() === true) throw lockedScreenError(app);
   if (!sawWindow && listedNone && !launched.foreground) {
     throw new EngineError(
       'ENGINE_FAILURE',
@@ -109,7 +125,7 @@ export async function windowReadable(operation: OperationContext, launched: Laun
   if (!sawWindow && listedNone) {
     throw new EngineError('ENGINE_FAILURE', `${app} launched, but listed no window within ${LAUNCH_READY_MS / 1000} s: it may open none (a menu-bar app) or take longer to show its first window`, { retryable: false });
   }
-  throw new EngineError('ENGINE_FAILURE', `${app} launched, but its window cannot be read through accessibility${timedOut ? ' (a read ran out of time)' : ''}: ${describeLastRead(last, cutOff)}. The window may be off screen`, {
+  throw new EngineError('ENGINE_FAILURE', `${app} ${opened}, but its window cannot be read through accessibility${timedOut ? ' (a read ran out of time)' : ''}: ${describeLastRead(last, cutOff)}. The window may be off screen`, {
     retryable: false,
   });
 }
