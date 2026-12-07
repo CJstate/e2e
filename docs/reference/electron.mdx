@@ -729,8 +729,10 @@ const items = await electron.menu.items();
   character this Mac's keyboard layout has no unshifted key for (the digits
   on AZERTY), a shortcut that needs the Fn key, and one that quits, logs
   out, or force-quits, such as `Meta+Q`.
-- Electron updates `checked` up to a second after a click changed it. Check
-  it with [`expect.poll`](/reference/expect#polling-a-value).
+- `checked` is `true` when the item shows any mark: in an Electron app, a
+  checked checkbox or radio item; in the Window menu macOS adds, also its
+  own marks on windows. Electron updates it up to a second after a click
+  changed it. Check it with [`expect.poll`](/reference/expect#polling-a-value).
 - `click(path)` names the item by its labels from the menu bar down: a
   string matches a label exactly, a `RegExp` is tested against it. It waits
   for the item to be there and enabled, then runs it as choosing it from the

@@ -100,9 +100,10 @@ export interface ElectronMenuItem {
   readonly label: string;
   readonly enabled: boolean;
   /**
-   * The item shows a mark: a checkbox or radio item that is checked. Electron
-   * updates the mark up to a second after a click changed it: poll for it
-   * with `expect.poll`.
+   * The item shows a mark: a checkbox or radio item that is checked, or, in
+   * the Window menu macOS adds, its own mark on a window. Electron updates
+   * the mark up to a second after a click changed it: poll for it with
+   * `expect.poll`.
    */
   readonly checked: boolean;
   /**

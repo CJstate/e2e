@@ -288,7 +288,8 @@ terminal. Grant it in System Settings > Privacy & Security > Accessibility.
   check it with `expect.poll`.
 - On Windows and Linux, trigger a menu item with
   [`electron.evaluate()`](#run-code-in-the-main-process):
-  `Menu.getApplicationMenu()?.getMenuItemById('save')?.click()`.
+  `Menu.getApplicationMenu()?.getMenuItemById('save')?.click()`, with the
+  `id` your app gave the item in its menu template.
 
 ## Handle alert and confirm dialogs
 
