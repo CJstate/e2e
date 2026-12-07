@@ -505,6 +505,8 @@ targets: [
   [`targets`](/reference/test#targets) leaves out its name, is skipped for
   it. A `test.setup` that a selected test depends on must be runnable there,
   or selection fails with `COLLECTION_ERROR`.
+- A target's `tests`, `grep`, and `grepInvert` are available from `e2e`
+  0.27.0.
 - A target's `tests` takes the same globs as the top-level
   [`tests`](#tests) and replaces them for that target, like a Playwright
   project's `testMatch` and `testIgnore`. A test in a file they don't match

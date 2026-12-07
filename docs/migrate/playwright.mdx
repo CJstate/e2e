@@ -49,8 +49,8 @@ A Playwright key such as `testDir`, `baseURL`, `use`, `webServer`, or
 | `globalSetup`, `globalTeardown`, a `webServer` array | [Services](/services) for the dependencies, or a script around the run |
 | `projects` | `targets`, one engine instance each |
 | `testDir`, `testMatch`, `testIgnore` | `tests`, globs from the project root; each `testIgnore` entry becomes an entry with a leading `!`. `tests` takes glob strings only, so rewrite a RegExp `testMatch` or `testIgnore` as globs |
-| `projects[].testMatch`, `testDir`, `testIgnore` | [`tests`](/reference/config#targets) on the target, written the same way |
-| `projects[].grep`, `grepInvert` | [`grep`](/reference/config#targets) and `grepInvert` on the target, matched against the test's title path; a `grep: /@smoke/` that picked tags becomes `--target <name> --tag smoke` |
+| `projects[].testMatch`, `testDir`, `testIgnore` | [`tests`](/reference/config#targets) on the target, written the same way. Available from `e2e` 0.27.0 |
+| `projects[].grep`, `grepInvert` | [`grep`](/reference/config#targets) and `grepInvert` on the target, matched against the test's title path; a `grep: /@smoke/` that picked tags becomes `--target <name> --tag smoke`. Available from `e2e` 0.27.0 |
 | `retries`, `workers`, `timeout` | the same names, with [other defaults](#defaults-that-differ); `workers` is an integer |
 | `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`, `actionTimeout`, `maxDuration`; the `maxDuration` clock starts with the tests, not app startup. `expect` is available from `e2e` 0.27.0; earlier releases take `assertionTimeout` |
 | `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass), available from `e2e` 0.27.0; earlier releases take a top-level `toPass` |

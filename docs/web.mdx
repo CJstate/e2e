@@ -181,7 +181,7 @@ export default {
 Every test runs on every target, with a separate result per target name,
 unless its [`targets`](#scoping-a-test-to-one-size) option names some, or a
 target names its own [`tests`](/reference/config#targets), `grep`, or
-`grepInvert`.
+`grepInvert` (available from `e2e` 0.27.0).
 Every retry starts at the target's size.
 
 - Run one size with `npx e2e run --target phone`. List the test-target
