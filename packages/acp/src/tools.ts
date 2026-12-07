@@ -229,6 +229,6 @@ function plain(output: unknown): ToolResult {
   return { text: typeof output === 'string' ? output : (JSON.stringify(output) ?? '') };
 }
 
-function isStandardSchema(schema: unknown): boolean {
+export function isStandardSchema(schema: unknown): boolean {
   return typeof schema === 'object' && schema !== null && '~standard' in schema;
 }

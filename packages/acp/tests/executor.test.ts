@@ -59,6 +59,11 @@ function context(options: { kind?: 'act' | 'assert'; attempt?: ReturnType<typeof
 
 const pass = { call: 'complete_step', args: { status: 'passed', summary: 'added' } };
 
+/** The step context with the tools its `agent.act` call passed. */
+function withTools(ctx: StepExecutorContext, tools: NonNullable<StepExecutorContext['step']['tools']>, instruction = ctx.step.instruction): StepExecutorContext {
+  return { ...ctx, step: { ...ctx.step, instruction, tools } };
+}
+
 describe('acp', () => {
   it('rejects a config without a command', () => {
     expect(() => acp({} as AcpOptions)).toThrow(/takes \{ command, args \}/);
@@ -562,6 +567,61 @@ describe('acp', () => {
     expect(JSON.stringify(entries.find((entry) => entry['call'] === 'report_finding'))).toContain('{\\"recorded\\":1}');
     // The executor it came from is unchanged.
     expect(executor.name).toBe(extended.name);
+  });
+
+  it("offers a step's agent.act tools and keeps the session while later steps need no tool it does not list", async () => {
+    const seeded: unknown[] = [];
+    const seedCart = defineTool({ description: 'Seeds the cart', inputSchema: z.object({ sku: z.string() }), execute: async (input) => (seeded.push(input), 'seeded') }, { mutates: true });
+    const { executor, log } = scripted([[{ call: 'seedCart', args: { sku: 'SHIRT' } }, pass], [{ call: 'seedCart', args: { sku: 'HAT' } }, pass], [pass]]);
+    expect(executor.tools).toBe(true);
+    const first = context();
+    cleanups.push(first.end);
+    const later = () => context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } }).ctx;
+    await expect(executor.runStep(withTools(first.ctx, { seedCart }))).resolves.toMatchObject({ status: 'passed' });
+    await expect(executor.runStep(withTools(later(), { seedCart }))).resolves.toMatchObject({ status: 'passed' });
+    await expect(executor.runStep(later())).resolves.toMatchObject({ status: 'passed' });
+    expect(seeded).toEqual([{ sku: 'SHIRT' }, { sku: 'HAT' }]);
+    const entries = log();
+    const sessions = entries.filter((entry) => 'session' in entry).map((entry) => (entry['session'] as { tools: string[] }).tools);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toContain('seedCart');
+    expect(String(entries.filter((entry) => 'prompt' in entry)[2]?.['prompt'])).toContain('Not offered in this step: seedCart (seedCart is not available in this step).');
+  });
+
+  it('starts a fresh session for a step with an agent.act tool its session does not list, and keeps listing the tools before it', async () => {
+    const tool = (name: string) => defineTool({ description: name, inputSchema: z.object({}), execute: async () => name }, { mutates: false });
+    const seed = tool('seed');
+    const lookup = tool('lookup');
+    // Keyed by step: each session's agent counts its turns from one.
+    const { executor, log } = scripted({ 'look up the order': [{ call: 'lookup', args: {} }, pass], 'add a todo': [pass] });
+    const first = context();
+    cleanups.push(first.end);
+    const later = () => context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } }).ctx;
+    await executor.runStep(withTools(first.ctx, { seed }));
+    await expect(executor.runStep(withTools(later(), { lookup }, 'look up the order'))).resolves.toMatchObject({ status: 'passed' });
+    await expect(executor.runStep(withTools(later(), { seed }))).resolves.toMatchObject({ status: 'passed' });
+    const entries = log();
+    const sessions = entries.filter((entry) => 'session' in entry).map((entry) => (entry['session'] as { tools: string[] }).tools);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).not.toContain('lookup');
+    expect(sessions[1]).toEqual(expect.arrayContaining(['seed', 'lookup']));
+    expect(JSON.stringify(entries.find((entry) => entry['call'] === 'lookup'))).toContain('lookup');
+    // The fresh session gets the rules again.
+    expect(String(entries.filter((entry) => 'prompt' in entry)[1]?.['prompt'])).toContain('end-to-end testing agent');
+  });
+
+  it('refuses an agent.act tool with no schema an agent can list, and keeps the session open', async () => {
+    const unlisted = defineTool({ description: 'Looks up', inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false });
+    // What AI SDK's jsonSchema() builds: a JSON Schema with no Standard Schema interface.
+    Object.assign(unlisted.tool, { inputSchema: { jsonSchema: { type: 'object', properties: {} } } });
+    const { executor, log } = scripted([[pass], [pass]]);
+    const first = context();
+    cleanups.push(first.end);
+    const later = () => context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } }).ctx;
+    await executor.runStep(first.ctx);
+    await expect(executor.runStep(withTools(later(), { unlisted }))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('options.tools.unlisted') });
+    await expect(executor.runStep(later())).resolves.toMatchObject({ status: 'passed' });
+    expect(log().filter((entry) => 'session' in entry)).toHaveLength(1);
   });
 
   it('answers judgments in a session apart from the steps of the same attempt, with no tools', async () => {

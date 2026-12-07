@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { AgentError, type ExecutorExtension, type JsonValue, type StepExecutor, type StepExecutorContext, type StepVerdict } from 'e2e';
 import { BASE_RULES, redactSecrets, redactStepText, VERDICT_RULES } from 'e2e/agent';
-import { ConfigurationError } from 'e2e/engine';
+import { ConfigurationError, TestError } from 'e2e/engine';
 import { claudeCodeLaunch, codexLaunch, registerSavedCodexLogin } from './presets.ts';
 import { antigravityLaunch, devinLaunch } from './native-presets.ts';
 import { holdSession, type HeldSession } from './held.ts';
 import { agentEnvironment, registerAgentProviderKeys, type AcpSession, type AgentLaunch, type TurnReport } from './session.ts';
-import { activeStep, missingTools, openingScreen, stepTools, verdictOf, type ActiveStep, type ExtraTools, type StepSlot } from './tools.ts';
+import { activeStep, isStandardSchema, missingTools, openingScreen, stepTools, verdictOf, type ActiveStep, type ExtraTools, type StepSlot } from './tools.ts';
 import type { ServedTool } from './mcp.ts';
 import type { AcpAgentOptions, AcpOptions, NativeAcpOptions } from './types.ts';
 import { createAnswer } from './judgment.ts';
@@ -26,8 +26,10 @@ const LAST_TURN_GRACE_MS = 5_000;
 interface Held {
   readonly agent: HeldSession;
   readonly slot: StepSlot;
-  /** The tools the session lists, fixed for the attempt. */
+  /** The tools the session lists, fixed for its life. */
   readonly tools: readonly ServedTool[];
+  /** The tools the session lists beside the action tools: the extension's, and the `agent.act` tools of its steps so far. */
+  readonly offered: ExtraTools;
   /** The turn in flight, settled or not: one the runner gave up on may still be running. */
   turn: Promise<unknown> | undefined;
 }
@@ -105,11 +107,14 @@ function executor(name: string, options: AcpAgentOptions, agent: Agent): StepExe
     name,
     version: '1',
     cache: 'inherit',
+    tools: true,
     async runStep(ctx) {
+      // Before `ready`, which closes a session that does not list the step's tools.
+      checkStepTools(ctx);
       // The login the agent's start wrote is registered by now, before any of the step's text is built.
       const { held, session } = await ready(ctx, agent, memoryKey);
       ctx.signal.throwIfAborted();
-      const active = activeStep(ctx, extra);
+      const active = activeStep(ctx, offeredBy(ctx, extra));
       // With the step's own redactor, and only now: `system` is the config's text, which core never saw, and a key the agent's start or its saved login made known may be in step text core built before it knew the key.
       const rules = held.agent.introduced ? undefined : [
         RULES,
@@ -165,6 +170,11 @@ async function ready(ctx: StepExecutorContext, agent: Agent, memoryKey: string):
   }
   // A tool of the agent's own that ran as that turn stopped closed the session.
   if (held.agent.closed) return ready(ctx, agent, memoryKey);
+  // An agent lists its tools once, when its session starts: a step with an `agent.act` tool the session does not list gets a session that lists it too.
+  if (!lists(held, ctx)) {
+    held.agent.close();
+    return ready(ctx, agent, memoryKey);
+  }
   return { held, session };
 }
 
@@ -174,7 +184,9 @@ function hold(ctx: StepExecutorContext, agent: Agent, memoryKey: string): Held {
   const existing = memory.get(memoryKey) as Held | undefined;
   if (existing !== undefined && !existing.agent.closed) return existing;
   const slot: StepSlot = { active: undefined, halt: () => session.cancel() };
-  const tools = stepTools(slot, ctx, agent.extra);
+  // A session that replaces a closed one keeps listing its tools, so steps that alternate tools do not restart the agent each time.
+  const offered = offeredBy(ctx, existing?.offered ?? agent.extra);
+  const tools = stepTools(slot, ctx, offered);
   const session = holdSession({
     launch: agent.launch,
     registerLogin: agent.registerLogin,
@@ -188,9 +200,28 @@ function hold(ctx: StepExecutorContext, agent: Agent, memoryKey: string): Held {
       session.cancel();
     },
   });
-  const held: Held = { agent: session, slot, tools, turn: undefined };
+  const held: Held = { agent: session, slot, tools, offered, turn: undefined };
   memory.set(memoryKey, held);
   return held;
+}
+
+/** The extension's tools and the step's own `agent.act` tools, which take a name they share, as the built-in agent's do. */
+function offeredBy(ctx: StepExecutorContext, extra: ExtraTools): ExtraTools {
+  return ctx.step.tools === undefined ? extra : { ...extra, ...ctx.step.tools };
+}
+
+/** Whether the session lists each of the step's `agent.act` tools as the step defines it: the same `defineTool` value, since the list shows its description and schema. */
+function lists(held: Held, ctx: StepExecutorContext): boolean {
+  return Object.entries(ctx.step.tools ?? {}).every(([name, tool]) => held.offered[name] === tool);
+}
+
+/** Refuses an `agent.act` tool an MCP server cannot list, as core refuses other invalid `agent.act` tools. */
+function checkStepTools(ctx: StepExecutorContext): void {
+  for (const [name, defined] of Object.entries(ctx.step.tools ?? {})) {
+    if (!isStandardSchema((defined.tool as { inputSchema?: unknown }).inputSchema)) {
+      throw new TestError('INVALID_ARGUMENT', `agent.act options.tools.${name} has no schema an ACP agent can list: give it a Zod inputSchema`);
+    }
+  }
 }
 
 /** The message for one step: the rules on the first, then the step, what already ran, and the screen. */
