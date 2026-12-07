@@ -34,6 +34,9 @@ describe('matchMenuPath', () => {
     const global = /File/g;
     expect(matchMenuPath(BAR, [global, 'Autosave'])).toMatchObject({ kind: 'item' });
     expect(matchMenuPath(BAR, [global, 'Autosave'])).toMatchObject({ kind: 'item' });
+    // A sticky one still matches only at the start of the label.
+    expect(matchMenuPath(BAR, ['File', /ave/y])).toEqual({ kind: 'none', reason: 'the menu has no item "File" > "/ave/y"' });
+    expect(matchMenuPath(BAR, ['File', /Auto/y])).toEqual({ kind: 'item', labels: ['File', 'Autosave'] });
   });
 
   it('says why nothing can be pressed yet: a missing, disabled, or submenu item', () => {

@@ -28,8 +28,8 @@ export type MenuMatch =
 
 function matches(label: string, pattern: string | RegExp): boolean {
   if (typeof pattern === 'string') return label === pattern;
-  // A global or sticky RegExp keeps `lastIndex` between tests: a copy of its own matches from the start every time.
-  return new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, '')).test(label);
+  // A global or sticky RegExp keeps `lastIndex` between tests: a copy, with every flag, starts from 0 every time.
+  return new RegExp(pattern).test(label);
 }
 
 function quoted(path: readonly string[]): string {
