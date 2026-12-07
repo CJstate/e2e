@@ -101,8 +101,8 @@ test('signs in', async ({ app, screen }) => {
   hands it to the app under test through the accessibility API; no helper
   process sees it. A secure field reports no value, and screenshots paint over its
   bounds; when a secure field has no bounds, the screenshot is withheld.
-- The web content of Electron apps and Chromium browsers reads through the
-  accessibility tree, which the engine asks Chromium to build (see
+- On macOS, the web content of Electron apps and Chromium browsers reads
+  through the accessibility tree, which the engine asks Chromium to build (see
   [Web content](https://e2e.com/docs/reference/desktop#web-content)). Not supported yet: the menu bar, and other web
   views, such as Safari and WebKit views.
 - One worker per target: its workers would share one screen. Two desktop
