@@ -96,9 +96,10 @@ export async function windowReadable(operation: OperationContext, launched: Laun
     }
     // A screen with no window is the app's status items alone: all there is to wait for in an app with no Dock icon.
     if (screen !== undefined && screen.windowId === undefined) {
-      if (!launched.inDock()) return;
-      sawStatusItems = true;
-      listedNone = true;
+      // A read of them cut short may have left out every one: no screen to open on yet.
+      if (!launched.inDock() && screen.cutShort) itemsUnread = true;
+      else if (!launched.inDock()) return;
+      else sawStatusItems = listedNone = true;
     } else if (screen !== undefined) {
       // A window whose root the app did not answer for is there but not readable yet, which is what this wait is for.
       if (!screen.rootUnread) return;

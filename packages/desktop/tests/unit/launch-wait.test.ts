@@ -219,6 +219,13 @@ describe('windowReadable', () => {
     expect(outcome).toMatchObject({ code: 'ENGINE_FAILURE', message: 'SpikeForm launched and listed no window, and did not answer for its status items in the menu bar within 10 s' });
   });
 
+  it('waits past status items read only in part, which may leave out every one', async () => {
+    const partial = statusItems();
+    const { app, starts } = fakeApp([{ durationMs: 130, answer: { ...partial, screen: { ...partial.screen!, cutShort: true, truncated: true } } }, { durationMs: 130, answer: statusItems() }], { inDock: false });
+    await expect(waitFor(app)).resolves.toBe('opened');
+    expect(starts).toHaveLength(2);
+  });
+
   it('still says a background app opened no window when its reads list none', async () => {
     const { app } = fakeApp([{ durationMs: 130, answer: listedNone() }]);
     const outcome = await waitFor(app);

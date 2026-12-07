@@ -438,7 +438,7 @@ impl Walk {
         self.drawn.get_or_insert_with(|| windows::drawn_over_title_bar(pid, window)).clone()
     }
 
-    fn expired(&self) -> bool {
+    pub(crate) fn expired(&self) -> bool {
         Instant::now() >= self.deadline
     }
 

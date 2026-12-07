@@ -21,7 +21,8 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
         Ok(_) => return Ok(None),
     };
     let items = match children(&bar) {
-        Ok(items) if items.is_empty() => return Ok(None),
+        // A list that could not be read is an empty one here, which a lost permission also gives.
+        Ok(items) if items.is_empty() => return still_trusted("the status items").map(|()| None),
         Ok(items) => items,
         Err(error) => return answered(error).map(|()| None),
     };
@@ -31,6 +32,11 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
     let mut walk = Walk::begin(&request, Home::StatusItems);
     let mut nodes = Vec::new();
     for item in &items {
+        // Each read of an item waits on the app: past the deadline the rest are left unread, and the read says so.
+        if walk.expired() {
+            walk.lose();
+            break;
+        }
         let open = match item_menu(item, menus_open) {
             Ok(Some((menu, false))) => {
                 // A closed menu still lists every item it has, none of them on screen.
@@ -82,9 +88,17 @@ fn item_menu(item: &Element, menus_open: bool) -> Result<Option<(Element, bool)>
     Ok(Some((menu, open)))
 }
 
-/// The menu a status item has, open or closed.
+/// The menu a status item has, open or closed. A stall fails as the AX error.
 pub fn menu(item: &Element) -> Result<Option<Element>, AXError> {
-    Ok(children(item)?.into_iter().find(|child| child.text("AXRole").as_deref() == Some("AXMenu")))
+    for child in children(item)? {
+        match child.attribute("AXRole") {
+            Ok(role) if role.text() == Some("AXMenu") => return Ok(Some(child)),
+            // A child that did not say what it is may be the menu.
+            Err(error @ ax::AX_CANNOT_COMPLETE) => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(None)
 }
 
 /// Whether a status item's menu is on screen. The item always lists its menu, with every item in it: only one on
