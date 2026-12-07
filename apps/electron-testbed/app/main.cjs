@@ -37,7 +37,7 @@ function openSettings() {
   createWindow('settings.html', { width: 420, height: 360, title: 'Settings' });
 }
 
-/** The app's menu: the standard ones, and a Testbed menu with an accelerator, a disabled item, a checkbox, and a submenu. */
+/** The app's menu: the standard ones, and a Testbed menu with an accelerator, a disabled item, a hidden one, a checkbox, and a submenu. */
 function buildMenu() {
   return Menu.buildFromTemplate([
     { role: 'appMenu' },
@@ -50,6 +50,7 @@ function buildMenu() {
         { label: 'Count', accelerator: 'CmdOrCtrl+Shift+K', click: () => (state.menuCounts += 1) },
         { label: 'Open Settings…', click: openSettings },
         { label: 'Unavailable', enabled: false },
+        { label: 'Hidden', visible: false, click: () => (state.menuCounts += 100) },
         { type: 'separator' },
         { label: 'Remember Me', type: 'checkbox', checked: false },
         { label: 'Advanced', submenu: [{ label: 'Count Twice', accelerator: 'Alt+CmdOrCtrl+K', click: () => (state.menuCounts += 2) }] },
