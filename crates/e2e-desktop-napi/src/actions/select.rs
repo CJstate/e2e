@@ -291,8 +291,12 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         })?;
         if until(deadline, || value_text(element).as_deref() == Some(label)) {
             // Chromium keeps a `<select>`'s menu open after the press that chose, and says so in `AXExpanded`: it is
-            // closed, and the choice stays.
-            if element.attribute("AXExpanded").is_ok_and(|expanded| expanded.boolean() == Some(true)) && !close_menu(entry.pid, &menu) {
+            // closed, and the choice stays. A read the app did not answer in time is no proof it closed.
+            let expanded = match element.attribute("AXExpanded") {
+                Ok(expanded) => expanded.boolean() == Some(true),
+                Err(error) => error == ax::AX_CANNOT_COMPLETE,
+            };
+            if expanded && !close_menu(entry.pid, &menu) {
                 return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list's menu stayed open after \"{label}\" was chosen"))
                     .with_details(serde_json::json!({ "menu": "open" })));
             }
