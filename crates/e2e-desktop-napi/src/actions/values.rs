@@ -248,6 +248,11 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
         let steps = names.iter().any(|name| name == "AXIncrement" || name == "AXDecrement");
         let current = if steps { shown_number(element.attribute("AXValue"), "set value")? } else { None };
         if let (Some(first), Ok(target)) = (current, finite(text)) {
+            // Chromium keeps a range input's value and bounds as 32-bit floats: a step of 0.1 reaches `0.3` as
+            // 0.30000001192092896, further from the 64-bit 0.3 than the rounding a sum of steps is allowed, and `min="0.1"`
+            // reads above the 64-bit 0.1. A whole number is left as it is: one past 2^24 has no exact 32-bit form, and
+            // rounding it would take a neighbour for it.
+            let target = if entry.web_content && target.fract() != 0.0 { f64::from(target as f32) } else { target };
             // A value outside the range the stepper reports is one no step reaches: refused before any press.
             let bound = |name: &str| match element.attribute(name) {
                 Ok(Value::Number(number)) => Some(number),
@@ -260,9 +265,6 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
                 Ok(Value::Number(number)) => Some(number),
                 _ => None,
             };
-            // Chromium keeps a range input's value as a 32-bit float: a step of 0.1 reaches `0.3` as 0.30000001192092896,
-            // further from the 64-bit 0.3 than the rounding a sum of steps is allowed.
-            let target = if entry.web_content { f64::from(target as f32) } else { target };
             // The number read above, not a second read, which a stall would turn into no number and a fill that stops
             // short without a step.
             let mut shown = Some(first);

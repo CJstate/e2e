@@ -37,6 +37,9 @@ test.describe('web content in Chrome', () => {
     await expect(screen.getByRole('slider', 'Volume')).toHaveValue('11');
     // A step of 0.1 reaches 0.3 as the 32-bit float 0.30000001192092896.
     await screen.getByRole('slider', 'Balance').fill('0.3');
+    // Its bounds too: `min="0.1"` reads as 0.10000000149011612, above the 64-bit 0.1.
+    await screen.getByRole('slider', 'Tint').fill('0.7');
+    await screen.getByRole('slider', 'Tint').fill('0.1');
   });
 
   test('finds an HTML id the browser toolbar also uses', async ({ app, screen }) => {
