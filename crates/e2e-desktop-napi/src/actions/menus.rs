@@ -1,7 +1,7 @@
 //! What a click does to the menus on screen, and the waits for it: a menu a press opened, a pick from a status
 //! item's menu, and the status item's own toggle.
 
-use super::{MENU_SHOW_WAIT, perform, select, unread, until};
+use super::{MENU_SHOW_WAIT, go, perform, select, unread, until};
 use crate::ax::Element;
 use crate::failure::{Failure, Outcome, codes};
 use crate::status_items;
@@ -36,6 +36,8 @@ pub(super) fn click_status_item(item: &Element, pid: i32, deadline: Instant) -> 
         until(deadline.min(Instant::now() + MENU_SHOW_WAIT), || matches!(status_items::showing(&menu), Ok(true)));
         return Ok(());
     }
+    // The reads above wait on the app: an action that ran out of time or was cancelled meanwhile sends nothing.
+    go("click")?;
     if select::close_menu(pid, &menu) {
         return Ok(());
     }
