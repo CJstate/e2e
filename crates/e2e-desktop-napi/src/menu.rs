@@ -3,7 +3,7 @@
 //! its main menu whether or not the menu is open, and presses one the same way,
 //! so nothing opens on screen and the app may stay in the background.
 
-use crate::actions::{go, guarded, unread};
+use crate::actions::{guarded, perform, unread};
 use crate::ax::{self, Element, Value};
 use crate::failure::{Failure, Outcome, codes};
 use serde::Serialize;
@@ -249,12 +249,9 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
             current = element;
             in_menu_bar = false;
         }
-        go("press the menu item")?;
-        current.perform("AXPress").map_err(|error| match error {
-            // The press may have run before the app stopped answering.
-            ax::AX_CANNOT_COMPLETE => Failure::unconfirmed(codes::APP_UNRESPONSIVE, "press the menu item: the app did not answer in time"),
-            error => unread(error, "press the menu item"),
-        })
+        // An error answer cannot show the item did not run (it may have rebuilt the menu as it ran): `perform` reads
+        // the item again to tell, and reports an unclear answer as delivered, so the caller does not press it twice.
+        perform(&current, "AXPress", "press the menu item")
     })
 }
 

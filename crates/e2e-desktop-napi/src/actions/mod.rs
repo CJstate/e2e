@@ -211,7 +211,7 @@ fn gone_wait_end(now: Instant, deadline: Option<Instant>) -> Instant {
 
 /// Performs an AX action. Once the action is sent, an error answer cannot show that nothing happened, so the element is
 /// read again to tell (`answered`).
-fn perform(element: &Element, action: &str, what: &str) -> Outcome<()> {
+pub(crate) fn perform(element: &Element, action: &str, what: &str) -> Outcome<()> {
     go(what)?;
     element.set_timeout(BLOCKING_ACTION_SECONDS);
     let result = element.perform(action);
