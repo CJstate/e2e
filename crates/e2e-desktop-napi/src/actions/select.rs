@@ -116,17 +116,22 @@ fn option_label(item: &Element) -> Result<Option<String>, AXError> {
 }
 
 /// A pop-up button's options: its menu's items, and the items of each group in it, where Chromium puts the options of a
-/// web page's `<optgroup>`.
-fn options(menu: &Element) -> Outcome<Vec<Element>> {
+/// web page's `<optgroup>`. Also whether an item did not answer in time whether it is a group: the options in it are
+/// unread, which is no proof the option asked for is missing.
+fn options(menu: &Element) -> Outcome<(Vec<Element>, bool)> {
     let mut items = Vec::new();
+    let mut stalled = false;
     for item in all(menu, "AXChildren", "read the list's options")? {
-        if item.attribute("AXRole").is_ok_and(|role| role.text() == Some("AXGroup")) {
-            items.extend(all(&item, "AXChildren", "read the list's options")?);
-        } else {
-            items.push(item);
+        match item.attribute("AXRole") {
+            Ok(role) if role.text() == Some("AXGroup") => items.extend(all(&item, "AXChildren", "read the list's options")?),
+            Err(ax::AX_CANNOT_COMPLETE) => {
+                stalled = true;
+                items.push(item);
+            }
+            _ => items.push(item),
         }
     }
-    Ok(items)
+    Ok((items, stalled))
 }
 
 /// The pop-up button's menu, if it is already open.
@@ -259,11 +264,12 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         // Until the item is pressed nothing is chosen: a failure closes the menu again, and says when it stayed open,
         // since an open menu covers the window for the next action.
         let unchosen = |failure: Failure| unclosed(failure, close_menu(entry.pid, &menu));
-        let items = options(&menu).map_err(unchosen)?;
+        let (items, unread_group) = options(&menu).map_err(unchosen)?;
         // A title the app did not answer in time may be the option asked for: that is no proof it is missing.
         let (found, stalled) =
             scan(items, "read the list's options", usize::MAX, |candidate| option_label(candidate).map(|text| text.as_deref() == Some(label)))
                 .map_err(unchosen)?;
+        let stalled = stalled || unread_group;
         if found.is_empty() {
             return Err(unchosen(if stalled {
                 unread(ax::AX_CANNOT_COMPLETE, "read the list's options")
