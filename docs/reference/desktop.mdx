@@ -547,9 +547,10 @@ more than the accessibility tree.
   Chromium says it takes a click.
 - `getByTestId` finds an element's HTML `id`. Chromium doesn't expose
   `data-testid`.
-- A `<select>` is a `combobox`, and `selectOption` chooses by option text,
-  also inside an `<optgroup>`. A number input is a `spinbutton`: use
-  `fill()`.
+- A drop-down `<select>` is a `combobox`, and `selectOption` chooses by
+  option text, also inside an `<optgroup>`. A `<select multiple>`, or one
+  with a `size`, is a `list`, which `selectOption` doesn't support yet. A
+  number input is a `spinbutton`: use `fill()`.
 - Password fields are painted black in screenshots, also in a closed shadow
   root or a frame. A password field the page hides from accessibility, for
   example under `aria-hidden`, isn't in the tree and isn't masked; the
