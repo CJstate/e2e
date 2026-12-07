@@ -2,8 +2,8 @@
 
 How to decide on a review finding, whoever posted it. Bots come and go and
 change behavior; this file names none of them. Learn who is reviewing a PR
-from `pr-status.ts` (thread and comment authors, check names), not from a
-list.
+from the PR itself (thread and comment authors, `gh pr checks` names), not
+from a list.
 
 ## Every finding
 
@@ -41,7 +41,7 @@ Reply with the one fact or boundary, then resolve. Common shapes:
   20-item review dump into an open PR: late drive-by edits break working
   code and restart CI and bots. Separate clear in-scope blockers (fix those)
   from everything else (list as follow-ups, leave direction calls unresolved
-  as `escalated` for the PR owner to decide, and never resolve a human's
+  as escalated for the PR owner to decide, and never resolve a human's
   design thread unilaterally).
 - **Pre-existing.** `git blame` or `git log -L` shows the flagged lines
   predate the branch. Even if real and reproducible, do not pull it into
@@ -74,8 +74,7 @@ thread unresolved, and name it in the handoff.
 
 ## Stop the loop
 
-Check `postOpenPushes` from `pr-status.ts`. After **2 fix-push rounds on a
-PR**, do not push again for non-blockers (wording tweaks, optional nits,
+After **2 fix pushes on a PR**, do not push again for non-blockers (wording tweaks, optional nits,
 speculative hardening, or narrower edge cases on a heuristic or doc block).
 Reply that the remaining non-blocking items are out of scope for this PR,
 resolve the bot threads, leave human design threads and escalated ones

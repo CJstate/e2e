@@ -83,10 +83,6 @@ jobs:
       - uses: ./.github/actions/mcp-publisher
       - name: MCP Registry accepts the entry
         run: '"$RUNNER_TEMP/mcp-publisher" validate packages/e2e/server.json'
-      - name: Agent skill scripts
-        run: |
-          pnpm exec tsc -p .dev/skills/babysit/scripts
-          node --test .dev/skills/babysit/scripts/pr-status.test.ts
 
   # The built CLI on the playground app. The suite runs on one worker, about
   # three minutes of it, so it is cut into parts that run side by side. On a
