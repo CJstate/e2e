@@ -632,10 +632,40 @@ describe('acp', () => {
     const first = context();
     cleanups.push(first.end);
     const later = () => context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } }).ctx;
+    // An MCP server lists only an object's schema.
+    const scalar = defineTool({ description: 'Looks up', inputSchema: z.string(), execute: async () => 'found' }, { mutates: false });
     await executor.runStep(first.ctx);
     await expect(executor.runStep(withTools(later(), { unlisted }))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('options.tools.unlisted') });
+    await expect(executor.runStep(withTools(later(), { scalar }))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('describes "string", not an object') });
     await expect(executor.runStep(later())).resolves.toMatchObject({ status: 'passed' });
     expect(log().filter((entry) => 'session' in entry)).toHaveLength(1);
+  });
+
+  it('refuses an extension tool whose schema is not an object', async () => {
+    const scalar = defineTool({ description: 'Looks up', inputSchema: z.string(), execute: async () => 'found' }, { mutates: false });
+    const { executor } = scripted([[pass]]);
+    const step = context();
+    cleanups.push(step.end);
+    await expect(executor.extend!({ tools: { scalar } }).runStep(step.ctx)).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('scalar') });
+  });
+
+  it("masks a registered value in the descriptions of an agent.act tool's schema it lists, and leaves its data as written", async () => {
+    // Made for this run, so no variable of the shell that runs the test can already hold it.
+    const key = `sk-schema-${randomUUID()}`;
+    registerProviderKey('extension.schema-key', key);
+    const inputSchema = z.object({ sku: z.string().describe(`Like ${key}`).meta({ title: `SKU ${key}`, examples: [key] }) });
+    const seed = defineTool({ description: 'Seeds', inputSchema, execute: async () => 'seeded' }, { mutates: false });
+    const { executor, log } = scripted([[{ call: 'seed', args: { sku: 'HAT' } }, pass]]);
+    const step = context();
+    cleanups.push(step.end);
+    await expect(executor.runStep(withTools(step.ctx, { seed }))).resolves.toMatchObject({ status: 'passed' });
+    const entries = log();
+    const session = entries.find((entry) => 'session' in entry)?.['session'] as { schemas: Record<string, { properties: Record<string, Record<string, unknown>> }> };
+    const sku = session.schemas['seed']?.properties['sku'];
+    expect(sku?.['description']).toMatch(/^Like <secret:[^>]+>$/);
+    expect(sku?.['title']).toMatch(/^SKU <secret:[^>]+>$/);
+    expect(sku?.['examples']).toEqual([key]);
+    expect(JSON.stringify(entries.find((entry) => entry['call'] === 'seed'))).toContain('seeded');
   });
 
   it('answers judgments in a session apart from the steps of the same attempt, with no tools', async () => {

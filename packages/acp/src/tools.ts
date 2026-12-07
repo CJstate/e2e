@@ -11,7 +11,8 @@
 import type { ExecutorExtension, StepExecutorContext, StepVerdict } from 'e2e';
 import { createGrammarTools, createProjectTools, createVerdictTool, isRuntimeHardStop, redactSecrets, redactStepText, type ScreenOutput, type VerdictTool } from 'e2e/agent';
 import { ConfigurationError } from 'e2e/engine';
-import type { z } from 'zod';
+import type { StandardSchemaWithJSON } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import type { ServedTool, ToolResult } from './mcp.ts';
 import { encodeImage, message } from './turns.ts';
 
@@ -149,7 +150,7 @@ export function stepTools(slot: StepSlot, first: StepExecutorContext, extra: Ext
       // Only text is masked. The AI SDK also takes a function of the call here, which no list can show: it goes on as it did before.
       return typeof described === 'string' ? redactStepText(first, described) : described;
     },
-    inputSchema: tool.inputSchema as z.ZodObject,
+    inputSchema: listedSchema(tool.inputSchema, (text) => redactStepText(first, text)),
     readOnly,
     openWorld: true,
     run: (args) =>
@@ -175,8 +176,9 @@ export function stepTools(slot: StepSlot, first: StepExecutorContext, extra: Ext
     if (name in actions || name === 'complete_step') {
       throw new ConfigurationError('INVALID_CONFIG', `the ${name} tool name is reserved for the agent's own tools: an extension cannot take it`);
     }
-    if (!isStandardSchema(tool.inputSchema)) {
-      throw new ConfigurationError('INVALID_CONFIG', `the ${name} tool has no schema an MCP server can list: give it a Zod inputSchema`);
+    const unlisted = unlistable(tool.inputSchema);
+    if (unlisted !== undefined) {
+      throw new ConfigurationError('INVALID_CONFIG', `the ${name} tool has no schema an MCP server can list (${unlisted}): give it a z.object() inputSchema`);
     }
     tools.push(serve(name, tool, !defined.annotations.mutates, async (active, args) => plain(await run(active.tools, name, args))));
   }
@@ -186,7 +188,7 @@ export function stepTools(slot: StepSlot, first: StepExecutorContext, extra: Ext
     get description() {
       return redactStepText(first, conclusion.description ?? 'complete_step');
     },
-    inputSchema: conclusion.inputSchema as z.ZodObject,
+    inputSchema: listedSchema(conclusion.inputSchema, (text) => redactStepText(first, text)),
     readOnly: true,
     openWorld: false,
     run: (args) =>
@@ -229,6 +231,73 @@ function plain(output: unknown): ToolResult {
   return { text: typeof output === 'string' ? output : (JSON.stringify(output) ?? '') };
 }
 
-export function isStandardSchema(schema: unknown): boolean {
-  return typeof schema === 'object' && schema !== null && '~standard' in schema;
+/** Why an MCP server cannot list `schema` as a tool's input: it lists an object's JSON Schema. Undefined when it can. */
+export function unlistable(schema: unknown): string | undefined {
+  try {
+    inputJsonSchema(schema);
+    return undefined;
+  } catch (error) {
+    return message(error);
+  }
+}
+
+/**
+ * `schema` as the tool list shows it: validated by its own code, with the
+ * `description`, `title` and `$comment` of its JSON Schema masked with what
+ * the run knows each time the agent lists its tools, as the built-in agent
+ * masks them in a model request.
+ */
+function listedSchema(schema: unknown, redact: (text: string) => string): StandardSchemaWithJSON<Record<string, unknown>> {
+  const standard = (schema as StandardSchemaWithJSON<Record<string, unknown>>)['~standard'];
+  let json: Record<string, unknown> | undefined;
+  const listed = () => maskSchema((json ??= inputJsonSchema(schema)), redact) as Record<string, unknown>;
+  return { '~standard': { version: 1, vendor: standard.vendor, validate: (value) => standard.validate(value), jsonSchema: { input: listed, output: listed } } };
+}
+
+/** The JSON Schema an MCP server lists for `schema`, by the MCP SDK's rules: an object, or a root with no type, which it lists as one. */
+function inputJsonSchema(schema: unknown): Record<string, unknown> {
+  if (typeof schema !== 'object' || schema === null || !('~standard' in schema)) throw new Error('it is not a Standard Schema');
+  const standard = (schema as StandardSchemaWithJSON)['~standard'];
+  let json: Record<string, unknown>;
+  if (typeof standard.jsonSchema?.input === 'function') {
+    json = standard.jsonSchema.input({ target: 'draft-2020-12' });
+  } else if ('_zod' in schema) {
+    // Zod before 4.2 has no Standard JSON Schema: the MCP SDK converts it with Zod itself.
+    json = z.toJSONSchema(schema as z.ZodType, { target: 'draft-2020-12', io: 'input' });
+  } else {
+    throw new Error(`a ${standard.vendor} schema has no JSON Schema`);
+  }
+  if (json.type !== undefined && json.type !== 'object') throw new Error(`it describes ${JSON.stringify(json.type)}, not an object`);
+  return json;
+}
+
+/** The JSON Schema keywords whose value is one schema or a list of schemas. */
+const SCHEMA_APPLICATORS: ReadonlySet<string> = new Set([
+  'additionalItems', 'additionalProperties', 'allOf', 'anyOf', 'contains', 'contentSchema', 'else', 'if', 'items',
+  'not', 'oneOf', 'prefixItems', 'propertyNames', 'then', 'unevaluatedItems', 'unevaluatedProperties',
+]);
+
+/** The JSON Schema keywords whose value maps the author's names to schemas. */
+const SCHEMA_NAME_MAPS: ReadonlySet<string> = new Set(['$defs', 'definitions', 'dependencies', 'dependentSchemas', 'patternProperties', 'properties']);
+
+/**
+ * A JSON Schema with its `description`, `title` and `$comment` masked
+ * wherever it holds a schema. Data (a default, an allowed value, an example)
+ * goes out as written, as the built-in agent's masking leaves it: this is
+ * that walk over the plain data a converter returns, since `e2e/agent` does
+ * not export it to the `e2e` versions this package supports.
+ */
+function maskSchema(node: unknown, redact: (text: string) => string): unknown {
+  if (Array.isArray(node)) return node.map((item) => maskSchema(item, redact));
+  if (typeof node !== 'object' || node === null) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => {
+      if (key === 'description' || key === 'title' || key === '$comment') return [key, typeof value === 'string' ? redact(value) : value];
+      if (SCHEMA_APPLICATORS.has(key)) return [key, maskSchema(value, redact)];
+      if (SCHEMA_NAME_MAPS.has(key) && typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        return [key, Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, maskSchema(schema, redact)]))];
+      }
+      return [key, value];
+    }),
+  );
 }

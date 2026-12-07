@@ -6,7 +6,7 @@ import { claudeCodeLaunch, codexLaunch, registerSavedCodexLogin } from './preset
 import { antigravityLaunch, devinLaunch } from './native-presets.ts';
 import { holdSession, type HeldSession } from './held.ts';
 import { agentEnvironment, registerAgentProviderKeys, type AcpSession, type AgentLaunch, type TurnReport } from './session.ts';
-import { activeStep, isStandardSchema, missingTools, openingScreen, stepTools, verdictOf, type ActiveStep, type ExtraTools, type StepSlot } from './tools.ts';
+import { activeStep, missingTools, openingScreen, stepTools, unlistable, verdictOf, type ActiveStep, type ExtraTools, type StepSlot } from './tools.ts';
 import type { ServedTool } from './mcp.ts';
 import type { AcpAgentOptions, AcpOptions, NativeAcpOptions } from './types.ts';
 import { createAnswer } from './judgment.ts';
@@ -223,8 +223,9 @@ function lists(held: Held, offered: ExtraTools): boolean {
 /** Refuses an `agent.act` tool an MCP server cannot list, as core refuses other invalid `agent.act` tools. */
 function checkStepTools(ctx: StepExecutorContext): void {
   for (const [name, defined] of Object.entries(ctx.step.tools ?? {})) {
-    if (!isStandardSchema((defined.tool as { inputSchema?: unknown }).inputSchema)) {
-      throw new TestError('INVALID_ARGUMENT', `agent.act options.tools.${name} has no schema an ACP agent can list: give it a Zod inputSchema`);
+    const unlisted = unlistable((defined.tool as { inputSchema?: unknown }).inputSchema);
+    if (unlisted !== undefined) {
+      throw new TestError('INVALID_ARGUMENT', `agent.act options.tools.${name} has no schema an ACP agent can list (${unlisted}): give it a z.object() inputSchema`);
     }
   }
 }

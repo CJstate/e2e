@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import type { McpServerStdio } from '@agentclientprotocol/sdk/unstable';
 import type { StdioServerTransport as StdioTransport } from '@modelcontextprotocol/server/stdio';
-import type { z } from 'zod';
+import type { StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 
 const STDIO_PROTOCOL = 'e2e-mcp-stdio';
 
@@ -30,7 +30,7 @@ export interface ToolResult {
 export interface ServedTool {
   readonly name: string;
   readonly description: string;
-  readonly inputSchema: z.ZodObject;
+  readonly inputSchema: StandardSchemaWithJSON<Record<string, unknown>>;
   readonly readOnly: boolean;
   /** Whether the tool reaches the app (or, for a project tool, anything the project's code reaches) and returns what it finds. */
   readonly openWorld: boolean;

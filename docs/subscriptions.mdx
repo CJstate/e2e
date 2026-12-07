@@ -527,7 +527,7 @@ does.
   - An agents entry with an `executor` takes no `tools`, so the agent gets no
     project tools from `defineTool`. From `@e2e-dev/acp` 0.1.6 with `e2e`
     0.27.0, pass them to [`agent.act`](/tools#pass-a-tool-to-one-call)
-    instead, each with a Zod `inputSchema`.
+    instead, each with a `z.object()` `inputSchema`.
   </Accordion>
 </AccordionGroup>
 
