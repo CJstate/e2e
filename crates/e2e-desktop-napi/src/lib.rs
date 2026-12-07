@@ -20,6 +20,7 @@ mod input;
 mod launch;
 #[cfg(target_os = "macos")]
 mod layout;
+#[cfg(target_os = "macos")]
 mod menu;
 mod refs;
 mod roles;
@@ -390,7 +391,10 @@ pub async fn pointer(x: f64, y: f64, kind: String, input_id: Option<u32>, timeou
 #[napi(ts_return_type = "Promise<Envelope<readonly RawMenuItem[]>>")]
 pub async fn menu_bar(pid: i32, timeout_ms: f64) -> Value {
     let deadline = deadline(timeout_ms);
-    blocking(move || data(menu::read(pid, deadline)?)).await
+    #[cfg(target_os = "macos")]
+    return blocking(move || data(menu::read(pid, deadline)?)).await;
+    #[cfg(windows)]
+    return no_menu_bar(pid, deadline);
 }
 
 #[napi(object)]
@@ -406,7 +410,10 @@ pub struct MenuLevelOptions {
 #[napi(ts_return_type = "Promise<Envelope<readonly RawMenuLevelItem[]>>")]
 pub async fn menu_level(options: MenuLevelOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
-    blocking(move || data(menu::level(options.pid, &options.path, deadline)?)).await
+    #[cfg(target_os = "macos")]
+    return blocking(move || data(menu::level(options.pid, &options.path, deadline)?)).await;
+    #[cfg(windows)]
+    return no_menu_bar(options.pid, deadline);
 }
 
 #[napi(object)]
@@ -425,11 +432,20 @@ pub struct MenuClickOptions {
 #[napi(ts_return_type = "Promise<Envelope<unknown>>")]
 pub async fn menu_click(options: MenuClickOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
-    blocking(move || {
+    #[cfg(target_os = "macos")]
+    return blocking(move || {
         menu::click(options.pid, &options.path, &options.titles, options.input_id, deadline)?;
         Ok(serde_json::json!({}))
     })
-    .await
+    .await;
+    #[cfg(windows)]
+    return no_menu_bar(options.pid, deadline);
+}
+
+/// A Windows app has no menu bar of the system's: each window draws its own menu, if any.
+#[cfg(windows)]
+fn no_menu_bar(_pid: i32, _deadline: Instant) -> Value {
+    envelope(Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "the menu bar is read and clicked on macOS only")))
 }
 
 #[napi(object)]
