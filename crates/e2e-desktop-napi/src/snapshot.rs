@@ -5,6 +5,7 @@
 use crate::ax::{self, Element, Value};
 use crate::failure::{Failure, Outcome, codes};
 use crate::refs::{self, Entry};
+use crate::renderer::{self, Readiness};
 use crate::roles;
 use crate::windows::{self, Rect};
 use serde::Serialize;
@@ -20,8 +21,12 @@ const MAX_NODES: usize = 8_000;
 /// all, so a long list costs only what the node budget already bounds, and a window cut short is one too large to read.
 pub(crate) const MAX_CHILDREN: usize = MAX_NODES;
 
+/// The most levels a read goes down, wrappers of a page included: `max_depth` does not count those, and this bounds
+/// the walk's recursion on a page nested past any reason.
+const MAX_TREE_DEPTH: usize = 256;
+
 /// Every attribute one request reads of a node.
-const ATTRIBUTES: [&str; 19] = [
+const ATTRIBUTES: [&str; 20] = [
     "AXRole",
     "AXSubrole",
     "AXTitle",
@@ -41,6 +46,8 @@ const ATTRIBUTES: [&str; 19] = [
     "AXHorizontalScrollBar",
     "AXHeadingLevel",
     "AXDisclosing",
+    // A web page's element `id`, which Chromium and WebKit report.
+    "AXDOMIdentifier",
 ];
 
 #[derive(Serialize)]
@@ -137,6 +144,8 @@ struct Walk {
     /// The app did not answer which element holds its focus in time: no node reads as focused, and the read is
     /// incomplete, never filled in from each element's own `AXFocused` (a table's cells report the table's focus).
     focus_unknown: bool,
+    /// Until when a page with nothing in it is one Chromium is still building (`renderer`), a hole in the read.
+    building_until: Option<Instant>,
     /// The window's own title-bar buttons, as it names them (`AXCloseButton`, ...); `None` when it names none.
     chrome: Option<Vec<Element>>,
     /// The band of the screen, top to bottom, the window's title-bar buttons sit in; `None` when it names none.
@@ -193,6 +202,8 @@ struct Read {
     /// A horizontal scroll bar, listed as an attribute.
     horizontal_bar: bool,
     heading_level: Option<u32>,
+    /// A web page's element `id`.
+    dom_identifier: Option<String>,
 }
 
 fn read(element: &Element) -> Result<Read, ax::AXError> {
@@ -220,6 +231,7 @@ fn read(element: &Element) -> Result<Read, ax::AXError> {
     let vertical_bar = matches!(take(15), Some(Value::Element(_)));
     let horizontal_bar = matches!(take(16), Some(Value::Element(_)));
     let heading_level = level_of(take(17));
+    let dom_identifier = label(take(19).and_then(|value| value.text().map(str::to_owned)));
     let role = roles::role(&ax_role, subrole.as_deref());
     Ok(Read {
         role,
@@ -241,6 +253,7 @@ fn read(element: &Element) -> Result<Read, ax::AXError> {
         vertical_bar,
         horizontal_bar,
         heading_level,
+        dom_identifier,
     })
 }
 
@@ -453,8 +466,9 @@ impl Walk {
         })
     }
 
-    /// The actions a control takes, in the raw vocabulary, and the axes it scrolls along when it takes `Scroll`.
-    fn actions(&mut self, element: &Element, read: &Read) -> (Vec<&'static str>, Vec<&'static str>) {
+    /// The actions a control takes, in the raw vocabulary, and the axes it scrolls along when it takes `Scroll`. `web`
+    /// says the node is in a web page.
+    fn actions(&mut self, element: &Element, read: &Read, web: bool) -> (Vec<&'static str>, Vec<&'static str>) {
         let mut out = Vec::new();
         let role = read.role;
         let names = if roles::inert(role) {
@@ -468,7 +482,11 @@ impl Walk {
             })
         };
         let has = |name: &str| names.iter().any(|candidate| candidate == name);
-        if has("AXPress")
+        // Chromium offers AXShowMenu and AXScrollToVisible on every element of a page, and AXPress on every element inside
+        // one with a click handler, which passes the click on: an unnamed generic element (a `<div>`) that offers them is
+        // a wrapper of controls, not one.
+        let wrapper = web && role == "group" && unnamed(read);
+        if (has("AXPress") && !wrapper)
             || has("AXOpen")
             || has("AXConfirm")
             || (matches!(role, "row" | "cell" | "treeitem" | "option" | "tab") && self.settable(element, "AXSelected"))
@@ -478,10 +496,10 @@ impl Walk {
                 push(&mut out, "Toggle");
             }
         }
-        if has("AXShowMenu") && !matches!(role, "window" | "sheet" | "dialog" | "application") {
+        if has("AXShowMenu") && !wrapper && !matches!(role, "window" | "sheet" | "dialog" | "application") {
             push(&mut out, "RightClick");
         }
-        if has("AXScrollToVisible") {
+        if has("AXScrollToVisible") && !wrapper {
             push(&mut out, "ScrollTo");
         }
         // SwiftUI gives every scroll area the page actions, also one whose content fits: only a scroll bar says a scroll
@@ -505,7 +523,8 @@ impl Walk {
         if !axes.is_empty() {
             push(&mut out, "Scroll");
         }
-        let value_settable = roles::bears_value(role) && self.settable(element, "AXValue");
+        // A pop-up button's value is one of its options, never free text: Chromium lists a `<select>`'s as settable.
+        let value_settable = roles::bears_value(role) && read.ax_role != "AXPopUpButton" && self.settable(element, "AXValue");
         // A stepper steps toward a number only when it shows one.
         let steps = (has("AXIncrement") || has("AXDecrement")) && matches!(read.value, Some(Value::Number(_)));
         if steps || value_settable {
@@ -568,8 +587,9 @@ impl Walk {
     }
 
     /// Reads one node and the levels under it. `None` for a node an interactive read leaves out, or one that is gone.
-    /// `clip` is the part of the screen the node can show in: the window, cut by every scroll area above it.
-    fn node(&mut self, element: &Element, level: usize, root: bool, clip: Option<Rect>) -> Option<RawNode> {
+    /// `clip` is the part of the screen the node can show in: the window, cut by every scroll area above it. `level`
+    /// counts the levels `max_depth` limits, `at.depth` every level, and `at.web` says the node is in a web page.
+    fn node(&mut self, element: &Element, level: usize, at: At, root: bool, clip: Option<Rect>) -> Option<RawNode> {
         if self.nodes >= MAX_NODES {
             self.truncated = true;
             return None;
@@ -611,6 +631,7 @@ impl Walk {
                     vertical_bar: false,
                     horizontal_bar: false,
                     heading_level: None,
+                    dom_identifier: None,
                 }
             }
         };
@@ -620,13 +641,13 @@ impl Walk {
         let chrome = match &self.chrome {
             Some(chrome) => chrome.contains(element),
             None => roles::window_control_name(read.subrole.as_deref()).is_some(),
-        } || system_title_bar_control(level == 2, &read.ax_role, read.bounds, self.title_bar, || self.drawn_rects());
+        } || system_title_bar_control(at.depth == 2, &read.ax_role, read.bounds, self.title_bar, || self.drawn_rects());
         if !root && chrome {
             return None;
         }
         let role = if root && read.role == "unknown" { "window" } else { read.role };
         let secure = read.subrole.as_deref() == Some("AXSecureTextField") || read.ax_role == "AXSecureTextField";
-        let (actions, scroll_axes) = self.actions(element, &read);
+        let (actions, scroll_axes) = self.actions(element, &read, at.web);
 
         // The name a control takes from its label element: a stall reading it leaves the name unknown, a hole in the read,
         // so a locator cannot take the control's absence by that name as proof.
@@ -645,6 +666,8 @@ impl Walk {
             .or(labelled)
             .or_else(|| read.description.clone())
             .or_else(|| if roles::text(role) { label(text_value.clone()) } else { None })
+            // An option of a web page's `<select>`, which Chromium leaves untitled with its text as its value.
+            .or_else(|| if role == "menuitem" { label(text_value.clone()) } else { None })
             .or_else(|| if roles::takes_text(role) { read.placeholder.clone() } else { None });
         let description = read.description.clone().filter(|description| Some(description) != name.as_ref());
 
@@ -716,7 +739,7 @@ impl Walk {
             hint: read.help.clone(),
             level: if role == "heading" { read.heading_level.or_else(|| level_of(read.value.clone())) } else { None },
             placeholder: read.placeholder.clone(),
-            native_id: read.identifier.clone().map(|value| NativeId { kind: "ax_identifier", value }),
+            native_id: native_id(read.identifier.clone(), read.dom_identifier.clone()),
             states,
             available_actions: actions,
             scroll_axes,
@@ -728,9 +751,13 @@ impl Walk {
 
         let inner = inner_clip(role, read.bounds, clip);
         let content_from = self.content.len();
+        // A page nests its controls in unnamed wrappers (a `<div>` with no role) far deeper than a native window does:
+        // those do not count toward `max_depth`, so a dense web app reads as deep as the controls in it.
+        let child_level = if at.web && wrapper(&node) { level } else { level + 1 };
+        let child_at = At { depth: at.depth + 1, web: at.web || role == "webarea" };
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
-        } else if level >= self.max_depth {
+        } else if child_level > self.max_depth || child_at.depth > MAX_TREE_DEPTH {
             let count = match element.count("AXChildren") {
                 Ok(count) => count,
                 Err(error) => {
@@ -767,11 +794,17 @@ impl Walk {
                     node.subtree_truncated = true;
                     break;
                 }
-                if let Some(child) = self.node(child, level + 1, false, inner) {
+                if let Some(child) = self.node(child, child_level, child_at, false, inner) {
                     node.children.push(child);
                 }
             }
             if self.lost > lost {
+                node.subtree_truncated = true;
+            }
+            // Chromium builds a page's tree a moment after it was switched on: a page with nothing in it yet is not one
+            // with nothing on it.
+            if role == "webarea" && node.children.is_empty() && self.building_until.is_some_and(|until| Instant::now() < until) {
+                self.lose();
                 node.subtree_truncated = true;
             }
         }
@@ -798,6 +831,34 @@ impl Walk {
     }
 }
 
+/// Where a node sits: how many levels down, and whether in a web page.
+#[derive(Clone, Copy)]
+struct At {
+    depth: usize,
+    web: bool,
+}
+
+/// Whether a node of a web page is a wrapper nothing reads: a group with no name, value, description, id, or ref.
+/// Chromium gives a `<div>` an empty value.
+fn wrapper(node: &RawNode) -> bool {
+    node.role == "group"
+        && node.ref_id.is_none()
+        && node.name.is_none()
+        && node.value.as_deref().is_none_or(|value| value.trim().is_empty())
+        && node.description.is_none()
+        && node.native_id.is_none()
+}
+
+/// Whether a node has nothing to name it by: no title, label, description, or id.
+fn unnamed(read: &Read) -> bool {
+    read.title.is_none() && read.title_element.is_none() && read.description.is_none() && read.identifier.is_none() && read.dom_identifier.is_none()
+}
+
+/// A node's developer id: its `AXIdentifier`, else, in a web page, its element `id`.
+fn native_id(identifier: Option<String>, dom_identifier: Option<String>) -> Option<NativeId> {
+    identifier.map(|value| NativeId { kind: "ax_identifier", value }).or_else(|| dom_identifier.map(|value| NativeId { kind: "dom_id", value }))
+}
+
 /// The name a row or cell takes from the text inside it, as an accessible name comes from content: every text, in
 /// reading order, joined by spaces.
 pub(crate) fn content_name(texts: &[String]) -> Option<String> {
@@ -807,6 +868,18 @@ pub(crate) fn content_name(texts: &[String]) -> Option<String> {
 /// Reads one window of a process.
 pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
     let window = windows::find(request.pid, request.window)?;
+    // The pages of a Chromium app read only once switched on, and in part for a moment after.
+    let web = renderer::prepare(request.pid);
+    let (pages_missing, pages_late) = match web.readiness {
+        Readiness::Ready => (false, false),
+        Readiness::Settling { until } if until <= request.deadline => {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+            (false, false)
+        }
+        // The pages will read whole once Chromium built them, past this read's deadline.
+        Readiness::Settling { .. } => (true, true),
+        Readiness::Unreadable => (true, false),
+    };
     let app = Element::application(request.pid);
     let (focused, focus_unknown) = match app.attribute("AXFocusedUIElement") {
         Ok(Value::Element(focused)) => (Some(focused), false),
@@ -825,12 +898,13 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         deadline: request.deadline,
         focused,
         focus_unknown,
+        building_until: web.building_until,
         title_bar: chrome.as_deref().and_then(title_bar_band),
         chrome,
         drawn: None,
         nodes: 0,
-        complete: !focus_unknown,
-        timed_out: false,
+        complete: !focus_unknown && !pages_missing,
+        timed_out: pages_late,
         root_unread: false,
         lost: 0,
         truncated: false,
@@ -848,7 +922,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         Err(_) => {}
     }
     let tree = walk
-        .node(&window, 1, true, window_bounds)
+        .node(&window, 1, At { depth: 1, web: false }, true, window_bounds)
         .ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} could not be read", request.window)));
     // Accessibility permission taken away during the walk answers every read with an error the walk takes for an
     // element's own answer, and leaves it out: the tree would read as complete, and empty where it was not read.
@@ -872,7 +946,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
 
 #[cfg(test)]
 mod tests {
-    use super::{content_name, expanded, inner_clip, level_of, missed, outside, selected, shown_value};
+    use super::{RawNode, content_name, expanded, inner_clip, level_of, missed, native_id, outside, selected, shown_value, wrapper};
     use crate::ax;
     use crate::windows::Rect;
 
@@ -957,6 +1031,47 @@ mod tests {
         assert_eq!(parse_toggle(Some(&Value::Number(1.0))), Some(1));
         assert_eq!(parse_toggle(Some(&Value::Bool(false))), Some(0));
         assert_eq!(parse_toggle(Some(&Value::Text("maybe".into()))), None);
+    }
+
+    fn group() -> RawNode {
+        RawNode {
+            ref_id: None,
+            role: "group",
+            name: None,
+            value: None,
+            description: None,
+            hint: None,
+            level: None,
+            placeholder: None,
+            native_id: None,
+            states: Vec::new(),
+            available_actions: Vec::new(),
+            scroll_axes: Vec::new(),
+            bounds: None,
+            subtree_truncated: false,
+            children_count: None,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn reads_only_an_unnamed_group_with_no_ref_as_a_wrapper() {
+        assert!(wrapper(&group()));
+        // Chromium gives a `<div>` an empty value.
+        assert!(wrapper(&RawNode { value: Some(" ".into()), ..group() }));
+        assert!(!wrapper(&RawNode { name: Some("Sidebar".into()), ..group() }));
+        assert!(!wrapper(&RawNode { ref_id: Some("@s:e1".into()), ..group() }));
+        assert!(!wrapper(&RawNode { value: Some("3 items".into()), ..group() }));
+        assert!(!wrapper(&RawNode { native_id: native_id(None, Some("editor".into())), ..group() }));
+        assert!(!wrapper(&RawNode { role: "main", ..group() }));
+    }
+
+    #[test]
+    fn takes_a_pages_element_id_only_when_there_is_no_accessibility_identifier() {
+        let id = |identifier: Option<&str>, dom: Option<&str>| native_id(identifier.map(str::to_owned), dom.map(str::to_owned)).map(|id| (id.kind, id.value));
+        assert_eq!(id(Some("save"), Some("save-button")), Some(("ax_identifier", "save".to_owned())));
+        assert_eq!(id(None, Some("save-button")), Some(("dom_id", "save-button".to_owned())));
+        assert_eq!(id(None, None), None);
     }
 
     #[test]

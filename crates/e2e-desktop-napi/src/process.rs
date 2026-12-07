@@ -90,6 +90,26 @@ pub fn holds_argument(pid: i32, argument: &str) -> bool {
     procargs(pid).is_some_and(|(arguments, _)| arguments.iter().any(|entry| entry == argument))
 }
 
+/// Whether a process started a child with `argument` among its arguments, whole. Chromium starts each page's renderer
+/// as a child of the app's own process, with `--type=renderer`.
+pub fn has_child_with_argument(pid: i32, argument: &str) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    let count = unsafe { libc::proc_listchildpids(pid, std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return false;
+    }
+    // Room for children started between the two calls.
+    let mut pids = vec![0i32; count as usize + 16];
+    let filled = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr() as *mut libc::c_void, (pids.len() * std::mem::size_of::<i32>()) as i32) };
+    if filled <= 0 {
+        return false;
+    }
+    pids.truncate(filled as usize);
+    pids.into_iter().any(|child| child > 0 && holds_argument(child, argument))
+}
+
 /// Whether a process's environment holds `marker` (`NAME=value`); `None` when it cannot be read.
 pub fn carries(pid: i32, marker: &str) -> Option<bool> {
     environment(pid).map(|entries| entries.iter().any(|entry| entry == marker))

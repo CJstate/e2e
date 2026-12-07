@@ -131,7 +131,8 @@ desktop({ maxDepth: 40 }); // default: 24
 ```
 
 How many levels of the accessibility tree a read walks. Raise it for an app
-nested deeper.
+nested deeper. In [web content](#web-content), unnamed wrapper elements don't
+count.
 [Reading a window](#reading-a-window) has the other limits of a read.
 
 #### The app under test
@@ -521,9 +522,42 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   window are refused.
 - The app's menu bar isn't readable yet. Trigger a menu item with a key
   shortcut (`press`).
-- Browser windows, Electron apps, and web views aren't supported. Use
-  [`@e2e-dev/web`](/reference/web) for web apps and
-  [`@e2e-dev/electron`](/reference/electron) for Electron apps.
+- An Electron app or a Chromium browser reads like a native window. See
+  [Web content](#web-content).
+
+### Web content
+
+Available from `@e2e-dev/desktop` 0.1.2.
+
+The engine reads and drives the web content of Electron apps, such as VS Code
+and Slack, and of Chromium browsers, through the accessibility tree. To test
+a web or Electron app you build, use [`@e2e-dev/web`](/reference/web) or
+[`@e2e-dev/electron`](/reference/electron): they read the DOM, which holds
+more than the accessibility tree.
+
+- Chromium builds the accessibility tree of a page only when an assistive
+  app asks for it. The engine asks the first time it reads a window of an
+  app that starts Chromium renderer processes, and that read waits about
+  2.5 seconds for the tree. The engine never asks a native app.
+- Until the tree is built, a read is partial: locators retry, and
+  screenshots are refused. If the app doesn't build the tree, every read of
+  it is partial.
+- An unnamed wrapper element, such as a `<div>` with no role or name, doesn't
+  count toward [`maxDepth`](#maxdepth) and is never a control, even when
+  Chromium says it takes a click.
+- `getByTestId` finds an element's HTML `id`. Chromium doesn't expose
+  `data-testid`.
+- A `<select>` is a `combobox`, and `selectOption` chooses by option text. A
+  number input is a `spinbutton`: use `fill()`.
+- Password fields are painted black in screenshots, also in a closed shadow
+  root or a frame. A password field the page hides from accessibility, for
+  example under `aria-hidden`, isn't in the tree and isn't masked; the
+  browser shows only dots for it. See
+  [where redaction stops](/reference/security#where-redaction-stops).
+- `app.open()` launches a new copy. An app that runs one copy at a time hands
+  the launch to the copy you have open: quit that copy first. A Chromium
+  browser runs a second copy when you give it its own profile, with
+  `launchArguments: ['--user-data-dir=<directory>']`.
 
 ### Roles and names
 
@@ -552,7 +586,8 @@ Roles use the names the web uses: `textbox`, `checkbox`, `combobox`,
   by its placeholder, so find that field with
   `getByRole('textbox', 'Username')` or `getByLabel('Username')`.
 - `getByTestId` finds the control's `AXIdentifier` (`accessibilityIdentifier`
-  in AppKit, SwiftUI's `.accessibilityIdentifier`).
+  in AppKit, SwiftUI's `.accessibilityIdentifier`), or in
+  [web content](#web-content) the element's HTML `id`.
 - `getByText` and `getByTestId` find the node that carries the text or the
   identifier, so `getByText('Item 40')` finds a row's label, not the row.
 

@@ -108,6 +108,13 @@ pub(super) fn gather_texts<T>(
     Ok(())
 }
 
+/// The label of a pop-up button's option: its title, else, for an option of a web page's `<select>`, which Chromium
+/// leaves untitled, its value.
+fn option_label(item: &Element) -> Result<Option<String>, AXError> {
+    let values = item.attributes(&["AXTitle", "AXValue"])?;
+    Ok(values.into_iter().flatten().find_map(|value| value.text().filter(|text| !text.is_empty()).map(str::to_owned)))
+}
+
 /// The pop-up button's menu, if it is already open.
 /// `Err` when the app did not answer in time: a stall is no proof the menu is closed.
 pub(super) fn current_menu(button: &Element) -> Result<Option<Element>, AXError> {
@@ -241,7 +248,7 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         let items = all(&menu, "AXChildren", "read the list's options").map_err(unchosen)?;
         // A title the app did not answer in time may be the option asked for: that is no proof it is missing.
         let (found, stalled) =
-            scan(items, "read the list's options", usize::MAX, |candidate| candidate.attribute("AXTitle").map(|title| title.text() == Some(label)))
+            scan(items, "read the list's options", usize::MAX, |candidate| option_label(candidate).map(|text| text.as_deref() == Some(label)))
                 .map_err(unchosen)?;
         if found.is_empty() {
             return Err(unchosen(if stalled {

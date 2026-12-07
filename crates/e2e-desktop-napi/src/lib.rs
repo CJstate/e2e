@@ -13,6 +13,7 @@ mod input;
 mod launch;
 mod layout;
 mod refs;
+mod renderer;
 mod roles;
 mod snapshot;
 mod system;
@@ -93,6 +94,7 @@ pub async fn processes_carrying(token: String) -> Option<Vec<i32>> {
 #[napi]
 pub fn forget_process(pid: i32) {
     refs::forget_process(pid);
+    renderer::forget_process(pid);
 }
 
 #[napi(object)]

@@ -336,6 +336,11 @@ Redaction matches strings. These pass through:
   closed shadow root and the page also replaces `querySelectorAll`,
 - a screenshot, including one sent to the model: it masks secure fields
   only, so a value the app shows elsewhere is in the image,
+- on the desktop engine, from `@e2e-dev/desktop` 0.1.2, a password field
+  of a page in an Electron app or a Chromium browser that the page hides
+  from accessibility, for example under `aria-hidden`. Chromium leaves it
+  out of the tree the engine reads, so a screenshot doesn't mask it. The
+  browser shows only dots for it, so the image shows the value's length,
 - video: it masks nothing and is labeled `redaction: "incomplete"`. A
   recording a hosted browser or device service keeps stays with that
   service, and the report holds only its URL,
