@@ -60,6 +60,9 @@ pub struct Prepared {
     pub readiness: Readiness,
     /// Until when a page with no content is one Chromium is still building.
     pub building_until: Option<Instant>,
+    /// The class of the view a window of this Chromium app holds its page in (`AXDOMClassList`): such a window with no
+    /// page in it waits for a renderer, however long that takes. `None` for a native app.
+    pub page_host: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,17 +154,25 @@ pub fn forget_process(pid: i32) {
 }
 
 fn ready() -> Prepared {
-    Prepared { readiness: Readiness::Ready, building_until: None }
+    Prepared { readiness: Readiness::Ready, building_until: None, page_host: None }
 }
 
 fn unreadable(previous: Option<State>) -> (Option<State>, Prepared) {
-    (previous, Prepared { readiness: Readiness::Unreadable, building_until: None })
+    (previous, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: None })
 }
 
 /// What a read can rely on in an app whose pages are readable from `from`.
 fn readable(kind: Kind, from: Instant, now: Instant) -> (Option<State>, Prepared) {
     let readiness = if now < from { Readiness::Settling { until: from } } else { Readiness::Ready };
-    (Some(State { kind, readable_from: Some(from) }), Prepared { readiness, building_until: Some(from + BUILDING) })
+    // Every window of an Electron app is a web page's (its native dialogs are AppKit's, with no class list), and a
+    // browser window holds its tab's page in its contents container; a browser's other windows (a bubble, the task
+    // manager) hold none.
+    let page_host = match kind {
+        Kind::Electron => Some("RootView"),
+        Kind::Browser => Some("ContentsContainerView"),
+        Kind::Native(_) => None,
+    };
+    (Some(State { kind, readable_from: Some(from) }), Prepared { readiness, building_until: Some(from + BUILDING), page_host })
 }
 
 /// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time, or it is a Chromium app
@@ -310,7 +321,10 @@ mod tests {
         // Electron reads its switch back as false after a write it applied.
         let app = Fake::new(true, &[MANUAL, ENHANCED], &[Ok(Some(false))]);
         let (state, prepared) = advance(None, &app, &|| now);
-        assert_eq!(prepared, Prepared { readiness: Readiness::Settling { until: now + SETTLE }, building_until: Some(now + SETTLE + BUILDING) });
+        assert_eq!(
+            prepared,
+            Prepared { readiness: Readiness::Settling { until: now + SETTLE }, building_until: Some(now + SETTLE + BUILDING), page_host: Some("RootView") }
+        );
         assert_eq!(app.writes.borrow().as_slice(), [MANUAL]);
         let (state, prepared) = advance(state, &app, &|| now + SETTLE);
         assert_eq!(prepared.readiness, Readiness::Ready);
@@ -322,10 +336,10 @@ mod tests {
     #[test]
     fn takes_a_switch_found_on_as_readable_at_once() {
         let now = Instant::now();
-        for (settable, kind) in [(&[MANUAL][..], Kind::Electron), (&[ENHANCED][..], Kind::Browser)] {
+        for (settable, kind, host) in [(&[MANUAL][..], Kind::Electron, "RootView"), (&[ENHANCED][..], Kind::Browser, "ContentsContainerView")] {
             let app = Fake::new(true, settable, &[Ok(Some(true))]);
             let (state, prepared) = advance(None, &app, &|| now);
-            assert_eq!(prepared, Prepared { readiness: Readiness::Ready, building_until: Some(now + BUILDING) });
+            assert_eq!(prepared, Prepared { readiness: Readiness::Ready, building_until: Some(now + BUILDING), page_host: Some(host) });
             assert_eq!(state.map(|state| state.kind), Some(kind));
             assert!(app.writes.borrow().is_empty());
         }

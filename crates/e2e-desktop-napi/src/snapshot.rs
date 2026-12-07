@@ -149,6 +149,10 @@ struct Walk {
     building_until: Option<Instant>,
     /// How many web pages the read met.
     pages: usize,
+    /// The class of the view a window of a Chromium app holds its page in (`renderer::Prepared::page_host`).
+    page_host: Option<&'static str>,
+    /// Whether the read met that view.
+    hosts_page: bool,
     /// The window's own title-bar buttons, as it names them (`AXCloseButton`, ...); `None` when it names none.
     chrome: Option<Vec<Element>>,
     /// The band of the screen, top to bottom, the window's title-bar buttons sit in; `None` when it names none.
@@ -761,6 +765,14 @@ impl Walk {
         if role == "webarea" {
             self.pages += 1;
         }
+        // Only the few views of the window's own frame are asked: a page's elements list their CSS classes there.
+        if !at.web
+            && !self.hosts_page
+            && role == "group"
+            && let Some(host) = self.page_host
+        {
+            self.hosts_page = holds_class(element, host);
+        }
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
         } else if child_level > self.max_depth || child_at.depth > MAX_TREE_DEPTH {
@@ -872,6 +884,21 @@ pub(crate) fn content_name(texts: &[String]) -> Option<String> {
     label(Some(texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")))
 }
 
+/// Whether a Chromium view is of a class (`AXDOMClassList`, which lists a view's class as a page's element lists its CSS
+/// classes).
+fn holds_class(element: &Element, class: &str) -> bool {
+    match element.attribute("AXDOMClassList") {
+        Ok(Value::Array(classes)) => classes.iter().any(|item| item.text() == Some(class)),
+        _ => false,
+    }
+}
+
+/// Whether a window read with no page in it is still waiting for one: it holds the view a page goes in, or Chromium may
+/// still be building the page's tree at `now`.
+fn page_missing(pages: usize, hosts_page: bool, building_until: Option<Instant>, now: Instant) -> bool {
+    pages == 0 && (hosts_page || building(building_until, now))
+}
+
 /// Whether Chromium may still be building a page's tree at `now`, from `renderer::Prepared::building_until`.
 fn building(building_until: Option<Instant>, now: Instant) -> bool {
     building_until.is_some_and(|until| now < until)
@@ -917,6 +944,8 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         focus_unknown,
         building_until: web.building_until,
         pages: 0,
+        page_host: web.page_host,
+        hosts_page: false,
         title_bar: chrome.as_deref().and_then(title_bar_band),
         chrome,
         drawn: None,
@@ -942,8 +971,9 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
     let tree = walk
         .node(&window, 1, At { depth: 1, web: false }, true, window_bounds)
         .ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} could not be read", request.window)));
-    // A busy renderer publishes its page a moment late, and until then the window holds no page at all.
-    if walk.pages == 0 && building(walk.building_until, Instant::now()) {
+    // A busy renderer publishes its page late, seconds late while a script holds it, and until then the window holds no
+    // page at all.
+    if page_missing(walk.pages, walk.hosts_page, walk.building_until, Instant::now()) {
         walk.lose();
     }
     // Accessibility permission taken away during the walk answers every read with an error the walk takes for an
@@ -968,7 +998,9 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RawNode, building, content_name, expanded, inner_clip, level_of, missed, native_id, outside, pages_wait, selected, shown_value, wrapper};
+    use super::{
+        RawNode, building, content_name, expanded, inner_clip, level_of, missed, native_id, outside, page_missing, pages_wait, selected, shown_value, wrapper,
+    };
     use crate::ax;
     use crate::renderer::Readiness;
     use crate::windows::Rect;
@@ -1117,6 +1149,19 @@ mod tests {
         assert_eq!(pages_wait(Readiness::Settling { until: soon }, deadline), (Some(soon), false, false));
         assert_eq!(pages_wait(Readiness::Settling { until: deadline + Duration::from_secs(1) }, deadline), (None, true, true));
         assert_eq!(pages_wait(Readiness::Unreadable, deadline), (None, true, false));
+    }
+
+    #[test]
+    fn waits_for_the_page_of_a_window_that_holds_a_page_view_however_long_it_takes() {
+        let now = Instant::now();
+        let built = Some(now - Duration::from_secs(1));
+        // A browser window whose tab's renderer is still busy, long after the switch.
+        assert!(page_missing(0, true, built, now));
+        // A browser's bubble or task manager: no page view.
+        assert!(!page_missing(0, false, built, now));
+        // Shortly after the switch, any window of the app.
+        assert!(page_missing(0, false, Some(now + Duration::from_secs(1)), now));
+        assert!(!page_missing(1, true, Some(now + Duration::from_secs(1)), now));
     }
 
     #[test]
