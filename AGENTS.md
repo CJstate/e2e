@@ -615,7 +615,7 @@ thread handled, and labeled `Ready for Human Review`. "It compiles" and
 - `## Verified` states whether the change was run locally, what was seen in
   up to three bullets, and what was not run. The evidence: a main-vs-branch
   table for fixes, the `pnpm bench:ab` output in a fold for a perf claim or
-  a change to hot runner, agent, or engine loops, a `pnpm record:terminal`
+  a change to the runner, the agent loop, or an engine, a `pnpm record:terminal`
   recording when terminal output or UI changes, and the run's video for
   on-screen behavior.
 - Open every PR through the `ship-pr` skill (`.dev/skills/ship-pr`):
@@ -815,7 +815,7 @@ output, shell, and size. `.gif` renders inside a markdown table, `.mp4` and
 with `origin/main` (a worktree under the system temp directory, installed and
 built once per commit) and the working tree, in pairs in a seeded random
 order, and prints a markdown table for the PR body. Use it for any perf claim
-or a change to hot runner, agent, or engine loops:
+or a change to the runner, the agent loop, or an engine:
 
 ```bash
 pnpm bench:ab -- tests-agent/control-inventory.e2e.ts --config e2e.agent.config.ts

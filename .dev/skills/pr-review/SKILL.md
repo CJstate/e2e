@@ -142,10 +142,10 @@ apply:
 Never list CI results or "tests pass".
 
 **Re-review**: reply `fixed`, `open`, or `withdrawn` in your earlier
-threads and resolve the fixed and withdrawn ones. New findings only on
-lines changed since. On the third review with a must-fix still open, ask
+threads and resolve the fixed and withdrawn ones, and re-check earlier
+summary findings. New findings only on lines changed since. On the third review with a must-fix still open, ask
 the maintainer to take the PR over or close it.
 
-Then add `Ready for Human Review` if CI is green and no must-fix or
-out-of-scope hunk is open;
-otherwise remove it. Never approve, request changes, merge, or push.
+Then add `Ready for Human Review` if CI is green, no review thread is
+unresolved, and no must-fix or out-of-scope finding is open; otherwise
+remove it. Never approve, request changes, merge, or push.

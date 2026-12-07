@@ -91,7 +91,7 @@ safest one requires.
   not asserted. Hold `## Verified` to the evidence table in
   [writing-pr](../writing-pr/SKILL.md): a `main` vs `this PR` table for a
   fix, the `pnpm bench:ab` output in its fold for a perf claim or a change
-  to hot runner, agent, or engine loops, a recording for terminal output,
+  to the runner, the agent loop, or an engine, a recording for terminal output,
   the run's video for on-screen behavior. A feature owes the rows its surface
   matches. A row
   that applies with no evidence and no stated reason caps the verdict at

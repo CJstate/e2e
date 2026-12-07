@@ -42,8 +42,9 @@ slow one reports. The mobile jobs can take an hour on a cold cache, so run
   `reviewDecision` is not `CHANGES_REQUESTED`, no `needs:maintainer-decision`
   or `needs:compliance` label;
 - every unresolved thread is one you escalated;
-- every human PR comment has an attributed reply after it. Bot comments
-  (status reports, docs deploys) only need reading.
+- every human PR comment, other than your own attributed replies, has an
+  attributed reply after it. Bot comments (status reports, docs deploys)
+  only need reading.
 
 A change request stands until its author approves or re-reviews, or a human
 dismisses it. Fix clear in-scope blockers, reply, and re-request the review
@@ -167,9 +168,10 @@ When it is Ready:
    current head (`writing-pr` skill). Fix whatever drifted.
 2. Confirm every unresolved thread is one you deliberately left for the
    human.
-3. `gh pr edit <pr> --add-label "Ready for Human Review"`, then read
-   `headRefOid` again. If it moved, something pushed in between: remove the
-   label and go back to the loop.
+3. `gh pr edit <pr> --add-label "Ready for Human Review"`, then read the
+   whole status again. If `headRefOid` moved since you first read it, or a
+   check, review, or thread changed, remove the label and go back to the
+   loop.
 4. If anything needs the human (escalated threads, unverifiable parts,
    declined scope), post one attributed comment listing exactly that.
    Otherwise post nothing.

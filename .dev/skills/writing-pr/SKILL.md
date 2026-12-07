@@ -169,7 +169,7 @@ Required on every PR.
 | The PR | Evidence | How |
 | --- | --- | --- |
 | Fixes a bug | `\| main \| this PR \|` table, visible | Same command in both checkouts ([verify, Evidence](../verify/SKILL.md#evidence)) |
-| Claims a speedup, or changes hot runner, agent, or engine loops | One bullet with the verdict. The printed output whole in the fold, never retyped | `pnpm bench:ab` (`AGENTS.md`, "Measuring a change against main") |
+| Claims a speedup, or changes the runner, the agent loop, or an engine | One bullet with the verdict. The printed output whole in the fold, never retyped | `pnpm bench:ab` (`AGENTS.md`, "Measuring a change against main") |
 | Changes what the terminal shows | A recording, `main` beside `this PR` when existing output changed | `pnpm record:terminal` ([verify, Evidence](../verify/SKILL.md#evidence)) |
 | Changes what an engine, locator, or agent does on screen | The run's video | `e2e run --video` |
 | Changes a docs page | A screenshot of the rendered page, before and after | The docs site |

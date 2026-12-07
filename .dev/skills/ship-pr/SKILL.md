@@ -31,7 +31,7 @@ Run what covers what you touched, building **once**, and fix everything:
 
 ```bash
 pnpm check                                     # builds dist once + lint, dead code, typecheck, error codes, peer ranges, docs
-pnpm --filter <touched-pkg> run test:unit      # or targeted vitest run <file>; reuses dist without rebuilding
+pnpm --filter <touched-pkg> run test:unit      # `test` where there is no test:unit, or vitest run <file>; reuses dist
 ```
 
 Do **not** run full-repo `pnpm test`, `pnpm test:testbed`, `pnpm test:web-benchmark`,
@@ -39,7 +39,7 @@ or `pnpm bench:ab` locally by default: each root test script triggers another
 full `pnpm run build`, and CI's parallel shards own the full matrix. Run a
 specific testbed or benchmark file directly against the already-built `dist`
 (see step 2), and run `pnpm bench:ab` only when the PR claims a speedup or
-changes hot runner, agent, or engine loops.
+changes the runner, the agent loop, or an engine.
 
 Then the repo rules `pnpm check` cannot see (`AGENTS.md`, "Contracts"):
 
@@ -70,7 +70,7 @@ the branch. Keep the output and any video for the PR.
 
 Capture the evidence `## Verified` will need while the builds are warm
 ([writing-pr](../writing-pr/SKILL.md) has the table): `pnpm bench:ab` when
-the PR claims a speedup or changes hot runner, agent, or engine loops, and a
+the PR claims a speedup or changes the runner, the agent loop, or an engine, and a
 `pnpm record:terminal` recording, main beside the branch, when the terminal
 output or UI changes. Keep each command you ran and its output: they go into
 the `Commands and output` fold.
@@ -85,7 +85,8 @@ branch filled in. Verify each finding against the code before editing: fix
 real defects inside the PR's scope, reject pre-existing or out-of-scope asks
 (list them under the PR's `Not in this PR` fold or handoff), then re-run
 only the targeted build/test for what the fixes touched (skip re-running
-tests after docs-only or comment-only edits).
+tests after docs-only or comment-only edits). A fix that changes behavior
+step 2 captured gets step 2 again, so the evidence matches.
 
 No way to spawn a reviewer: re-read the whole diff cold against the same
 prompt yourself, and say so in the handoff.
