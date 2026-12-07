@@ -275,10 +275,12 @@ fn level_of(value: Option<Value>) -> Option<u32> {
 }
 
 /// The value a node shows as text. A web view reports a heading's level as its value, a number, and the heading's text
-/// as its title, so a heading's number is its level and never its text.
-fn shown_value(role: &str, value: Option<&Value>) -> Option<String> {
+/// as its title, so a heading's number is its level and never its text. A Chromium page (`web`) keeps a number input's
+/// and a range's value as a 32-bit float: `0.7` reads as 0.699999988079071, and shows as the `0.7` the page holds.
+fn shown_value(role: &str, value: Option<&Value>, web: bool) -> Option<String> {
     match value {
         Some(Value::Number(_)) if role == "heading" => None,
+        Some(Value::Number(number)) if web && number.fract() != 0.0 && *number == f64::from(*number as f32) => Some((*number as f32).to_string()),
         value => value.and_then(Value::display),
     }
 }
@@ -668,7 +670,7 @@ impl Walk {
             }
             None => None,
         };
-        let text_value = if secure { None } else { shown_value(role, read.value.as_ref()) };
+        let text_value = if secure { None } else { shown_value(role, read.value.as_ref(), at.web) };
         let name = read
             .title
             .clone()
@@ -1064,12 +1066,18 @@ mod tests {
     #[test]
     fn reads_a_headings_number_as_its_level_and_not_its_text() {
         let level = ax::Value::Number(2.0);
-        assert_eq!(shown_value("heading", Some(&level)), None);
+        assert_eq!(shown_value("heading", Some(&level), false), None);
         assert_eq!(level_of(Some(level.clone())), Some(2));
-        assert_eq!(shown_value("heading", Some(&ax::Value::Text("Settings".into()))).as_deref(), Some("Settings"));
-        assert_eq!(shown_value("statictext", Some(&level)).as_deref(), Some("2"));
-        assert_eq!(shown_value("slider", Some(&level)).as_deref(), Some("2"));
-        assert_eq!(shown_value("heading", None), None);
+        assert_eq!(shown_value("heading", Some(&ax::Value::Text("Settings".into())), false).as_deref(), Some("Settings"));
+        assert_eq!(shown_value("statictext", Some(&level), false).as_deref(), Some("2"));
+        assert_eq!(shown_value("slider", Some(&level), false).as_deref(), Some("2"));
+        // A Chromium page's 32-bit value shows as the page holds it; a native one as it reads, and a whole one as before.
+        let tint = ax::Value::Number(f64::from(0.7_f32));
+        assert_eq!(shown_value("slider", Some(&tint), true).as_deref(), Some("0.7"));
+        assert_eq!(shown_value("slider", Some(&tint), false).as_deref(), Some("0.699999988079071"));
+        assert_eq!(shown_value("slider", Some(&level), true).as_deref(), Some("2"));
+        assert_eq!(shown_value("incrementor", Some(&ax::Value::Number(0.3)), true).as_deref(), Some("0.3"));
+        assert_eq!(shown_value("heading", None, false), None);
     }
 
     #[test]

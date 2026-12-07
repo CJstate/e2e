@@ -555,7 +555,9 @@ which holds more than the accessibility tree.
 - A drop-down `<select>` is a `combobox`, and `selectOption` chooses by
   option text, also inside an `<optgroup>`. A `<select multiple>`, or one
   with a `size` above 1, is a `list`, which `selectOption` doesn't support
-  yet. A number input is a `spinbutton`: use `fill()`.
+  yet. A number input is a `spinbutton`: use `fill()`. A number input's or a
+  range's value reads as the page holds it, `0.7`, not as Chromium's 32-bit
+  `0.699999988079071`.
 - Password fields are painted black in screenshots, also in a closed shadow
   root or a frame. A frame whose page Chromium hasn't added to the tree yet,
   as while the frame's renderer is busy, is painted black whole, and its
