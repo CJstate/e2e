@@ -72,7 +72,7 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
     activeWindow: () => handle(surface.shownWindow()),
     keyboard: {
       async press(key, options) {
-        const native = options?.native ?? false;
+        const native = options?.native === undefined ? false : options.native;
         if (typeof native !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'electron.keyboard.press({ native }) takes a boolean');
         const pressed = plainText(key, 'press');
         await (native ? surface.pressNativeKey(pressed, context.operation()) : surface.pressKey(pressed, context.operation()));
@@ -112,7 +112,8 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
     menu: {
       items: () => surface.menuItems(context.operation()),
       async click(path, options) {
-        if (!Array.isArray(path) || path.length === 0 || !path.every(isPattern)) {
+        // `Array.from` reads a hole as undefined, which `every` would skip.
+        if (!Array.isArray(path) || path.length === 0 || !Array.from(path).every(isPattern)) {
           throw new TestError('INVALID_ARGUMENT', "electron.menu.click() takes the item's path from the menu bar down, a string or a RegExp per level: ['File', 'Save']");
         }
         await surface.clickMenu(path, context.operation(stepTimeout(options?.timeout, 'electron.menu.click')));

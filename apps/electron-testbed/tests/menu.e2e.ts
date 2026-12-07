@@ -64,6 +64,9 @@ test.describe('electron.menu', () => {
     expect(await failure(electron.menu.click(['Testbed', 'Advanced'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('opens a submenu') });
     expect(await failure(electron.menu.click(['Testbed', /Count|Settings/]))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('matches 2 items') });
     expect(await failure(electron.menu.click([] as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    const holed: string[] = ['Testbed'];
+    holed.length = 2;
+    expect(await failure(electron.menu.click(holed))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect((await counts(electron)).menuCounts).toBe(0);
   });
 });
@@ -89,6 +92,7 @@ test.describe('electron.keyboard.press({ native: true })', () => {
     expect(await failure(electron.keyboard.press('Meta+Shift+K', { native: true }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('not on screen') });
     expect(await failure(electron.keyboard.press('Meta+Q', { native: true }))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(await failure(electron.keyboard.press('Meta+K', { native: 'yes' } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(electron.keyboard.press('Meta+K', { native: null } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect((await counts(electron)).menuCounts).toBe(0);
   });
 
