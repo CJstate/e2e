@@ -68,6 +68,9 @@ const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
   'darwin-x64': '@e2e-dev/desktop-darwin-x64',
 };
 
+/** Every call of `DesktopDriver`, which a loaded addon must export: one built before a call was added lacks it. */
+const CALLS = { status: true, inputId: true, cancelInput: true, menuBar: true, menuLevel: true, menuClick: true, press: true } satisfies Record<keyof DesktopDriver, true>;
+
 const ownRequire = createRequire(import.meta.url);
 
 let loaded: DesktopDriver | undefined;
@@ -76,8 +79,10 @@ let loaded: DesktopDriver | undefined;
  * The driver built for this machine, loaded once: in a checkout, the build
  * `pnpm --filter @e2e-dev/desktop build:native` left beside the desktop
  * package the platform package sits in; else the platform package npm
- * installed with this one. `UNSUPPORTED_CAPABILITY` on any OS but macOS, for
- * `what` the caller asked.
+ * installed with this one. A build that lacks one of the calls is passed
+ * over, so a checkout built before them falls through to the platform
+ * package, and the error says to rebuild. `UNSUPPORTED_CAPABILITY` on any OS
+ * but macOS, for `what` the caller asked.
  */
 export function desktopDriver(what: string): DesktopDriver {
   if (loaded !== undefined) return loaded;
@@ -87,14 +92,30 @@ export function desktopDriver(what: string): DesktopDriver {
   const failures: string[] = [];
   for (const specifier of [checkoutBuild(packageName, platform), packageName]) {
     if (specifier === undefined) continue;
+    let addon: object;
     try {
-      loaded = ownRequire(specifier) as DesktopDriver;
-      return loaded;
+      addon = ownRequire(specifier);
     } catch (cause) {
       failures.push(`${specifier}: ${(cause as Error).message.split('\n')[0] ?? ''}`);
+      continue;
     }
+    if (isDriver(addon)) {
+      loaded = addon;
+      return loaded;
+    }
+    failures.push(`${specifier} has no ${missingCalls(addon).join(', ')}: it was built before them, so rebuild it with pnpm --filter @e2e-dev/desktop build:native`);
   }
   throw new EngineError('ENGINE_FAILURE', `${what} needs the desktop engine's native driver; install ${packageName}, which npm installs with @e2e-dev/electron on this platform (${failures.join('; ')})`, { retryable: false });
+}
+
+/** The calls of `DesktopDriver` an addon does not export as functions. */
+function missingCalls(addon: object): string[] {
+  return Object.keys(CALLS).filter((name) => typeof Reflect.get(addon, name) !== 'function');
+}
+
+/** Whether an addon exports every call of `DesktopDriver`. */
+function isDriver(addon: object): addon is DesktopDriver {
+  return missingCalls(addon).length === 0;
 }
 
 /**
