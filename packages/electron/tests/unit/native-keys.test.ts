@@ -25,6 +25,13 @@ describe('nativeCombo', () => {
     expect(nativeCombo('Meta+ControlOrMeta+A')).toBe('cmd+A');
   });
 
+  it('adds the modifiers held by keyboard.down, and refuses a quit they complete', () => {
+    expect(nativeCombo('Shift+K', ['Meta'])).toBe('cmd+shift+K');
+    expect(nativeCombo('ArrowUp', ['Shift'])).toBe('shift+up');
+    expect(nativeCombo('Meta+K', ['Meta'])).toBe('cmd+K');
+    expect(() => nativeCombo('Q', ['Meta'])).toThrow(EngineError);
+  });
+
   it('refuses a key the driver has no name for, and a shortcut that quits or ends the session', () => {
     expect(refused('Insert')).toBe('UNSUPPORTED_CAPABILITY');
     expect(refused('é')).toBe('UNSUPPORTED_CAPABILITY');

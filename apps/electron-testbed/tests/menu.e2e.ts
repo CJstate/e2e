@@ -77,6 +77,11 @@ test.describe('electron.keyboard.press({ native: true })', () => {
     await electron.keyboard.press('ControlOrMeta+Shift+K', { native: true });
     await electron.keyboard.press('Alt+Meta+K', { native: true });
     await expect.poll(async () => (await counts(electron)).menuCounts).toBe(3);
+    // A modifier held with keyboard.down goes with the native key, as it goes with a key sent to the page.
+    await electron.keyboard.down('Meta');
+    await electron.keyboard.press('Shift+K', { native: true });
+    await electron.keyboard.up('Meta');
+    await expect.poll(async () => (await counts(electron)).menuCounts).toBe(4);
   });
 
   test.skipIf(process.platform !== 'darwin')('refuses a hidden window, and a shortcut that would quit', async ({ app, electron }) => {

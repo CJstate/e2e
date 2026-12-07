@@ -61,10 +61,12 @@ const REFUSED: readonly { readonly key: string; readonly modifiers: readonly str
 
 /**
  * The driver's combo for one key: `ControlOrMeta+K` is `cmd+k`, `Shift+F5`
- * is `shift+f5`. A key the driver has no name for, `+`, and a shortcut that
- * would end the app or the session are `UNSUPPORTED_CAPABILITY`.
+ * is `shift+f5`. The modifiers `held` (by `keyboard.down`) go with it, as
+ * they go with a key sent to the page. A key the driver has no name for,
+ * `+`, and a shortcut that would end the app or the session are
+ * `UNSUPPORTED_CAPABILITY`.
  */
-export function nativeCombo(key: string): string {
+export function nativeCombo(key: string, held: Iterable<KeyModifier> = []): string {
   const parsed = parseKey(key);
   if (parsed === undefined) throw unsupported(`"${key}" is not a key in the press grammar`);
   let name: string | undefined;
@@ -76,7 +78,7 @@ export function nativeCombo(key: string): string {
     name = parsed.key.char;
   }
   if (name === undefined) throw unsupported(`a native key press cannot press "${key}": name a letter, a digit, US punctuation, or a key such as "Enter" or "F5"`);
-  const modifiers = parsed.modifiers.map((modifier) => MODIFIER_NAMES[modifier]);
+  const modifiers = [...held, ...parsed.modifiers].map((modifier) => MODIFIER_NAMES[modifier]);
   const pressed = name.toLowerCase();
   if (REFUSED.some((shortcut) => shortcut.key === pressed && shortcut.modifiers.every((modifier) => modifiers.includes(modifier)))) {
     throw unsupported(`a native key press refuses "${key}", a shortcut that quits, logs out, or force-quits; close the app with app.close()`);

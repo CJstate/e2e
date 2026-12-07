@@ -441,7 +441,7 @@ export class ElectronSurface {
    */
   async pressNativeKey(key: string, operation: OperationContext): Promise<void> {
     const window = this.requireWindow();
-    const combo = nativeCombo(key);
+    const combo = nativeCombo(key, window.page.keyboard.modifiers());
     const driver = nativeDriver('a native key press');
     await this.act(operation, 'keyboard.press', window, async (budget) => {
       const windowId = await this.app.osWindowId(window.page);
