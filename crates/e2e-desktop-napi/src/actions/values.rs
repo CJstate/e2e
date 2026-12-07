@@ -241,7 +241,8 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
     enabled(element, deadline, "set value")?;
     let (ax_role, role) = role_of(element, "set value")?;
     let secure = ax_role == "AXSecureTextField" || element.text("AXSubrole").as_deref() == Some("AXSecureTextField");
-    if !settable(element, "AXValue", "set value")? {
+    // Chromium lists a range input's value as settable and ignores a write to it: it steps like a stepper.
+    if (entry.web_content && role == "slider") || !settable(element, "AXValue", "set value")? {
         // A stepper whose value cannot be written still steps toward a number.
         let names = action_names(element, "set value")?;
         let steps = names.iter().any(|name| name == "AXIncrement" || name == "AXDecrement");
