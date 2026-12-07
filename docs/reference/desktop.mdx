@@ -132,7 +132,8 @@ desktop({ maxDepth: 40 }); // default: 24
 
 How many levels of the accessibility tree a read walks. Raise it for an app
 nested deeper. In [web content](#web-content), unnamed wrapper elements don't
-count.
+count, and a read stops at 256 levels, wrappers included, whatever
+`maxDepth` says.
 [Reading a window](#reading-a-window) has the other limits of a read.
 
 #### The app under test
