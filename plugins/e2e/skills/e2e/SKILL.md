@@ -11,7 +11,8 @@ checks (`screen`, `app`, `browser`, `device`, `request`, `expect`). Engines:
 `@e2e-dev/web` (browsers), `@e2e-dev/mobile` (iOS/Android),
 `@e2e-dev/desktop` (macOS apps through the accessibility tree, Electron apps
 and Chromium browsers included, experimental), and `@e2e-dev/electron`
-(Electron apps you build, over the DevTools protocol, experimental).
+(Electron apps, packaged ones included, over the DevTools protocol,
+experimental).
 
 ## Start here: pick the reference for the job
 
