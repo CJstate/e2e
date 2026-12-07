@@ -185,6 +185,9 @@ importers:
       ai:
         specifier: 7.1.1
         version: 7.1.1(zod@4.6.7)
+      playwright-core:
+        specifier: 1.65.2
+        version: 1.65.2
       typescript:
         specifier: 7.0.2
         version: 7.0.2

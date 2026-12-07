@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+  <head><title>Web Form</title></head>
+  <body>
+    <h1>Sign in</h1>
+    <form onsubmit="event.preventDefault(); document.getElementById('status').textContent = 'Signed in as ' + user.value + ' with ' + pass.value.length + ' chars, plan ' + plan.value + ', age ' + age.value + (terms.checked ? ', terms' : '');">
+      <label>Username <input id="user"></label>
+      <label>Password <input id="pass" type="password"></label>
+      <label>Plan <select id="plan"><option>Free</option><option>Pro</option><option>Team</option></select></label>
+      <label>Age <input id="age" type="number" value="5"></label>
+      <label><input id="terms" type="checkbox"> Accept terms</label>
+      <div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><button type="submit">Sign in</button></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>
+    </form>
+    <label>Region <select id="region"><option>Home</option><optgroup label="Europe"><option>Paris</option><option>Warsaw</option></optgroup></select></label>
+    <label>Color <select id="color"><option></option><option>Red</option></select></label>
+    <label>Price <input id="price" type="number" step="any" value="2"></label>
+    <label>Volume <input id="volume" type="range" min="0" max="100" value="3"></label>
+    <button id="reload" onclick="reloaded.textContent = 'Reloaded'">Reload invoices</button>
+    <p id="reloaded">Not reloaded</p>
+    <div id="host"></div>
+    <script>document.getElementById('host').attachShadow({ mode: 'closed' }).innerHTML = '<label>Shadow PIN <input type="password" value="shadow-secret"></label>';</script>
+    <iframe title="Frame" srcdoc="<label>Frame PIN <input type='password' value='frame-secret'></label>" style="height: 60px"></iframe>
+    <p id="status" role="status">Not signed in</p>
+  </body>
+</html>
