@@ -82,16 +82,16 @@ struct State {
     kind: Kind,
     /// From when the app's pages are readable: the write and `SETTLE`, or the moment they were found on.
     readable_from: Option<Instant>,
-    /// Whether the app's bundle ships Chromium's renderer helper, once asked: it cannot change while the process runs,
-    /// and a native app is classified again every `RECHECK`.
+    /// Whether the app's bundle ships Chromium's renderer helper, once its bundle was found: it cannot change while the
+    /// process runs, and a native app is classified again every `RECHECK`.
     chromium_bundle: Option<bool>,
 }
 
 /// What `advance` asks of an app.
 trait App {
     fn starts_renderers(&self) -> bool;
-    /// Whether the app's bundle ships Chromium's renderer helper.
-    fn chromium_bundle(&self) -> bool;
+    /// Whether the app's bundle ships Chromium's renderer helper; `None` while the app's bundle cannot be found.
+    fn chromium_bundle(&self) -> Option<bool>;
     fn settable(&self, attribute: &str) -> Result<bool, AXError>;
     fn read(&self, attribute: &str) -> Result<Option<bool>, AXError>;
     fn write(&self, attribute: &str) -> Result<(), AXError>;
@@ -107,11 +107,11 @@ impl App for Live {
         process::has_child_with_argument(self.pid, RENDERER)
     }
 
-    fn chromium_bundle(&self) -> bool {
+    fn chromium_bundle(&self) -> Option<bool> {
         NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid)
             .and_then(|app| app.bundleURL())
             .and_then(|url| url.path())
-            .is_some_and(|path| launch::chromium_app(Path::new(&path.to_string())))
+            .map(|path| launch::chromium_app(Path::new(&path.to_string())))
     }
 
     fn settable(&self, attribute: &str) -> Result<bool, AXError> {
@@ -182,12 +182,18 @@ fn readable(kind: Kind, from: Instant, now: Instant) -> (Option<State>, Prepared
 }
 
 /// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time. `chromium_bundle` is what
-/// is known of the app's bundle, filled in when it is asked.
+/// is known of the app's bundle, filled in once the bundle is found: an app LaunchServices doesn't list yet, as just
+/// after its launch, is looked at again on the next check.
 fn classify(app: &impl App, chromium_bundle: &mut Option<bool>, now: Instant) -> Option<Kind> {
     // A process check, which sends the app nothing: an app that starts no renderer and ships none is never asked about
     // either switch.
-    if !app.starts_renderers() && !*chromium_bundle.get_or_insert_with(|| app.chromium_bundle()) {
-        return Some(Kind::Native(now));
+    if !app.starts_renderers() {
+        if chromium_bundle.is_none() {
+            *chromium_bundle = app.chromium_bundle();
+        }
+        if *chromium_bundle != Some(true) {
+            return Some(Kind::Native(now));
+        }
     }
     for (attribute, kind) in [(MANUAL, Kind::Electron), (ENHANCED, Kind::Browser)] {
         match app.settable(attribute) {
@@ -255,7 +261,7 @@ mod tests {
     /// An app that answers from fixed values, and records what was written to it.
     struct Fake {
         renderers: bool,
-        chromium: bool,
+        chromium: Option<bool>,
         bundle_asked: Cell<usize>,
         settable: Vec<&'static str>,
         /// What each read of the switch answers, in turn; the last answer repeats.
@@ -269,7 +275,7 @@ mod tests {
         fn new(renderers: bool, settable: &[&'static str], reads: &[Result<Option<bool>, AXError>]) -> Self {
             Self {
                 renderers,
-                chromium: false,
+                chromium: Some(false),
                 bundle_asked: Cell::new(0),
                 settable: settable.to_vec(),
                 reads: RefCell::new(reads.to_vec()),
@@ -285,7 +291,7 @@ mod tests {
             self.renderers
         }
 
-        fn chromium_bundle(&self) -> bool {
+        fn chromium_bundle(&self) -> Option<bool> {
             self.bundle_asked.set(self.bundle_asked.get() + 1);
             self.chromium
         }
@@ -324,6 +330,14 @@ mod tests {
         let (rechecked, _) = advance(state, &app, &|| now + RECHECK);
         let _ = advance(rechecked, &app, &|| now + RECHECK * 2);
         assert_eq!(app.bundle_asked.get(), 1);
+        // A bundle not found yet is looked for again on the next check.
+        let mut launching = Fake::new(false, &[MANUAL], &[Ok(Some(false))]);
+        launching.chromium = None;
+        let (unfound, _) = advance(None, &launching, &|| now);
+        launching.chromium = Some(true);
+        let (found, switched) = advance(unfound, &launching, &|| now + RECHECK);
+        assert_eq!(found.map(|state| state.kind), Some(Kind::Electron));
+        assert!(matches!(switched.readiness, Readiness::Settling { .. }));
         let late = Fake::new(true, &[ENHANCED], &[Ok(Some(false)), Ok(Some(true))]);
         let (state, prepared) = advance(state, &late, &|| now + RECHECK);
         assert_eq!(state.map(|state| state.kind), Some(Kind::Browser));
@@ -409,7 +423,7 @@ mod tests {
         // An Electron app can show a native dialog before its first window: its windows with no page read in part, and
         // the dialog reads whole once the tree settles.
         let mut app = Fake::new(false, &[MANUAL, ENHANCED], &[Ok(Some(false))]);
-        app.chromium = true;
+        app.chromium = Some(true);
         let (state, prepared) = advance(None, &app, &|| now);
         assert_eq!(prepared.readiness, Readiness::Settling { until: now + SETTLE });
         assert_eq!(prepared.page_host, Some("RootView"));
