@@ -258,7 +258,7 @@ export function resolveProjectConfig(
  * so nothing else would redact them for a caller that is not the CLI. The
  * secret values are those the config makes available; when even those cannot
  * be read, the error about the secrets themselves stands in for it, with every
- * value the declarations hold taken out.
+ * secret value and password the declarations hold taken out.
  */
 function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.ProcessEnv): unknown {
   // A config that is not an object declares no secrets, and its error quotes nothing of it.
@@ -275,7 +275,7 @@ function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.Pro
   return redacted(cause, secrets, env);
 }
 
-/** The error about an invalid declaration, with every value the declarations hold taken out: its names and keys are config text a secret may have been written as. */
+/** The error about an invalid declaration, with every secret value and password the declarations hold taken out (a username stays readable): its names and keys are config text a secret may have been written as. */
 function redactedDeclarationError(cause: unknown, raw: SecretConfig, env: NodeJS.ProcessEnv): unknown {
   return cause instanceof ConfigurationError ? redacted(cause, declaredSecrets(raw, env), env) : cause;
 }
