@@ -318,6 +318,8 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
     let expected = if numeric || web_number { finite(text).map(ax::format_number).unwrap_or_else(|_| text.to_owned()) } else { text.to_owned() };
     // An empty AppKit text field may answer no value at all, which reads as empty, as the projection reads it.
     let shown = || match element.attribute("AXValue") {
+        // Chromium keeps a number input's value as a 32-bit float: `1.23` reads back as `1.2300000190734863`.
+        Ok(Value::Number(actual)) if web_number => finite(text).is_ok_and(|wanted| actual == wanted || actual == f64::from(wanted as f32)),
         Ok(value) => value.display().as_deref() == Some(expected.as_str()),
         Err(ax::AX_NO_VALUE) if roles::takes_text(role) => expected.is_empty(),
         Err(_) => false,
