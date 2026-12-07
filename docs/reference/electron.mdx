@@ -657,6 +657,7 @@ await electron.keyboard.type('hello', { delay: 20 });
 | `INVALID_ARGUMENT` | `native` is not a boolean. |
 | `UNSUPPORTED_CAPABILITY` | A native press off macOS, of a key the native driver has no name for (`Insert`, `+`, a character with no key on a US keyboard), or of a shortcut that quits, logs out, or force-quits (`Meta+Q`, `Meta+Alt+Escape`, `Meta+Shift+Backspace`). Also a native press in an app whose main process opened no inspector. |
 | `ACTION_FAILED` | A native press to a window that is hidden, minimized, not the app's key window, or a view with no OS window of its own. |
+| `INVALID_STATE` | The app quit before or during a native press. |
 | `ENGINE_FAILURE` | A native press without Accessibility permission, or with the native driver not installed. |
 
 #### `mouse`
@@ -744,6 +745,7 @@ const items = await electron.menu.items();
 | `INVALID_ARGUMENT` | `path` is not a non-empty array of strings and `RegExp`s, or a level matches more than one item. |
 | `ACTION_FAILED` | Within the budget, the item never was there, enabled, and an item that runs something. |
 | `UNSUPPORTED_CAPABILITY` | Off macOS. |
+| `INVALID_STATE` | The app quit before or during the call. |
 | `ENGINE_FAILURE` | No Accessibility permission, or the native driver is not installed. |
 
 #### `waitForURL`

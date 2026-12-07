@@ -70,6 +70,8 @@ describe('driverCall', () => {
     expect(await codeOf(driverCall(driver, budget(), true, failed('POLICY_DENIED', 'not_delivered')))).toBe('UNSUPPORTED_CAPABILITY');
     expect(await codeOf(driverCall(driver, budget(), false, failed('TIMEOUT', 'not_delivered')))).toBe('OPERATION_TIMEOUT');
     expect(await codeOf(driverCall(driver, budget(), false, failed('PERM_DENIED', 'not_delivered')))).toBe('ENGINE_FAILURE');
+    expect(await codeOf(driverCall(driver, budget(), false, failed('APP_NOT_FOUND', 'not_delivered')))).toBe('INVALID_STATE');
+    expect(await codeOf(driverCall(driver, budget(), false, failed('INTERNAL', 'not_delivered')))).toBe('ENGINE_FAILURE');
     const hidden = await driverCall(driver, budget(), true, failed('WINDOW_NOT_FOUND', 'not_delivered')).catch((error: unknown) => error);
     expect(hidden).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('not on screen') });
   });

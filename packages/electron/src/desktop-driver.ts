@@ -174,7 +174,8 @@ function driverError(error: DriverError, label: string, input: boolean): EngineE
   if (UNSUPPORTED_CODES.has(error.code)) return new EngineError('UNSUPPORTED_CAPABILITY', text, { retryable: false });
   if (error.code === 'TIMEOUT' && !input) return new EngineError('OPERATION_TIMEOUT', text, { retryable: false });
   if (error.code === 'PERM_DENIED') return new EngineError('ENGINE_FAILURE', `${text}. Grant Accessibility to the app that starts e2e, such as your terminal, then run again`, { retryable: false });
-  if (error.code === 'APP_NOT_FOUND' || error.code === 'INTERNAL') return new EngineError('ENGINE_FAILURE', text, { retryable: false });
+  if (error.code === 'APP_NOT_FOUND') return new EngineError('INVALID_STATE', `${label}: the app quit (${error.message})`, { retryable: false });
+  if (error.code === 'INTERNAL') return new EngineError('ENGINE_FAILURE', text, { retryable: false });
   // The OS lists no hidden or minimized window, and the app may not show one at all.
   if (error.code === 'WINDOW_NOT_FOUND') return new EngineError('NOT_ACTIONABLE', `${text}: the window is not on screen, and a native key goes to a shown window`, { retryable: false });
   return new EngineError('NOT_ACTIONABLE', text, { retryable: false });
