@@ -345,9 +345,10 @@ export function projectSnapshot(
       // A box with no area masks nothing, so it proves nothing about a field that may still show.
       if (rect === undefined || rect.width <= 0 || rect.height <= 0) unmaskable = true;
       else secureRects.push(rect);
-    } else if (rawStates.has('unread') && rect !== undefined && rect.width > 0 && rect.height > 0) {
-      // A web page's frame whose page the read could not reach may show a secure field: it is masked whole. One with no area shows nothing.
-      secureRects.push(rect);
+    } else if (rawStates.has('unread')) {
+      // A web page's frame whose page the read could not reach may show a secure field: it is masked whole. One with no area shows nothing; one with no bounds cannot be placed.
+      if (rect === undefined) unmaskable = true;
+      else if (rect.width > 0 && rect.height > 0) secureRects.push(rect);
     }
     const attributes: Record<string, string> = {};
     // Under the names a device node uses: the accessible name, and the developer's identifier, which is also the test id. A text's

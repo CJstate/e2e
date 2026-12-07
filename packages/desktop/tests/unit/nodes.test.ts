@@ -377,10 +377,12 @@ describe('projectSnapshot', () => {
     expect(screen.secureRects).toEqual([{ x: 10, y: 10, width: 50, height: 20 }]);
   });
 
-  it('masks a web frame no read reached, unless it has no area', () => {
+  it('masks a web frame no read reached, skips one with no area, and withholds masking for one with no bounds', () => {
     const frame = (width: number) => ({ role: 'group', states: ['unread'], bounds: { x: 10, y: 30, width, height: 40 } });
     const screen = projectSnapshot({ snapshot_id: 's', tree: { role: 'window', name: 'W', bounds: { x: 0, y: 0, width: 100, height: 100 }, children: [frame(60), frame(0)] } }, minter());
     expect(screen.secureRects).toEqual([{ x: 10, y: 30, width: 60, height: 40 }]);
+    const unplaced = projectSnapshot({ snapshot_id: 's', tree: { role: 'window', name: 'W', bounds: { x: 0, y: 0, width: 100, height: 100 }, children: [{ role: 'group', states: ['unread'] }] } }, minter());
+    expect(unplaced.secureRects).toBeUndefined();
   });
 
   it('withholds masking for a secure field whose box has no area', () => {
