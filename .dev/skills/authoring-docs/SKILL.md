@@ -186,7 +186,7 @@ question the reader asks:
 | may want a long procedure that isn't the point of the page | `ShowMore` | Bug bash "What the agent does" |
 | compares 3+ options with the same fields | table | plan -> login command |
 | must not miss a requirement | `Note`, at most one per section | Node.js version |
-| can lose data or leak a secret, or uses an experimental API | `Warning` | unmasked video with a typed password |
+| can lose data or leak a secret | `Warning` | unmasked video with a typed password |
 | wants to see the result | `Video` with a one-line caption | `init` recording |
 
 - The text that stays visible must make sense without the folded part.

@@ -247,7 +247,11 @@ e2e run --watch --debounce 200
   a half-printed summary.
 - **On by default at 50 ms.** Format-on-save hits everyone.
 
-Not in this PR: a debounce per project.
+<details><summary>Not in this PR</summary>
+
+- A debounce per project.
+
+</details>
 
 ## How it works
 

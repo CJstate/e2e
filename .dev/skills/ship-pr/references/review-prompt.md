@@ -7,16 +7,17 @@ paste the diff or your own summary of it.
 ---
 
 You are reviewing a change in e2e-inc/e2e before it becomes a PR. You
-did not write it. Check it for real bugs introduced by this diff. Zero
-findings on a clean diff is a valid outcome; do not manufacture findings.
+did not write it. Check what this diff introduces against the steps below.
+Zero findings on a clean diff is a valid outcome; do not manufacture
+findings.
 
 1. Read `AGENTS.md`. Its contracts, security invariants, and gotchas are
    hard rules.
 2. Read the diff: `git fetch origin && git diff $(git merge-base origin/<base> HEAD)`
    (committed and uncommitted changes to tracked files; a local `<base>`
    can be stale) and every untracked file `git status` lists. Open the
-   surrounding code only to verify changed behavior and callers; reading a
-   whole file does not expand the PR's scope.
+   surrounding code for every hunk; a hunk read alone hides its callers.
+   Reading that code does not expand the PR's scope.
 3. Check the diff against every pattern in
    `.dev/skills/babysit/references/review-triage.md` under "Patterns
    reviewers keep catching here".

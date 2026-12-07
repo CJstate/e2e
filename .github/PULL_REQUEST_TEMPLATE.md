@@ -39,7 +39,7 @@ two or three sentences on the flow, then the file:line of each moving part. -->
 Up to three bullets on what you saw, in plain words. `Not run: ...` for what you could not check.
 Exact commands and output go in a <details> fold. Then what the change calls for:
 - A fix: the bug and the fix in a `| main | this PR |` table.
-- A speedup, or a change to hot runner, agent, or engine loops: the `pnpm bench:ab` output in the fold.
+- A speedup, or a runner, agent, or engine change: the `pnpm bench:ab` output in the fold.
 - Terminal output or UI: a recording from `pnpm record:terminal`.
 - On-screen behavior: the video from `e2e run --video`.
 -->

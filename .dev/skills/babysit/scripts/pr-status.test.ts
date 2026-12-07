@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acknowledges, countPostOpenPushes, summarize } from './pr-status.ts';
+import { acknowledges, countPostOpenPushes, headPushTimes, summarize } from './pr-status.ts';
 
 const reply = (text: string) => `_[model] responding on behalf of Owner_\n\n${text}`;
 
@@ -151,6 +151,21 @@ test('postOpenPushes counts push times, not commit dates, and clusters close one
   });
   assert.equal(status.postOpenPushes, 2);
   assert.equal(status.resolvedThreads, 1);
+});
+
+test('headPushTimes skips the head the PR opened with, even when its suite starts late', () => {
+  const suite = (createdAt: string) => ({ nodes: [{ createdAt }] });
+  assert.deepEqual(
+    headPushTimes('2026-09-28T10:00:00Z', [
+      { committedDate: '2026-09-28T09:40:00Z' },
+      { committedDate: '2026-09-28T09:55:00Z', checkSuites: suite('2026-09-28T10:03:00Z') },
+      {
+        committedDate: '2026-09-28T10:20:00Z',
+        checkSuites: { nodes: [{ createdAt: '2026-09-28T10:22:00Z' }, { createdAt: '2026-09-28T10:21:00Z' }] },
+      },
+    ]),
+    ['2026-09-28T10:21:00Z'],
+  );
 });
 
 test("unacknowledged comments block whenever they were posted, except the agent's own", () => {

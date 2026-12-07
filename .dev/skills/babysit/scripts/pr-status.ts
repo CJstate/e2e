@@ -138,6 +138,23 @@ export function countPostOpenPushes(createdAt: string | undefined, pushTimes: st
   return pushes;
 }
 
+type PushedCommit = { committedDate: string; checkSuites?: { nodes: { createdAt: string }[] } };
+
+/**
+ * When each head was pushed: its first check suite, since commit dates say when it was
+ * written. Skips the head the PR opened with, whose suite can start past the grace period.
+ */
+export function headPushTimes(createdAt: string | undefined, commits: PushedCommit[]): string[] {
+  const openedAt = createdAt === undefined ? Number.NaN : Date.parse(createdAt);
+  const initialHead = commits.findLastIndex((commit) => Date.parse(commit.committedDate) <= openedAt);
+  return commits.slice(initialHead + 1).flatMap((commit) =>
+    (commit.checkSuites?.nodes ?? [])
+      .map((suite) => suite.createdAt)
+      .toSorted()
+      .slice(0, 1),
+  );
+}
+
 /** Reduces raw GitHub data to blockers, pending work, and a verdict: READY, WAITING, ACTION, or CLOSED. */
 export function summarize({
   pr,
@@ -292,7 +309,7 @@ function fetchStatus(selector: string | null) {
     ]),
   ) as PullRequest;
   const [owner, repo] = new URL(pr.url).pathname.split('/').slice(1, 3);
-  const query = `query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){timelineItems(first:100,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}} commits(last:100){nodes{commit{checkSuites(first:20){nodes{createdAt}}}}} reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line root:comments(first:1){nodes{databaseId author{login} body url}} latest:comments(last:1){nodes{author{login} body}}}}}}}`;
+  const query = `query($owner:String!,$repo:String!,$number:Int!,$after:String,$withPushes:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){timelineItems(first:100,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]) @include(if:$withPushes){nodes{... on HeadRefForcePushedEvent{createdAt}}} commits(last:100) @include(if:$withPushes){nodes{commit{committedDate checkSuites(first:20){nodes{createdAt}}}}} reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line root:comments(first:1){nodes{databaseId author{login} body url}} latest:comments(last:1){nodes{author{login} body}}}}}}}`;
   const threads: Thread[] = [];
   let forcePushes: string[] = [];
   let headPushes: string[] = [];
@@ -310,6 +327,8 @@ function fetchStatus(selector: string | null) {
         `repo=${repo}`,
         '-F',
         `number=${pr.number}`,
+        '-F',
+        `withPushes=${after === null}`,
         ...(after === null ? [] : ['-f', `after=${after}`]),
       ]),
     ) as {
@@ -317,7 +336,7 @@ function fetchStatus(selector: string | null) {
         repository: {
           pullRequest: {
             timelineItems?: { nodes: { createdAt?: string }[] };
-            commits?: { nodes: { commit: { checkSuites?: { nodes: { createdAt: string }[] } } }[] };
+            commits?: { nodes: { commit: PushedCommit }[] };
             reviewThreads: ThreadPage;
           };
         };
@@ -328,10 +347,10 @@ function fetchStatus(selector: string | null) {
       forcePushes = (prData.timelineItems?.nodes ?? [])
         .map((node) => node.createdAt)
         .filter((createdAt): createdAt is string => typeof createdAt === 'string');
-      headPushes = (prData.commits?.nodes ?? []).flatMap(({ commit }) => {
-        const starts = (commit.checkSuites?.nodes ?? []).map((suite) => suite.createdAt).toSorted();
-        return starts.slice(0, 1);
-      });
+      headPushes = headPushTimes(
+        pr.createdAt,
+        (prData.commits?.nodes ?? []).map(({ commit }) => commit),
+      );
     }
     const page = prData.reviewThreads;
     threads.push(...page.nodes);

@@ -45,8 +45,9 @@ Reply with the one fact or boundary, then resolve. Common shapes:
   design thread unilaterally).
 - **Pre-existing.** `git blame` or `git log -L` shows the flagged lines
   predate the branch. Even if real and reproducible, do not pull it into
-  this PR: open a follow-up issue/ticket, cite it, and resolve (escalate
-  only if it is a security regression this PR worsens).
+  this PR: open a follow-up issue/ticket, cite it, and resolve. A
+  pre-existing security invariant break gets the follow-up but stays
+  unresolved and goes in the handoff (see Escalate).
 - **Wording or edge-case hardening.** A doc/changeset micro-qualification
   that does not fix a factual error, or defensive hardening for an exotic
   edge case (like `__proto__` CSS tag names or synthetic host overrides).
@@ -77,9 +78,10 @@ Check `postOpenPushes` from `pr-status.ts`. After **2 fix-push rounds on a
 PR**, do not push again for non-blockers (wording tweaks, optional nits,
 speculative hardening, or narrower edge cases on a heuristic or doc block).
 Reply that the remaining non-blocking items are out of scope for this PR,
-resolve them, and list anything worth tracking in the handoff. Keep pushing
+resolve the bot threads, leave human design threads and escalated ones
+unresolved, and list anything worth tracking in the handoff. Keep pushing
 only for red CI, conflicts, standing change requests, or genuine
-user-visible / security / data-loss blockers.
+user-visible, security, contract, race, or data-loss blockers.
 
 ## Patterns reviewers keep catching here
 

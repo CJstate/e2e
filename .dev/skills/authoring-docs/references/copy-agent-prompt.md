@@ -6,8 +6,8 @@ the page explains a concept, or the task is one command or one install and
 a config change.
 
 The import path is relative to the page. Use `./snippets/` for a top-level
-page and `../snippets/` for a page in `docs/ci/`, `docs/integrations/`, or
-`docs/migrate/`.
+page and `../snippets/` for a page one directory down, like `docs/ci/`,
+`docs/frameworks/`, `docs/integrations/`, or `docs/migrate/`.
 
 ```mdx
 import { SetupPrompt } from './snippets/setup-prompt-card.jsx';

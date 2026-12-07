@@ -61,8 +61,8 @@ in `AGENTS.md`; tests that pass without the change; unreachable code.
 
 ## 4. Check what CI cannot
 
-CI builds, lints, typechecks, and runs every test. Don't rerun or report
-any of it.
+CI builds, lints, typechecks, and runs the tests. Don't rerun or report
+any of it, except a suite CI skipped that the change touches: name it.
 
 Run something only to settle a finding, and only when the author is in
 `.github/team.txt` or a maintainer asked: reproduce a suspected bug through
@@ -110,7 +110,7 @@ gh api repos/e2e-inc/e2e/pulls/<number>/reviews --input review.json
   "event": "COMMENT",
   "body": "<summary>",
   "comments": [
-    { "path": "packages/core/src/cache/lock.ts", "line": 92, "start_line": 88, "side": "RIGHT", "body": "**Must fix:** ..." }
+    { "path": "packages/core/src/cache/lock.ts", "line": 92, "side": "RIGHT", "start_line": 88, "start_side": "RIGHT", "body": "**Must fix:** ..." }
   ]
 }
 ```

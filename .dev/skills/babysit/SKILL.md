@@ -59,9 +59,9 @@ your own sleep loop.
    2. **Threads.** Triage each one with
       [references/review-triage.md](references/review-triage.md). Read the code
       it points at before deciding. Real: fix it in this PR. Noise: reply
-      with the disproof. Owner's call (security invariants, public contract,
-      wire schemas, release config, or out of scope): reply, leave it
-      unresolved, and list it in the handoff.
+      with the disproof. Owner's call (a security invariant, public contract,
+      wire schema, or release config this PR did not break, or out of
+      scope): reply, leave it unresolved, and list it in the handoff.
    3. **Failing checks.** Read the log first
       (`gh run view <run-id> --log-failed`).
       - A failure in code this diff touches is a fix.
@@ -153,8 +153,8 @@ direction:
 
 Check `postOpenPushes` from `pr-status.ts`: once `postOpenPushes >= 2`, stop
 pushing for non-blockers (wording tweaks, edge-case hardening, optional nits).
-Only red CI, a conflict, an in-scope change request, or a real user-visible /
-security / data-loss blocker justifies another push.
+Only red CI, a conflict, an in-scope change request, or a real user-visible,
+security, contract, race, or data-loss blocker justifies another push.
 
 ## Hand off
 

@@ -13,8 +13,8 @@ placeholder:
   Use it on every `<Card>` that links to the page.
 - Every vendor page also gets a card on its section's overview:
   `docs/integrations/index.mdx`, `docs/ci.mdx`, or `docs/migrate/index.mdx`.
-- A near-black mark needs a `filter: invert(1)` rule for dark mode in the
-  site's styles, like Expo's and TestMu AI's. Say so in the PR.
+- A near-black mark disappears in dark mode, and the site has no rule that
+  inverts it yet (Expo's mark has this problem). Say so in the PR.
 
 Take the logo from the vendor's own site or press kit, usually the favicon
 SVG for the mark. If you can't get a logo, stop and ask the user. Don't
