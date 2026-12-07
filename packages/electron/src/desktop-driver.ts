@@ -149,7 +149,7 @@ export async function driverCall<T>(
   let outcome: Envelope<T>;
   try {
     const call = { ...(inputId === undefined ? {} : { inputId }), timeoutMs: Math.max(1, budget.deadline.remaining()) };
-    outcome = await (input ? budget.send(() => start(call)) : start(call));
+    outcome = await (input ? budget.sendUnlessRefused(() => start(call), (answer) => !answer.ok && answer.error.disposition?.delivery === 'not_delivered') : start(call));
   } finally {
     signal.removeEventListener('abort', cancel);
   }

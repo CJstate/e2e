@@ -47,6 +47,18 @@ export class Budget {
     return input();
   }
 
+  /**
+   * Sends one input as `send` does, but when `refused` says its answer is a
+   * refusal that reached nothing, leaves the budget as it was before, so a
+   * later timeout in a retry is not reported as one that may have committed.
+   */
+  async sendUnlessRefused<T>(input: () => Promise<T>, refused: (answer: T) => boolean): Promise<T> {
+    const before = this.sent;
+    const answer = await this.send(input);
+    if (refused(answer)) this.sent = before;
+    return answer;
+  }
+
   /** Runs `work` within the budget and the operation's signal, its failures translated into engine errors. */
   async run<T>(work: () => Promise<T>): Promise<T> {
     try {

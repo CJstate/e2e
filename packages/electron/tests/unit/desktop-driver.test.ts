@@ -50,6 +50,17 @@ describe('driverCall', () => {
     expect(read?.inputId).toBeUndefined();
   });
 
+  it('leaves the budget unsent after an input the driver refused with nothing sent', async () => {
+    const driver = fakeDriver();
+    const timedOut = (budget: Budget, answer: ReturnType<typeof failed>): Promise<unknown> =>
+      budget.run(async () => {
+        await driverCall(driver, budget, true, answer).catch(() => undefined);
+        throw new EngineError('OPERATION_TIMEOUT', 'later read timed out', { retryable: false });
+      });
+    expect(await codeOf(timedOut(new Budget(operation(), 'menu.click'), failed('ACTION_FAILED', 'not_delivered')))).toBe('OPERATION_TIMEOUT');
+    expect(await codeOf(timedOut(new Budget(operation(), 'menu.click'), failed('ACTION_FAILED', 'delivered_unverified')))).toBe('ACTION_MAY_HAVE_COMMITTED');
+  });
+
   it('maps a failure by whether the driver says the input was sent', async () => {
     const driver = fakeDriver();
     const budget = (): Budget => new Budget(operation(), 'press');
