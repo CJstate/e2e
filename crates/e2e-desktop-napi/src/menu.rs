@@ -133,9 +133,14 @@ fn menu_bar(pid: i32) -> Outcome<Element> {
 }
 
 /// The items of a menu bar, or of the menu an item opens: the menu bar's own children, or the items of an item's one `AXMenu` child.
+/// The menu bar leaves out its first menu when it is the system's Apple menu (Restart, Shut Down, Log Out), which
+/// belongs to no app.
 fn items_of(element: &Element, menu_bar: bool) -> Outcome<Vec<Element>> {
-    let children = all_children(element)?;
+    let mut children = all_children(element)?;
     if menu_bar {
+        if children.first().is_some_and(|first| first.text("AXTitle").as_deref() == Some("Apple")) {
+            children.remove(0);
+        }
         return Ok(children);
     }
     match children.into_iter().next() {
@@ -198,7 +203,8 @@ fn read_items(element: &Element, menu_bar: bool, depth: usize, deadline: Instant
 }
 
 /// Every item of the app's menu bar, with their submenus, from the menu named for the app on. Items macOS adds to an
-/// app's menus (in Edit and Window) are listed too, in the system's language. Separators and hidden items are not.
+/// app's menus (in Edit and Window) are listed too, in the system's language. Separators, hidden items, and the
+/// Apple menu are not.
 pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
     read_items(&menu_bar(pid)?, true, 0, deadline)
 }

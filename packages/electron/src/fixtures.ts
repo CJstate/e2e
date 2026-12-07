@@ -125,7 +125,7 @@ export interface ElectronMenu {
   /**
    * Every item of the menu bar, with their submenus, from the menu named for
    * the app on. Items macOS adds (in Edit and Window) are listed too.
-   * Separators and hidden items are not.
+   * Separators, hidden items, and the system's Apple menu are not.
    */
   items(): Promise<readonly ElectronMenuItem[]>;
   /**

@@ -720,7 +720,8 @@ const items = await electron.menu.items();
   accelerator as `shortcut` in the `press` grammar (`'Shift+Meta+D'`, which
   `keyboard.press(shortcut, { native: true })` presses), and `submenu`.
   Items macOS adds to Edit and Window are listed too, in the system's
-  language. Separators and hidden items are not. `shortcut` is absent for a
+  language. Separators, hidden items, and the system's Apple menu are not,
+  so `click()` can't reach Restart or Log Out. `shortcut` is absent for a
   key a native press can't press: `+`, shifted punctuation such as `?`, and
   a shortcut that needs the Fn key.
 - Electron updates `checked` up to a second after a click changed it. Check
