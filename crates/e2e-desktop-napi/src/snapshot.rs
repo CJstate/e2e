@@ -724,7 +724,7 @@ impl Walk {
                     .any(|action| matches!(*action, "Click" | "SetValue" | "Select" | "Scroll" | "RightClick" | "TypeText" | "Expand" | "ScrollTo")))
         {
             let reference = format!("@{}:e{}", self.snapshot, self.refs.len() + 1);
-            self.refs.push((reference.clone(), Entry { element: element.clone(), pid: self.pid, window: self.window }));
+            self.refs.push((reference.clone(), Entry { element: element.clone(), pid: self.pid, window: self.window, web_content: at.web }));
             Some(reference)
         } else {
             None

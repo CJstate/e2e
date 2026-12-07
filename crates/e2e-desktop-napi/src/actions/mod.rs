@@ -537,10 +537,10 @@ fn run(reference: &str, action: Action, deadline: Instant) -> Outcome<()> {
             Ok(())
         }
         Action::Focus => focus(element, deadline),
-        Action::Clear => set_value(element, "", deadline),
+        Action::Clear => set_value(&entry, "", deadline),
         Action::Check(wanted) => check(element, wanted, deadline),
         Action::ScrollTo => reveal(element, deadline, "scroll into view").map(|_| ()),
-        Action::SetValue(text) => set_value(element, &text, deadline),
+        Action::SetValue(text) => set_value(&entry, &text, deadline),
         Action::SelectAll => select_all(element, deadline),
         Action::Select(label) => select(&entry, &label, deadline),
         Action::Scroll { direction, pages } => scroll(element, &direction, pages),

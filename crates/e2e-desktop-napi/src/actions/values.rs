@@ -235,7 +235,8 @@ pub(super) fn finite(text: &str) -> Result<f64, ()> {
     text.trim().parse::<f64>().ok().filter(|number| number.is_finite()).ok_or(())
 }
 
-pub(super) fn set_value(element: &Element, text: &str, deadline: Instant) -> Outcome<()> {
+pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome<()> {
+    let element = &entry.element;
     // A disabled field takes no value: wait for it to be enabled, as a fill's actionability wait does.
     enabled(element, deadline, "set value")?;
     let (ax_role, role) = role_of(element, "set value")?;
@@ -294,7 +295,10 @@ pub(super) fn set_value(element: &Element, text: &str, deadline: Instant) -> Out
     };
     // The reads above can take long on a slow app; the caller may have given up since.
     go("set value").map_err(|failure| if moved_focus { failure.delivered() } else { failure })?;
-    let written = match (numeric, finite(text)) {
+    // A web page's number input reads its value as a number, and reads back as one, but Chromium clears it when a
+    // number is written: it takes the text.
+    let web_number = entry.web_content && role == "incrementor";
+    let written = match (numeric && !web_number, finite(text)) {
         (true, Ok(number)) => element.set_number("AXValue", number),
         _ => element.set_text("AXValue", text),
     };
@@ -311,7 +315,7 @@ pub(super) fn set_value(element: &Element, text: &str, deadline: Instant) -> Out
         }
         return Err(Failure::unconfirmed(codes::ACTION_FAILED, "the secure field did not take the whole text set"));
     }
-    let expected = if numeric { finite(text).map(ax::format_number).unwrap_or_else(|_| text.to_owned()) } else { text.to_owned() };
+    let expected = if numeric || web_number { finite(text).map(ax::format_number).unwrap_or_else(|_| text.to_owned()) } else { text.to_owned() };
     // An empty AppKit text field may answer no value at all, which reads as empty, as the projection reads it.
     let shown = || match element.attribute("AXValue") {
         Ok(value) => value.display().as_deref() == Some(expected.as_str()),
