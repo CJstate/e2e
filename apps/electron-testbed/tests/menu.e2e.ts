@@ -87,8 +87,9 @@ test.describe('electron.keyboard.press({ native: true })', () => {
     await expect.poll(async () => (await counts(electron)).menuCounts).toBe(4);
   });
 
-  test.skipIf(process.platform !== 'darwin')('refuses a hidden window, and a shortcut that would quit', async ({ app, electron }) => {
-    await app.open();
+  test.skipIf(process.platform !== 'darwin')('refuses a hidden window, and a shortcut that would quit', async ({ electron }) => {
+    // Hidden even in a headed run (E2E_ELECTRON_HEADED=1), which shows the windows.
+    await electron.launch({ env: { E2E_ELECTRON_HIDDEN: '1' } });
     expect(await failure(electron.keyboard.press('Meta+Shift+K', { native: true }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('not on screen') });
     expect(await failure(electron.keyboard.press('Meta+Q', { native: true }))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(await failure(electron.keyboard.press('Meta+K', { native: 'yes' } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
