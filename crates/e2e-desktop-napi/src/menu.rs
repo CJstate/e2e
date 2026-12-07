@@ -6,6 +6,7 @@
 use crate::actions::{guarded, perform, unread};
 use crate::ax::{self, Element, Value};
 use crate::failure::{Failure, Outcome, codes};
+use crate::layout::{self, Layer};
 use serde::Serialize;
 use std::time::Instant;
 
@@ -88,16 +89,45 @@ fn character_key(character: char) -> Option<String> {
     Some(named.to_owned())
 }
 
+/// The current keyboard layout's key tables, read once per menu read: a native press of a shortcut with Command,
+/// Control, or Alt needs the key that types its character on this layout (`input::parse_combo`), in the Command layer
+/// when Command is held. A table that cannot be read has no keys, as the press then refuses.
+struct Keys {
+    command: Option<Vec<(u16, char)>>,
+    plain: Option<Vec<(u16, char)>>,
+}
+
+impl Keys {
+    fn read() -> Self {
+        Keys { command: layout::characters(Layer::Command), plain: layout::characters(Layer::Plain) }
+    }
+
+    fn has(&self, character: char, command: bool) -> bool {
+        let table = if command { &self.command } else { &self.plain };
+        table.as_deref().is_some_and(|table| layout::code_for(character.to_ascii_lowercase(), table).is_some())
+    }
+}
+
 /// A key equivalent in the `press` grammar: Control, Alt, Shift, and Meta, in the order macOS shows them, then the key.
-fn shortcut(character: Option<&str>, glyph: Option<i64>, modifiers: i64) -> Option<String> {
+/// `has_key` says whether this Mac's layout has a key for a character with Command held or not; a shortcut whose
+/// character has none (`Control+2` on AZERTY, where the digits need Shift) is left out.
+fn shortcut(character: Option<&str>, glyph: Option<i64>, modifiers: i64, has_key: &dyn Fn(char, bool) -> bool) -> Option<String> {
     if modifiers & !MODIFIERS_NAMED != 0 {
         return None;
     }
+    let command = modifiers & MODIFIER_NO_COMMAND == 0;
     let key = match character.filter(|text| !text.is_empty()) {
         Some(text) => {
             let mut characters = text.chars();
             match (characters.next(), characters.next()) {
-                (Some(character), None) => character_key(character)?,
+                (Some(character), None) => {
+                    let key = character_key(character)?;
+                    let printed = key.len() == 1 && character.is_ascii_graphic();
+                    if printed && (command || modifiers & (MODIFIER_CONTROL | MODIFIER_OPTION) != 0) && !has_key(character, command) {
+                        return None;
+                    }
+                    key
+                }
                 _ => return None,
             }
         }
@@ -168,7 +198,8 @@ struct ItemFacts {
     has_submenu: bool,
 }
 
-fn facts(element: &Element, in_menu_bar: bool) -> Outcome<Option<ItemFacts>> {
+/// An item's facts; its shortcut only with the layout's `keys`, which a read that presses nothing skips.
+fn facts(element: &Element, in_menu_bar: bool, keys: Option<&Keys>) -> Outcome<Option<ItemFacts>> {
     let values = element.attributes(&ITEM_ATTRIBUTES).map_err(|error| unread(error, "read a menu item"))?;
     let text = |index: usize| values[index].as_ref().and_then(Value::text).map(str::to_owned);
     let number = |index: usize| match values[index].as_ref() {
@@ -184,19 +215,22 @@ fn facts(element: &Element, in_menu_bar: bool) -> Outcome<Option<ItemFacts>> {
         title,
         enabled: values[2].as_ref().and_then(Value::boolean).unwrap_or(true),
         checked: text(3).is_some_and(|mark| !mark.is_empty()),
-        shortcut: if has_submenu { None } else { shortcut(text(4).as_deref(), number(5), number(6).unwrap_or(0)) },
+        shortcut: match keys {
+            Some(keys) if !has_submenu => shortcut(text(4).as_deref(), number(5), number(6).unwrap_or(0), &|character, command| keys.has(character, command)),
+            _ => None,
+        },
         has_submenu,
     }))
 }
 
-fn read_items(element: &Element, menu_bar: bool, depth: usize, deadline: Instant) -> Outcome<Vec<MenuItem>> {
+fn read_items(element: &Element, menu_bar: bool, depth: usize, keys: &Keys, deadline: Instant) -> Outcome<Vec<MenuItem>> {
     let mut out = Vec::new();
     for item in items_of(element, menu_bar)? {
         if Instant::now() >= deadline {
             return Err(Failure::timeout("read the menu bar"));
         }
-        let Some(facts) = facts(&item, menu_bar)? else { continue };
-        let submenu = if facts.has_submenu && depth < MAX_DEPTH { Some(read_items(&item, false, depth + 1, deadline)?) } else { None };
+        let Some(facts) = facts(&item, menu_bar, Some(keys))? else { continue };
+        let submenu = if facts.has_submenu && depth < MAX_DEPTH { Some(read_items(&item, false, depth + 1, keys, deadline)?) } else { None };
         out.push(MenuItem { title: facts.title, enabled: facts.enabled, checked: facts.checked, shortcut: facts.shortcut, submenu });
     }
     Ok(out)
@@ -206,7 +240,7 @@ fn read_items(element: &Element, menu_bar: bool, depth: usize, deadline: Instant
 /// app's menus (in Edit and Window) are listed too, in the system's language. Separators, hidden items, and the
 /// Apple menu are not.
 pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
-    read_items(&menu_bar(pid)?, true, 0, deadline)
+    read_items(&menu_bar(pid)?, true, 0, &Keys::read(), deadline)
 }
 
 /// Presses the menu item `path` names, one title per level from the menu bar down, each the one item with exactly
@@ -259,7 +293,7 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
 fn level(parent: &Element, menu_bar: bool) -> Outcome<Vec<(Element, ItemFacts)>> {
     let mut out = Vec::new();
     for item in items_of(parent, menu_bar)? {
-        if let Some(facts) = facts(&item, menu_bar)? {
+        if let Some(facts) = facts(&item, menu_bar, None)? {
             out.push((item, facts));
         }
     }
@@ -289,24 +323,35 @@ fn quoted(path: &[&str]) -> String {
 mod tests {
     use super::shortcut;
 
+    /// A layout with a key for every character.
+    const ANY: fn(char, bool) -> bool = |_, _| true;
+
     #[test]
     fn names_a_key_equivalent_in_the_press_grammar() {
-        assert_eq!(shortcut(Some("K"), None, 0).as_deref(), Some("Meta+K"));
-        assert_eq!(shortcut(Some("D"), None, 1).as_deref(), Some("Shift+Meta+D"));
-        assert_eq!(shortcut(Some("F"), None, 4 | 2).as_deref(), Some("Control+Alt+Meta+F"));
-        assert_eq!(shortcut(Some("x"), None, 8).as_deref(), Some("x"));
-        assert_eq!(shortcut(Some("X"), None, 8).as_deref(), Some("x"));
-        assert_eq!(shortcut(Some("X"), None, 8 | 1).as_deref(), Some("Shift+x"));
-        assert_eq!(shortcut(Some("/"), None, 0).as_deref(), Some("Meta+/"));
-        assert_eq!(shortcut(Some("\u{f700}"), None, 2).as_deref(), Some("Alt+Meta+ArrowUp"));
-        assert_eq!(shortcut(None, Some(0x6F + 4), 0).as_deref(), Some("Meta+F5"));
-        assert_eq!(shortcut(None, Some(0x1B), 8).as_deref(), Some("Escape"));
+        assert_eq!(shortcut(Some("K"), None, 0, &ANY).as_deref(), Some("Meta+K"));
+        assert_eq!(shortcut(Some("D"), None, 1, &ANY).as_deref(), Some("Shift+Meta+D"));
+        assert_eq!(shortcut(Some("F"), None, 4 | 2, &ANY).as_deref(), Some("Control+Alt+Meta+F"));
+        assert_eq!(shortcut(Some("x"), None, 8, &ANY).as_deref(), Some("x"));
+        assert_eq!(shortcut(Some("X"), None, 8, &ANY).as_deref(), Some("x"));
+        assert_eq!(shortcut(Some("X"), None, 8 | 1, &ANY).as_deref(), Some("Shift+x"));
+        assert_eq!(shortcut(Some("/"), None, 0, &ANY).as_deref(), Some("Meta+/"));
+        assert_eq!(shortcut(Some("\u{f700}"), None, 2, &ANY).as_deref(), Some("Alt+Meta+ArrowUp"));
+        assert_eq!(shortcut(None, Some(0x6F + 4), 0, &ANY).as_deref(), Some("Meta+F5"));
+        assert_eq!(shortcut(None, Some(0x1B), 8, &ANY).as_deref(), Some("Escape"));
         // `+` is the grammar's separator, and a key this reader cannot name is left out rather than guessed.
-        assert_eq!(shortcut(Some("+"), None, 0), None);
+        assert_eq!(shortcut(Some("+"), None, 0, &ANY), None);
         // Shifted punctuation has no key of its own in a native press, and Fn (0x10, Toggle Full Screen's) has no name.
-        assert_eq!(shortcut(Some("?"), None, 0), None);
-        assert_eq!(shortcut(Some("F"), None, 0x10 | 8), None);
-        assert_eq!(shortcut(None, Some(0x14), 0), None);
-        assert_eq!(shortcut(None, None, 0), None);
+        assert_eq!(shortcut(Some("?"), None, 0, &ANY), None);
+        assert_eq!(shortcut(Some("F"), None, 0x10 | 8, &ANY), None);
+        assert_eq!(shortcut(None, Some(0x14), 0, &ANY), None);
+        assert_eq!(shortcut(None, None, 0, &ANY), None);
+        // A layout with no unshifted key for the character (AZERTY's `2`) has no shortcut a native press can press; a
+        // key equivalent without Command, Control, or Alt is typed, not looked up.
+        let azerty = |character: char, _| character != '2';
+        assert_eq!(shortcut(Some("2"), None, 4 | 8, &azerty), None);
+        assert_eq!(shortcut(Some("2"), None, 0, &azerty), None);
+        assert_eq!(shortcut(Some("K"), None, 0, &azerty).as_deref(), Some("Meta+K"));
+        assert_eq!(shortcut(Some("2"), None, 8, &azerty).as_deref(), Some("2"));
+        assert_eq!(shortcut(None, Some(0x1B), 0, &|_, _| false).as_deref(), Some("Meta+Escape"));
     }
 }
