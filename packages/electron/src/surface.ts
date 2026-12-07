@@ -441,9 +441,11 @@ export class ElectronSurface {
    */
   async pressNativeKey(key: string, operation: OperationContext): Promise<void> {
     const window = this.requireWindow();
-    const combo = nativeCombo(key, window.page.keyboard.modifiers());
+    // Refused before it waits its turn; the modifiers held when the turn comes are added then.
+    nativeCombo(key);
     const driver = nativeDriver('a native key press');
     await this.act(operation, 'keyboard.press', window, async (budget) => {
+      const combo = nativeCombo(key, window.page.keyboard.modifiers());
       const windowId = await this.app.osWindowId(window.page);
       if (windowId === undefined) throw notActionable('a native key goes to an OS window, and the active window is a view inside one: activate the window that holds it');
       const pid = this.app.pid();

@@ -85,6 +85,10 @@ test.describe('electron.keyboard.press({ native: true })', () => {
     await electron.keyboard.press('Shift+K', { native: true });
     await electron.keyboard.up('Meta');
     await expect.poll(async () => (await counts(electron)).menuCounts).toBe(4);
+    // Also when the press is called before the hold has gone through: it takes its turn after it.
+    await Promise.all([electron.keyboard.down('Meta'), electron.keyboard.press('Shift+K', { native: true })]);
+    await electron.keyboard.up('Meta');
+    await expect.poll(async () => (await counts(electron)).menuCounts).toBe(5);
   });
 
   test.skipIf(process.platform !== 'darwin')('refuses a hidden window, and a shortcut that would quit', async ({ electron }) => {
