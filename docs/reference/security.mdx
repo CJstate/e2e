@@ -240,8 +240,9 @@ The runner replaces every registered secret value with `<secret:name>` in:
 - model input, including project tool results, structured text fields, tool
   or engine error messages, and a tool's description with the `description`,
   `title` and `$comment` texts of its input schema (in the
-  [ACP executor](/subscriptions#use-your-coding-agent)'s tool list, the
-  tool's own description only), and the same three texts in an
+  [ACP executor](/subscriptions#use-your-coding-agent)'s tool list before
+  `@e2e-dev/acp` 0.1.6, the tool's own description only), and the same
+  three texts in an
   `agent.extract` schema, as the model and a custom executor's `answer`
   read it,
 - reports and trace pages, including skip reasons and AI trace tool results,
@@ -365,8 +366,8 @@ Redaction matches strings. These pass through:
   arguments. The model repeats them to call the tool, or the provider reads
   them, so masking them would change the tool. The
   [ACP executor](/subscriptions#use-your-coding-agent) lists tools itself:
-  it masks each tool's own description with the values known when its
-  coding agent reads the list, and not field descriptions,
+  it masks each tool's descriptions with the values known when its coding
+  agent reads the list,
 - a description that is not a text string, and one inside a part of a
   tool's input schema that is not plain data: a class instance, a proxy, or
   an object or list with a `toJSON` method of its own or with a property
