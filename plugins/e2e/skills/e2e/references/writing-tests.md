@@ -600,8 +600,9 @@ background: `waitForPopup(() => trigger)` makes it active and returns it.
   `emulateMedia({ colorScheme, reducedMotion })`.
 - **Dialogs and downloads:** register `onDialog('accept' | 'dismiss' |
   handler)` before the tap that opens the dialog. A dialog no handler takes
-  is answered by the target's `web({ dialogs: 'accept' | 'dismiss' })`, or
-  fails the next step with `APP_NOT_OPEN` when that is unset.
+  is answered by the target's `web({ dialogs: 'accept' | 'dismiss' })`
+  (`@e2e-dev/web` 0.17.3 or later), or fails the next step with
+  `APP_NOT_OPEN` when that is unset.
   `waitForDownload(() => trigger)` returns `{ path, absolutePath,
   suggestedFilename }`: read the saved file through `absolutePath`.
 - **Identity:** `name` (`'chromium'`, `'firefox'`, or `'webkit'`; always

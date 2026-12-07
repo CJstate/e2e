@@ -169,7 +169,8 @@ on a `web()` target), `bundleId` or `appPath` (a device target needs one),
 a hosted `BrowserProvider`), `viewport` (default 1280x720), `headers`,
 `basicAuth`, `locale`, `timezoneId`, `colorScheme`, `testIdAttribute`,
 `dialogs` (`'accept'` or `'dismiss'` answers every native dialog no
-`browser.onDialog` handler takes; set it for `e2e explore` and bug bashes),
+`browser.onDialog` handler takes; set it for `e2e explore` and bug bashes;
+`@e2e-dev/web` 0.17.3 or later),
 and more. Two browsers on one app declaration:
 
 ```ts

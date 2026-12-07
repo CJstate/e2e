@@ -202,8 +202,9 @@ targets: [{ name: 'web', engine: web({ dialogs: 'accept' }), app: { url: 'http:/
 `'accept'` confirms every deletion the explorer reaches, so run it against
 data you can lose, or use `'dismiss'`. The explorer still reads the dialogs'
 messages, the newest five per action, in the result of the action that
-opened them or, for a dialog the app opens later, of the next one, so an
-app's error `alert` can become a finding.
+opened them or, for a dialog the app opens later, of the next action in the
+same step, so an app's error `alert` can become a finding. A dialog that
+opens after a step's last action is only in the app log.
 
 ## If the run stops too early
 

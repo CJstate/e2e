@@ -117,11 +117,13 @@ instructions or `screen.*` actions, and `expected` is the assertion.
 
 A native `confirm()`, `alert()`, `prompt()`, or `beforeunload` dialog fails
 the explorer's action unless the web target answers it: set
-`web({ dialogs: 'accept' })` (or `'dismiss'`) on the target, since the
-explorer cannot register `browser.onDialog`. `'accept'` confirms every
-deletion the explorer reaches, so point it at data you can lose. The
-explorer reads the dialogs' messages, the newest five per action, in the
-result of the action that opened them, or of the next one.
+`web({ dialogs: 'accept' })` (or `'dismiss'`; `@e2e-dev/web` 0.17.3 or
+later) on the target, since the explorer cannot register
+`browser.onDialog`. `'accept'` confirms every deletion the explorer
+reaches, so point it at data you can lose. The explorer reads the dialogs'
+messages, the newest five per action, in the result of the action that
+opened them, or of the next action in the same step. A dialog that opens
+after a step's last action is only in the app log.
 
 The agents entry's `tools` and `system` carry over to the explorer. An
 `@e2e-dev/acp` executor (`claudeCode()`, `codex()`) explores itself and needs
