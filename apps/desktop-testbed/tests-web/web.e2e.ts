@@ -1,4 +1,6 @@
+import { decodeSync } from '@swc/anyformat-image';
 import { expect, test } from 'e2e';
+import { readFileSync } from 'node:fs';
 
 test.describe('web content in Chrome', () => {
   test('fills and submits a form', async ({ app, screen }) => {
@@ -45,9 +47,33 @@ test.describe('web content in Chrome', () => {
 
   test('screenshots the page with every password field masked', async ({ app, screen }) => {
     await app.open();
-    await expect(screen.getByRole('textbox', 'Shadow PIN')).toBeVisible();
-    await expect(screen.getByRole('textbox', 'Frame PIN')).toBeVisible();
-    // Refused unless the read places the page's, the closed shadow root's, and the frame's password fields.
-    await app.screenshot('masked');
+    await screen.getByRole('textbox', 'Password').fill('hunter2');
+    const boxes = await Promise.all(['Password', 'Shadow PIN', 'Frame PIN', 'Username'].map((name) => screen.getByRole('textbox', name).boundingBox()));
+    const file = await app.screenshot('masked');
+    const image = decodeSync(new Uint8Array(readFileSync(file)));
+    // The window is 1000 points wide (`--window-size` in the config): the capture's width over that is its scale.
+    const scale = image.width / 1000;
+    // The page's, the closed shadow root's, and the frame's password fields are painted black; the username field keeps its pixels.
+    const [password, shadow, frame, username] = boxes.map((box) => blackShare(image, box!, scale));
+    expect([password, shadow, frame]).toEqual([1, 1, 1]);
+    expect(username).toBeLessThan(0.5);
   });
 });
+
+/** The share of opaque black pixels inside a box given in window points, a pixel in from each edge so rounding never reaches outside it. */
+function blackShare(image: { width: number; data: Uint8Array }, box: { x: number; y: number; width: number; height: number }, scale: number): number {
+  const left = Math.ceil(box.x * scale) + 1;
+  const top = Math.ceil(box.y * scale) + 1;
+  const right = Math.floor((box.x + box.width) * scale) - 1;
+  const bottom = Math.floor((box.y + box.height) * scale) - 1;
+  let black = 0;
+  let total = 0;
+  for (let row = top; row < bottom; row += 1) {
+    for (let column = left; column < right; column += 1) {
+      const at = (row * image.width + column) * 4;
+      total += 1;
+      if (image.data[at] === 0 && image.data[at + 1] === 0 && image.data[at + 2] === 0 && image.data[at + 3] === 255) black += 1;
+    }
+  }
+  return total === 0 ? 0 : black / total;
+}

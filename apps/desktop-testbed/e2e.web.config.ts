@@ -31,6 +31,8 @@ export default {
           '--no-first-run',
           '--no-default-browser-check',
           '--disable-features=Translate',
+          // The masking test reads the capture's scale from this width.
+          '--window-size=1000,760',
           pathToFileURL(path.join(here, 'tests-web/page.html')).href,
         ],
       },
