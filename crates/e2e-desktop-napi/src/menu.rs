@@ -9,11 +9,8 @@ use crate::failure::{Failure, Outcome, codes};
 use serde::Serialize;
 use std::time::Instant;
 
-/// How deep submenus are followed, past the menu bar: no app nests menus this far, and a cycle in a broken tree stops here.
-const MAX_DEPTH: usize = 8;
-
-/// The most items one menu lists; the rest are left out.
-const MAX_ITEMS: usize = 500;
+/// How deep submenus are followed, past the menu bar: a cycle in a broken tree stops here, far below any app's nesting.
+const MAX_DEPTH: usize = 32;
 
 /// One item of a menu, or of the menu bar.
 #[derive(Serialize, Debug, PartialEq)]
@@ -137,14 +134,20 @@ fn menu_bar(pid: i32) -> Outcome<Element> {
 
 /// The items of a menu bar, or of the menu an item opens: the menu bar's own children, or the items of an item's one `AXMenu` child.
 fn items_of(element: &Element, menu_bar: bool) -> Outcome<Vec<Element>> {
-    let children = element.elements("AXChildren", MAX_ITEMS).map_err(|error| unread(error, "read a menu"))?;
+    let children = all_children(element)?;
     if menu_bar {
         return Ok(children);
     }
     match children.into_iter().next() {
-        Some(menu) => menu.elements("AXChildren", MAX_ITEMS).map_err(|error| unread(error, "read a menu")),
+        Some(menu) => all_children(&menu),
         None => Ok(Vec::new()),
     }
+}
+
+/// Every child of a menu, however many it has.
+fn all_children(element: &Element) -> Outcome<Vec<Element>> {
+    let count = element.count("AXChildren").map_err(|error| unread(error, "read a menu"))?;
+    element.elements("AXChildren", count).map_err(|error| unread(error, "read a menu"))
 }
 
 const ITEM_ATTRIBUTES: [&str; 7] =
