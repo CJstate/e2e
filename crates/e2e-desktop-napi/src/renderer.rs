@@ -82,6 +82,9 @@ struct State {
     kind: Kind,
     /// From when the app's pages are readable: the write and `SETTLE`, or the moment they were found on.
     readable_from: Option<Instant>,
+    /// Whether the app's bundle ships Chromium's renderer helper, once asked: it cannot change while the process runs,
+    /// and a native app is classified again every `RECHECK`.
+    chromium_bundle: Option<bool>,
 }
 
 /// What `advance` asks of an app.
@@ -175,14 +178,15 @@ fn readable(kind: Kind, from: Instant, now: Instant) -> (Option<State>, Prepared
         Kind::Browser => Some("ContentsContainerView"),
         Kind::Native(_) => None,
     };
-    (Some(State { kind, readable_from: Some(from) }), Prepared { readiness, building_until: Some(from + BUILDING), page_host })
+    (Some(State { kind, readable_from: Some(from), chromium_bundle: None }), Prepared { readiness, building_until: Some(from + BUILDING), page_host })
 }
 
-/// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time.
-fn classify(app: &impl App, now: Instant) -> Option<Kind> {
+/// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time. `chromium_bundle` is what
+/// is known of the app's bundle, filled in when it is asked.
+fn classify(app: &impl App, chromium_bundle: &mut Option<bool>, now: Instant) -> Option<Kind> {
     // A process check, which sends the app nothing: an app that starts no renderer and ships none is never asked about
     // either switch.
-    if !app.starts_renderers() && !app.chromium_bundle() {
+    if !app.starts_renderers() && !*chromium_bundle.get_or_insert_with(|| app.chromium_bundle()) {
         return Some(Kind::Native(now));
     }
     for (attribute, kind) in [(MANUAL, Kind::Electron), (ENHANCED, Kind::Browser)] {
@@ -200,17 +204,18 @@ fn classify(app: &impl App, now: Instant) -> Option<Kind> {
 /// `SETTLE`.
 fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant) -> (Option<State>, Prepared) {
     let now = clock();
+    let mut chromium_bundle = previous.and_then(|state| state.chromium_bundle);
     let kind = match previous.map(|state| state.kind) {
         Some(Kind::Native(at)) if now < at + RECHECK => return (previous, ready()),
         Some(kind @ (Kind::Electron | Kind::Browser)) => kind,
-        _ => match classify(app, now) {
+        _ => match classify(app, &mut chromium_bundle, now) {
             Some(kind) => kind,
             None => return unreadable(previous),
         },
     };
     let from = previous.filter(|state| state.kind == kind).and_then(|state| state.readable_from);
     match kind {
-        Kind::Native(_) => (Some(State { kind, readable_from: None }), ready()),
+        Kind::Native(_) => (Some(State { kind, readable_from: None, chromium_bundle }), ready()),
         // Electron reads its switch back as false after a write it applied: once written, it is not read again.
         Kind::Electron => match from {
             Some(from) => readable(kind, from, now),
@@ -233,7 +238,7 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
                 let _ = app.write(ENHANCED);
                 match app.read(ENHANCED) {
                     Ok(Some(true)) => readable(kind, clock() + SETTLE, now),
-                    _ => unreadable(Some(State { kind, readable_from: None })),
+                    _ => unreadable(Some(State { kind, readable_from: None, chromium_bundle: None })),
                 }
             }
         },
@@ -251,6 +256,7 @@ mod tests {
     struct Fake {
         renderers: bool,
         chromium: bool,
+        bundle_asked: Cell<usize>,
         settable: Vec<&'static str>,
         /// What each read of the switch answers, in turn; the last answer repeats.
         reads: RefCell<Vec<Result<Option<bool>, AXError>>>,
@@ -264,6 +270,7 @@ mod tests {
             Self {
                 renderers,
                 chromium: false,
+                bundle_asked: Cell::new(0),
                 settable: settable.to_vec(),
                 reads: RefCell::new(reads.to_vec()),
                 write: Ok(()),
@@ -279,6 +286,7 @@ mod tests {
         }
 
         fn chromium_bundle(&self) -> bool {
+            self.bundle_asked.set(self.bundle_asked.get() + 1);
             self.chromium
         }
 
@@ -312,6 +320,10 @@ mod tests {
         // Checked again only after RECHECK.
         let (_, again) = advance(state, &app, &|| now + RECHECK / 2);
         assert_eq!(again.readiness, Readiness::Ready);
+        // Its bundle is looked at once: a recheck looks for renderers only.
+        let (rechecked, _) = advance(state, &app, &|| now + RECHECK);
+        let _ = advance(rechecked, &app, &|| now + RECHECK * 2);
+        assert_eq!(app.bundle_asked.get(), 1);
         let late = Fake::new(true, &[ENHANCED], &[Ok(Some(false)), Ok(Some(true))]);
         let (state, prepared) = advance(state, &late, &|| now + RECHECK);
         assert_eq!(state.map(|state| state.kind), Some(Kind::Browser));
