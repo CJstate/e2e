@@ -237,6 +237,10 @@ describe('resolveConfig', () => {
     expect(resolve({ targets: [{ ...WEB, tests: 'api/**/*.e2e.ts' }] }).configDigest).not.toBe(resolve({}).configDigest);
     expect(() => resolve(invalid({ targets: [{ ...WEB, tests: [] }] }))).toThrow('target "web" tests must not be empty');
     expect(() => resolve(invalid({ targets: [{ ...WEB, tests: [3] }] }))).toThrow('target "web" tests must be a glob or a list of globs relative to the project root, got 3 in the list');
+    // A hole is no RegExp, though `every` would skip it.
+    const holed: RegExp[] = [];
+    holed.length = 1;
+    expect(() => resolve(invalid({ targets: [{ ...WEB, grep: holed }] }))).toThrow('target "web" grep must be a RegExp or a non-empty list of RegExps, got a list holding something else');
   });
 
   it('validates maxDuration as milliseconds without invalidating recordings', () => {
@@ -729,6 +733,12 @@ describe('resolveConfig', () => {
         credentials: { admin: { username: 'admin', password: 42 as never } },
       }),
     ).toThrow(/password must be a non-empty string or a provider function/);
+    // A username is no secret: one that repeats the credential's name leaves the name readable.
+    expect(() =>
+      resolve({
+        credentials: { support: { username: 'support', password: 12345 as never } },
+      }),
+    ).toThrow('credential "support" password must be a non-empty string or a provider function');
   });
 
   it('rejects a credential username that is not a string, an unknown credential key, and a non-object credential', () => {

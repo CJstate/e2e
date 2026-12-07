@@ -626,6 +626,12 @@ test.describe('flow', { serial: true }, () => {
     expect(listed.stderr).not.toContain('tests in the config');
     const javascript = project({ 'api/a.e2e.js': "export {};\n", 'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'api/**/*.e2e.ts'")]) });
     expect(cli(javascript.dir, ['list']).stderr).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
+    const both = project({
+      'api/a.e2e.js': "export {};\n",
+      'ui/b.e2e.js': "export {};\n",
+      'e2e.config.ts': configSource([fakeTarget('api', ", tests: 'api/**/*.e2e.ts'"), fakeTarget('ui', ", tests: 'ui/**/*.e2e.ts'")]),
+    });
+    expect(cli(both.dir, ['list']).stderr).toContain('set the tests globs to ones such as "api/**/*.e2e.js" (target "api"); "ui/**/*.e2e.js" (target "ui")');
   });
 
   it("carries no failure for a target the test's targets option now keeps it off", async () => {
@@ -646,6 +652,17 @@ test.describe('flow', { serial: true }, () => {
     const rerun = await runIt(created, { lastFailed: true });
     expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
     expect(rerun.results.filter((result) => result.target.name === 'api' && result.selected !== false).map((result) => result.status)).toEqual([]);
+  });
+
+  it('reruns no passed serial member for a failed sibling its platforms now keep off the target', async () => {
+    const flow = (platforms: string): string =>
+      `import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test.describe('inner'${platforms}, () => {\n    test('step b', async () => { throw new Error('not yet'); });\n  });\n});\n`;
+    const created = project({ 'tests/flow.e2e.ts': flow(''), 'e2e.config.ts': configSource([fakeTarget('g', ', grep: /step a/')]) });
+    expect((await runIt(created)).results.map((result) => [result.test.title, result.status])).toEqual([['step a', 'passed'], ['step b', 'failed']]);
+    writeFileSync(path.join(created.dir, 'tests/flow.e2e.ts'), flow(", { platforms: ['ios'] }"));
+    const listed = cli(created.dir, ['list', '--last-failed']);
+    expect(listed.status).toBe(2);
+    expect(listed.stderr).toContain('NO_TESTS');
   });
 
   it('keeps a failure only on the targets that still find a file that no longer collects', async () => {

@@ -366,7 +366,7 @@ export function select(
             withSetupConsumers(filters.lastFailed, collection.tests, targets, optionsByTest, sessionProducers),
             collection.tests,
             targets,
-            (target, test) => runsOn.get(target.name)!.has(test.id) && !takesOwn(target, test, targetsOfFile),
+            (target, test) => runsOn.get(target.name)!.has(test.id) && !takesOwn(target, test, targetsOfFile) && letsOnto(target, optionsByTest.get(test.id)!),
             (target, test) => takesOwn(target, test, targetsOfFile) && runnableOn(target, optionsByTest.get(test.id)!),
             optionsByTest,
           ),
@@ -405,7 +405,7 @@ export function select(
   // shard machines agree on the cut whatever a filter answers.
   const withExclusions =
     filters.excluded === undefined ? withShard : applySerialClosure(applyExclusions(withShard, filters.excluded));
-  const withSiblings = applySessionSelection(config, withExclusions, sessionProducers, collection.uncollected);
+  const withSiblings = applySessionSelection(withExclusions, sessionProducers, collection.uncollected);
   // Read before the shard cut, so every shard keeps or drops the same siblings and their reports merge.
   const runningUnits = new Set(withClosure.filter((pair) => pair.disposition === 'run' && pair.test.serialId !== undefined).map(serialUnitKey));
   const withSessions = withSiblings.filter((pair) => !siblingsOnly.has(pairKey(pair)) || runningUnits.has(serialUnitKey(pair)));
@@ -500,9 +500,14 @@ function describeNoTests(
       ...(onConfig ? ['tests in the config'] : []),
     ].join(' and ');
     const javascript = ['.e2e.js', '.e2e.mjs'].find((suffix) => nearMisses.length > 0 && nearMisses.every((file) => file.endsWith(suffix)));
-    if (javascript !== undefined) {
-      const dir = nearMisses[0]!.includes('/') ? `${nearMisses[0]!.slice(0, nearMisses[0]!.indexOf('/'))}/` : '';
-      return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${setting} to a glob such as "${dir}**/*${javascript}"`;
+    // Each list keeps its own directories, so targets on different globs are not all pointed at one.
+    const swapped = javascript === undefined ? undefined : lists.map((list) => list.tests.map((glob) => swapSuffix(glob, javascript)));
+    if (swapped !== undefined && swapped.every((list) => list.every((glob) => glob !== undefined))) {
+      const suggestion =
+        lists.length === 1
+          ? `${setting} to ${swapped[0]!.length === 1 ? 'a glob' : 'globs'} such as ${quoted(swapped[0] as string[])}`
+          : `the tests globs to ones such as ${swapped.map((list, index) => `${quoted(list as string[])} (target${lists[index]!.targets.length === 1 ? '' : 's'} ${lists[index]!.targets.map((name) => `"${name}"`).join(', ')})`).join('; ')}`;
+      return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${suggestion}`;
     }
     if (nearMisses.length > 0) {
       return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: rename to *.e2e.ts, or set ${setting} to a glob that matches`;
@@ -911,8 +916,13 @@ function applyShard(pairs: readonly TestTargetPair[], shard: Shard): TestTargetP
   });
 }
 
+/** `glob` with its `.e2e.ts` suffix swapped for `suffix`, an `!` exclusion as it is, or undefined when it ends otherwise. */
+function swapSuffix(glob: string, suffix: string): string | undefined {
+  if (glob.startsWith('!')) return glob;
+  return glob.endsWith('.e2e.ts') ? `${glob.slice(0, -'.e2e.ts'.length)}${suffix}` : undefined;
+}
+
 function applySessionSelection(
-  config: ResolvedConfig,
   pairs: readonly TestTargetPair[],
   sessionProducers: ReadonlyMap<string, CollectedTest>,
   uncollected: readonly UncollectedFile[],

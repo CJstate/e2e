@@ -129,7 +129,9 @@ export function runsOnPairs(
 /**
  * `lastFailed` widened by the members that bring a failed serial sibling onto
  * its target: a member the target's `grep` keeps off runs only beside one the
- * target takes, so rerunning it reruns those members of its group.
+ * target takes, so rerunning it reruns those members of its group. A sibling
+ * whose `platforms` or `targets` now keep it off the target never runs there,
+ * so `isSibling` must refuse it, or its stale failure reruns passed members.
  */
 export function withSerialBringers(
   lastFailed: ReadonlySet<string>,
@@ -140,13 +142,20 @@ export function withSerialBringers(
   optionsByTest: ReadonlyMap<string, { readonly agents: readonly string[] }>,
 ): ReadonlySet<string> {
   const widened = new Set(lastFailed);
+  const groups = new Map<string, CollectedTest[]>();
+  for (const test of tests) {
+    if (test.serialId === undefined) continue;
+    const members = groups.get(test.serialId);
+    if (members === undefined) groups.set(test.serialId, [test]);
+    else members.push(test);
+  }
   for (const target of targets) {
     for (const test of tests) {
       if (test.serialId === undefined || !isSibling(target, test)) continue;
       for (const agent of optionsByTest.get(test.id)!.agents) {
         if (!lastFailed.has(resultId(test.id, target.name, agent))) continue;
-        for (const member of tests) {
-          if (member.serialId === test.serialId && brings(target, member)) widened.add(resultId(member.id, target.name, agent));
+        for (const member of groups.get(test.serialId)!) {
+          if (brings(target, member)) widened.add(resultId(member.id, target.name, agent));
         }
       }
     }

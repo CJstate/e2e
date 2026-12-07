@@ -58,7 +58,8 @@ export function normalizeTests(tests: unknown, projectRoot: string, label = 'tes
  */
 export function titlePatterns(value: unknown, label: string): readonly RegExp[] | undefined {
   if (value === undefined) return undefined;
-  const list = Array.isArray(value) ? value : [value];
+  // A spread fills holes with undefined, which `every` would otherwise skip, so `new Array(1)` is refused.
+  const list: unknown[] = Array.isArray(value) ? [...value] : [value];
   if (list.length === 0 || !list.every((pattern) => pattern instanceof RegExp)) {
     // The value is not quoted: config text can hold a secret, and this error comes before secrets are registered.
     const got = Array.isArray(value) ? (value.length === 0 ? 'an empty list' : 'a list holding something else') : `a ${typeof value}`;

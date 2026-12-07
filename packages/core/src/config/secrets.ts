@@ -120,7 +120,7 @@ export function secretValueProblem(value: unknown): string {
 
 /**
  * Every static value long enough to redact that the declarations or their
- * override variables hold, whether or not the declaration around it is
+ * override variables hold, a credential's `username` aside, whether or not the declaration around it is
  * valid, each under a name of its own that quotes nothing of the config:
  * what an error about an invalid declaration is redacted with, since the
  * values the declarations resolve to are not there to read.
@@ -131,7 +131,9 @@ export function declaredSecrets(
 ): ReadonlyMap<string, { readonly name: string; readonly purpose: SecretPurpose; readonly value: string }> {
   const values: unknown[] = [];
   for (const [name, credential] of entriesOf(raw.credentials)) {
-    values.push(env[`${envName('E2E_USER', name)}_PASSWORD`], credential, ...entriesOf(credential).map(([, value]) => value));
+    // A username is no secret, and redacting one that repeats the credential's name hides which credential to fix.
+    const fields = entriesOf(credential).filter(([key]) => key !== 'username');
+    values.push(env[`${envName('E2E_USER', name)}_PASSWORD`], credential, ...fields.map(([, value]) => value));
   }
   for (const [name, entry] of entriesOf(raw.secrets)) values.push(env[envName('E2E_SECRET', name)], entry);
   const secrets = [...new Set(values.filter((value): value is string => typeof value === 'string' && isSecretValue(value)))];
