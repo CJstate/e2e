@@ -23,7 +23,7 @@ use crate::{launch, process};
 use objc2_app_kit::NSRunningApplication;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Electron's switch.
@@ -128,8 +128,11 @@ impl App for Live {
     }
 }
 
-fn states() -> &'static Mutex<HashMap<(i32, u64), State>> {
-    static STATES: OnceLock<Mutex<HashMap<(i32, u64), State>>> = OnceLock::new();
+/// What is known of each process, each behind a lock of its own.
+type Known = Arc<Mutex<Option<State>>>;
+
+fn states() -> &'static Mutex<HashMap<(i32, u64), Known>> {
+    static STATES: OnceLock<Mutex<HashMap<(i32, u64), Known>>> = OnceLock::new();
     STATES.get_or_init(Mutex::default)
 }
 
@@ -138,15 +141,13 @@ fn states() -> &'static Mutex<HashMap<(i32, u64), State>> {
 pub fn prepare(pid: i32) -> Prepared {
     // Keyed by start time too: the OS gives a later process the same id.
     let Some(started) = process::started(pid) else { return ready() };
-    let lock = || states().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Not held across the app's answers, which can take seconds each: a read of another app waits on none of them.
-    let previous = lock().get(&(pid, started)).copied();
-    let (state, prepared) = advance(previous, &Live { pid, element: Element::application(pid) }, &Instant::now);
-    let mut states = lock();
-    match state {
-        Some(state) => states.insert((pid, started), state),
-        None => states.remove(&(pid, started)),
-    };
+    let known = Arc::clone(states().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry((pid, started)).or_default());
+    // Held across the app's answers, which can take seconds each, so two reads of one app (one a caller gave up on) take
+    // turns: the second must not find the switch the first just wrote on and read before it settles. A read of another
+    // app waits on none of them.
+    let mut known = known.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (state, prepared) = advance(*known, &Live { pid, element: Element::application(pid) }, &Instant::now);
+    *known = state;
     prepared
 }
 
