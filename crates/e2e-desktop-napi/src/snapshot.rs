@@ -276,7 +276,7 @@ fn level_of(value: Option<Value>) -> Option<u32> {
 
 /// The value a node shows as text. A web view reports a heading's level as its value, a number, and the heading's text
 /// as its title, so a heading's number is its level and never its text. A Chromium page (`web`) keeps a number input's
-/// and a range's value as a 32-bit float: `0.7` reads as 0.699999988079071, and shows as the `0.7` the page holds.
+/// and a range's value as a 32-bit float: `0.7` reads as 0.699999988079071, and shows in that float's shortest form, `0.7`.
 fn shown_value(role: &str, value: Option<&Value>, web: bool) -> Option<String> {
     match value {
         Some(Value::Number(_)) if role == "heading" => None,
