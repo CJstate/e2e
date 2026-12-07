@@ -67,8 +67,8 @@ test('signs in', async ({ app, screen }) => {
 - **Windows.** The agent sees them as tabs. The `electron` fixture has
   `launch` (per-test arguments and environment), `userDataDir`, `evaluate`
   (main process), `windows`, `activeWindow`, `waitForWindow`, `window`,
-  `waitForDownload`, `onDialog`, `locator` (CSS), `keyboard`, `mouse`, and
-  `waitForURL`. A window has `evaluate` (its page) and `reload`.
+  `waitForDownload`, `onDialog`, `locator` (CSS), `keyboard`, `mouse`,
+  `menu` (the menu bar, on macOS), and `waitForURL`. A window has `evaluate` (its page) and `reload`.
   `expect(electron)` asserts the active window's URL and title, and an
   element's class. Each window is also a screen of the test's `context`:
   `screen` stays on the first window, `context.screens()` lists every
@@ -87,7 +87,7 @@ Not on Electron, because the platform has no such thing:
 | --- | --- |
 | `prompt()` | Electron does not implement it. Build the prompt in the page |
 | Headless mode | On Linux CI, run under a virtual display such as `xvfb-run` |
-| Menu accelerators from key presses | Call the menu item from `electron.evaluate` |
+| Menu accelerators from key presses sent to the page | On macOS, `keyboard.press(key, { native: true })` or `electron.menu.click`; elsewhere, call the menu item from `electron.evaluate` |
 
 Not supported yet:
 

@@ -259,7 +259,7 @@ Available from `@e2e-dev/electron` 0.1.2.
 
 ```ts
 await electron.menu.click(['File', 'Save']);
-await electron.menu.click(['View', /^Zoom/]);
+await electron.menu.click(['View', /^Zoom In/]);
 
 const items = await electron.menu.items();
 const save = items.find((item) => item.label === 'File')?.submenu?.find((item) => item.label === 'Save');
