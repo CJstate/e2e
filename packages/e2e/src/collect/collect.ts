@@ -187,6 +187,20 @@ const NEAR_MISS_SUFFIXES = [
 ];
 
 /**
+ * The directories the near-miss scan reads for `patterns`: each including
+ * glob's literal prefix, or the directory beside a glob that names one file.
+ */
+export function nearMissPrefixes(patterns: readonly string[]): string[] {
+  const prefixes = compileGlobList(patterns).include.map((glob) => {
+    const literal = literalPrefix(glob);
+    // A glob with no wildcard names one file; look beside it.
+    if (literal.length === glob.segments.length) literal.pop();
+    return literal.join('/');
+  });
+  return [...new Set(prefixes)];
+}
+
+/**
  * Test-looking files under the directories the config globs name that no
  * glob matches. The scan stays inside each including glob's literal prefix
  * (`tests/` for `tests/**\/*.e2e.ts`), so a repository's unit tests elsewhere
@@ -195,15 +209,7 @@ const NEAR_MISS_SUFFIXES = [
  */
 function findNearMissTestFiles(projectRoot: string, patterns: readonly string[]): string[] {
   const { include, exclude } = compileGlobList(patterns);
-  const prefixes = new Set(
-    include.map((glob) => {
-      const literal = literalPrefix(glob);
-      // A glob with no wildcard names one file; look beside it.
-      if (literal.length === glob.segments.length) literal.pop();
-      return literal.join('/');
-    }),
-  );
-  const candidates = [...prefixes].flatMap((prefix) =>
+  const candidates = nearMissPrefixes(patterns).flatMap((prefix) =>
     NEAR_MISS_SUFFIXES.map((suffix) => (prefix === '' ? `**/${suffix}` : `${prefix}/**/${suffix}`)),
   );
   return discoverFiles(projectRoot, candidates).filter(

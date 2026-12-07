@@ -11,7 +11,7 @@ import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from
 import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
-import { describeOffTarget, describeTargetTests, grepText, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
+import { describeOffTarget, describeTargetTests, grepText, javascriptGlobs, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
 import { groupChain } from './registry.ts';
 import { isOffTarget, type SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -500,13 +500,13 @@ function describeNoTests(
       ...(onConfig ? ['tests in the config'] : []),
     ].join(' and ');
     const javascript = ['.e2e.js', '.e2e.mjs'].find((suffix) => nearMisses.length > 0 && nearMisses.every((file) => file.endsWith(suffix)));
-    // Each list keeps its own directories, so targets on different globs are not all pointed at one.
-    const swapped = javascript === undefined ? undefined : lists.map((list) => list.tests.map((glob) => swapSuffix(glob, javascript)));
-    if (swapped !== undefined && swapped.every((list) => list.every((glob) => glob !== undefined))) {
+    if (javascript !== undefined) {
+      // Each list keeps its own directories, so targets on different globs are not all pointed at one.
+      const swapped = lists.map((list) => javascriptGlobs(list.tests, nearMisses, javascript));
       const suggestion =
         lists.length === 1
-          ? `${setting} to ${swapped[0]!.length === 1 ? 'a glob' : 'globs'} such as ${quoted(swapped[0] as string[])}`
-          : `the tests globs to ones such as ${swapped.map((list, index) => `${quoted(list as string[])} (target${lists[index]!.targets.length === 1 ? '' : 's'} ${lists[index]!.targets.map((name) => `"${name}"`).join(', ')})`).join('; ')}`;
+          ? `${setting} to ${swapped[0]!.length === 1 ? 'a glob' : 'globs'} such as ${quoted(swapped[0]!)}`
+          : `the tests globs to ones such as ${swapped.map((list, index) => `${quoted(list)} (target${lists[index]!.targets.length === 1 ? '' : 's'} ${lists[index]!.targets.map((name) => `"${name}"`).join(', ')})`).join('; ')}`;
       return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${suggestion}`;
     }
     if (nearMisses.length > 0) {
@@ -914,12 +914,6 @@ function applyShard(pairs: readonly TestTargetPair[], shard: Shard): TestTargetP
     if (previousKept) return pair;
     return { ...pair, disposition: 'filtered' as const, skip: { cause: 'filtered' as const, reason: FILTERED_REASON.shard, otherShard: true as const } };
   });
-}
-
-/** `glob` with its `.e2e.ts` suffix swapped for `suffix`, an `!` exclusion as it is, or undefined when it ends otherwise. */
-function swapSuffix(glob: string, suffix: string): string | undefined {
-  if (glob.startsWith('!')) return glob;
-  return glob.endsWith('.e2e.ts') ? `${glob.slice(0, -'.e2e.ts'.length)}${suffix}` : undefined;
 }
 
 function applySessionSelection(

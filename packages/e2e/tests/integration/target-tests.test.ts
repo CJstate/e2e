@@ -634,6 +634,14 @@ test.describe('flow', { serial: true }, () => {
     expect(cli(both.dir, ['list']).stderr).toContain('set the tests globs to ones such as "api/**/*.e2e.js" (target "api"); "ui/**/*.e2e.js" (target "ui")');
   });
 
+  it('suggests a JavaScript glob that finds the near miss when the swapped glob would not', () => {
+    const hint = (tests: string, file: string): string =>
+      cli(project({ [file]: "export {};\n", 'e2e.config.ts': configSource([fakeTarget('api', `, tests: '${tests}'`)]) }).dir, ['list']).stderr;
+    expect(hint('api/login.e2e.ts', 'api/other.e2e.js')).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
+    expect(hint('api/*.e2e.ts', 'api/sub/a.e2e.js')).toContain('set tests on target "api" to a glob such as "api/**/*.e2e.js"');
+    expect(hint('api/login.e2e.ts', 'api/login.e2e.js')).toContain('set tests on target "api" to a glob such as "api/login.e2e.js"');
+  });
+
   it("carries no failure for a target the test's targets option now keeps it off", async () => {
     const created = project({ 'tests/a.e2e.ts': failsUntil('a', 'never'), 'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]) });
     expect((await runIt(created)).results.map((result) => [result.target.name, result.status])).toEqual([['api', 'failed'], ['ui', 'failed']]);

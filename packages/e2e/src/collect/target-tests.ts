@@ -6,7 +6,8 @@
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
-import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest } from './collect.ts';
+import { compileGlob, compileGlobList, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
+import { excludingEntry, nearMissPrefixes, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest } from './collect.ts';
 
 /** What of a test's resolved options says whether it can run on a target. */
 interface Runnability {
@@ -171,6 +172,22 @@ export function nameFiles(files: readonly string[]): string {
   const shown = files.slice(0, MAX_NAMED_FILES).join(', ');
   const rest = files.length - MAX_NAMED_FILES;
   return rest > 0 ? `${shown} and ${rest} more` : shown;
+}
+
+/**
+ * The globs to suggest for one `tests` list when every near miss ends in
+ * `suffix`: the list with its `.e2e.ts` endings swapped for `suffix` when that
+ * selects each near miss this list's scan found, else `<dir>/**\/*<suffix>`
+ * for each directory the scan read, which selects them all.
+ */
+export function javascriptGlobs(tests: readonly string[], nearMisses: readonly string[], suffix: string): string[] {
+  const scanned = nearMissPrefixes(tests).map((prefix) => `${prefix === '' ? '' : `${prefix}/`}**/*${suffix}`);
+  const own = nearMisses.filter((file) => scanned.some((glob) => matchesGlob(compileGlob(glob), file)));
+  const swapped = tests.map((glob) => (glob.startsWith('!') ? glob : glob.endsWith('.e2e.ts') ? `${glob.slice(0, -'.e2e.ts'.length)}${suffix}` : undefined));
+  if (!swapped.every((glob) => glob !== undefined)) return scanned;
+  const { include, exclude } = compileGlobList(swapped);
+  const selects = (file: string): boolean => include.some((glob) => matchesGlob(glob, file)) && !exclude.some((glob) => matchesGlob(glob, file));
+  return own.every(selects) ? swapped : scanned;
 }
 
 /**
