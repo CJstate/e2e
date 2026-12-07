@@ -123,6 +123,8 @@ fn options(menu: &Element) -> Outcome<(Vec<Element>, bool)> {
     let mut items = Vec::new();
     let mut stalled = false;
     for item in all(menu, "AXChildren", "read the list's options")? {
+        // Each item's role is a call that can wait on the app: a long menu must not run past the action's budget.
+        go("read the list's options")?;
         match item.attribute("AXRole") {
             Ok(role) if role.text() == Some("AXGroup") => items.extend(all(&item, "AXChildren", "read the list's options")?),
             Err(ax::AX_CANNOT_COMPLETE) => {
