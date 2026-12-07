@@ -172,8 +172,8 @@ the way a user would.
   `@e2e-dev/desktop-darwin-x64`, and `@e2e-dev/desktop-win32-x64` (`packages/desktop/npm/<platform>`, where
   every native addon's platform packages live), optional dependencies with `os`/`cpu` set
   of the engine and, for the two Mac packages, of `@e2e-dev/electron`, which reads an app's menu bar
-  through the same addon (`menuBar`, `menuClick`, which the desktop engine
-  does not call),
+  and presses native keys through the same addon (`menuBar`, `menuLevel`,
+  and `menuClick`, which the desktop engine does not call, and `press`),
   in a changesets `fixed` group with the engine, each with a
   `THIRD_PARTY_LICENSES.md` of the crates that platform's addon links. After a change under
   `crates/`, run `cargo clippy --workspace` and `cargo fmt --all --check` at the root (and
@@ -191,9 +191,10 @@ the way a user would.
   `devtools-protocol`), never another engine or an automation library. What it needs from core becomes public
   contract (`expressionSelectors` came from it). The one native exception:
   on macOS, `electron.menu` and `keyboard.press(key, { native: true })` load
-  the desktop engine's NAPI addon (`src/desktop-driver.ts`) from its
-  platform packages, optional dependencies here, and never the desktop
-  engine's JavaScript. `DesktopDriver` there names the calls it makes, and
+  the desktop engine's NAPI addon from its platform packages through the
+  loader in `src/desktop-driver.ts`, which passes over an addon that lacks
+  one of the calls. The packages are optional dependencies here, and the
+  desktop engine's JavaScript is never loaded. `DesktopDriver` there names the calls it makes, and
   `tests/types/desktop-driver.ts` checks the generated
   `packages/desktop/src/native.ts` against it. `app.open()` launches the project's `electron`
   package on `app.appPath` (or `executablePath`) with a private
