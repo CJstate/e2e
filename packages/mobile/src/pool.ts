@@ -21,7 +21,7 @@ import {
   type EnginePrepareInfo,
   type EnginePrepareResult,
 } from '@e2e-dev/core/engine';
-import { bindingsVariable, decodeBindings, deviceLabel, deviceSelection, encodeBindings, pinnedApp, type DeviceSelection, type DeviceSource, type SlotBinding } from './bindings.ts';
+import { bindingsVariable, connectionWithRemoteDaemon, decodeBindings, deviceLabel, deviceSelection, encodeBindings, pinnedApp, resolveRemoteDaemon, type DeviceSelection, type DeviceSource, type SlotBinding } from './bindings.ts';
 import { deviceHolder, isNoSession, isRunnerFailure, isShortLivedClaim, message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions, MobilePlatform, ClientFactory } from './options.ts';
 import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider, type StatefulDeviceProvider } from './provider.ts';
@@ -112,7 +112,7 @@ class BootedDevices implements DeviceSource {
   ) {}
 
   async bind(info: EnginePrepareInfo): Promise<readonly SlotBinding[]> {
-    const booted = await this.inventory(info, info.signal);
+    const booted = await this.inventory(info, info.env, info.signal);
     const held = this.held(booted, info, new Set());
     const chosen = booted.filter((device) => !held.includes(device)).slice(0, info.slots);
     const heldBy = held.map((device) => `${device.name} by session "${device.claimedBy}"`).join(', ');
@@ -141,7 +141,7 @@ class BootedDevices implements DeviceSource {
    * left; a failed inventory throws.
    */
   async replace(info: EnginePrepareInfo, slot: number, taken: ReadonlySet<string>, siblings: readonly SlotBinding[]): Promise<SlotBinding | undefined> {
-    const booted = await this.inventory(info, info.signal);
+    const booted = await this.inventory(info, info.env, info.signal);
     const held = this.held(booted, info, taken);
     const driven = new Set(siblings.map((binding) => binding.deviceId));
     const next = booted.find((device) => !held.includes(device) && !driven.has(device.id));
@@ -166,8 +166,8 @@ class BootedDevices implements DeviceSource {
   }
 
   /** Every booted device of the platform, by stable id and name, with the session holding it, in agent-device's inventory order. */
-  private async inventory(owner: SessionOwner, signal: AbortSignal): Promise<BootedDevice[]> {
-    const client = this.createClient(this.session(owner, 0));
+  private async inventory(owner: SessionOwner, env: Readonly<Record<string, string | undefined>>, signal: AbortSignal): Promise<BootedDevice[]> {
+    const client = this.createClient(this.session(owner, 0), connectionWithRemoteDaemon(undefined, resolveRemoteDaemon(undefined, env)));
     const inventory: unknown = await runCommand('devices', () => client.devices.list({ platform: this.platform }), signal);
     if (!Array.isArray(inventory)) return [];
     return inventory
@@ -432,7 +432,7 @@ export class DevicePool {
     const where = deviceSelection(this.options.platform, binding);
     const session = this.slotSession(info, slot, binding);
     const at = `session ${session} on ${label}`;
-    const client = this.createClient(session, binding);
+    const client = this.createClient(session, connectionWithRemoteDaemon(binding, resolveRemoteDaemon(binding, info.env)));
     this.retain(info.targetName, session, client);
     info.log(`booting ${label} (${slot + 1} of ${bindings.length})`);
     const took: string[] = [];
