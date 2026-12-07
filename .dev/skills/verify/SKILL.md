@@ -55,7 +55,7 @@ cd apps/web-benchmark && node node_modules/e2e/dist/cli/bin.js run --config e2e.
 pnpm --filter @e2e-dev/testbed test:bidi              # WebDriver BiDi subset (E2E_BIDI_BROWSER=firefox)
 pnpm --filter @e2e-dev/electron-testbed test          # Electron testbed (E2E_ELECTRON_HEADED=1 to show windows)
 pnpm --filter @e2e-dev/desktop-testbed test:all       # macOS AppKit + SwiftUI testbeds (build:app first; build:app:windows before test:windows)
-pnpm --filter @e2e-dev/dom-conformance test          # golden observations across web, bidi, and electron
+pnpm --filter @e2e-dev/dom-conformance test          # golden observations across web, bidi, and electron; xvfb-run on headless Linux
 pnpm --filter @e2e-dev/testbed test:scroll            # scroll_to by text, scripted; its own CI step
 ```
 

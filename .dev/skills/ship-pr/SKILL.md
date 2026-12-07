@@ -31,7 +31,7 @@ Run what covers what you touched, building **once**, and fix everything:
 
 ```bash
 pnpm check                                     # builds dist once + lint, dead code, typecheck, error codes, peer ranges, docs
-pnpm --filter <touched-pkg> run test:unit      # no test:unit: `test` if it only runs vitest, else vitest run <file>; reuses dist
+pnpm --filter <touched-pkg> run test:unit      # no test:unit: `test` if it only runs vitest, else vitest run <file>; *.e2e.ts via the e2e CLI (verify)
 ```
 
 Do **not** run full-repo `pnpm test`, `pnpm test:testbed`, `pnpm test:web-benchmark`,
