@@ -209,9 +209,9 @@ pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
     read_items(&menu_bar(pid)?, true, 0, deadline)
 }
 
-/// Presses the menu item `path` names, one title per level from the menu bar down, each the first item with exactly
-/// that title. It must run something: an item that opens a submenu, or a disabled one, is refused and nothing is
-/// pressed. The press runs the item's action as choosing it from the open menu does.
+/// Presses the menu item `path` names, one title per level from the menu bar down, each the one item with exactly
+/// that title. It must run something: an item that opens a submenu, a disabled one, or a title two items share is
+/// refused and nothing is pressed. The press runs the item's action as choosing it from the open menu does.
 pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
     if path.is_empty() {
         return Err(Failure::refused(codes::INVALID_ARGS, "name a menu item by its path from the menu bar"));
@@ -221,8 +221,8 @@ pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant
         let mut in_menu_bar = true;
         let mut walked: Vec<&str> = Vec::new();
         for (index, title) in path.iter().enumerate() {
-            let found = find(&current, in_menu_bar, title)?;
             walked.push(title);
+            let found = find(&current, in_menu_bar, title, &walked)?;
             let Some((element, facts)) = found else {
                 return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the menu has no item {}", quoted(&walked))));
             };
@@ -231,7 +231,7 @@ pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant
                 return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("{} opens no submenu", quoted(&walked))));
             }
             if last && facts.has_submenu {
-                return Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, format!("{} opens a submenu: name an item in it", quoted(&walked))));
+                return Err(Failure::refused(codes::ACTION_FAILED, format!("{} opens a submenu: name an item in it", quoted(&walked))));
             }
             if last && !facts.enabled {
                 return Err(Failure::refused(codes::ACTION_FAILED, format!("{} is disabled", quoted(&walked))));
@@ -248,15 +248,21 @@ pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant
     })
 }
 
-fn find(parent: &Element, menu_bar: bool, title: &str) -> Outcome<Option<(Element, ItemFacts)>> {
+/// The one item of a menu with exactly `title`. Two such items are refused: the app may have changed the menu since the
+/// caller read it, and pressing the first could run another command.
+fn find(parent: &Element, menu_bar: bool, title: &str, walked: &[&str]) -> Outcome<Option<(Element, ItemFacts)>> {
+    let mut found = None;
     for item in items_of(parent, menu_bar)? {
         if let Some(facts) = facts(&item, menu_bar)?
             && facts.title == title
         {
-            return Ok(Some((item, facts)));
+            if found.is_some() {
+                return Err(Failure::refused(codes::ACTION_FAILED, format!("the menu has more than one item {}", quoted(walked))));
+            }
+            found = Some((item, facts));
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 fn quoted(path: &[&str]) -> String {

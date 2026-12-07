@@ -464,14 +464,15 @@ export class ElectronSurface {
   /**
    * `electron.menu.click(path)`: waits for the item the path names to be
    * there and enabled, then presses it as choosing it from the open menu
-   * does, with the menus closed and the app where it is.
+   * does, with the menus closed and the app where it is. The driver looks
+   * the labels up again as it presses: when the menu changed in between and
+   * it pressed nothing, the path is matched again on a new read.
    */
   async clickMenu(menuPath: readonly (string | RegExp)[], operation: OperationContext): Promise<void> {
     this.failOnDialog();
     const driver = nativeDriver('electron.menu');
     const pid = this.app.pid();
     await withBudget(operation, 'electron.menu.click', async (budget) => {
-      let labels: string[] | undefined;
       let reason = 'the menu bar was not read in time';
       await pollCondition({
         deadline: budget.waits,
@@ -493,14 +494,18 @@ export class ElectronSurface {
             reason = match.reason;
             return false;
           }
-          labels = match.labels;
+          try {
+            await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: match.labels, ...call }));
+          } catch (cause) {
+            // Refused with nothing pressed: the item went, was disabled, or got a twin since the read.
+            if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
+            reason = cause.message;
+            return false;
+          }
           return true;
         },
         onTimeout: () => notActionable(`electron.menu.click: ${reason}`),
       });
-      const exact = labels;
-      if (exact === undefined) throw notActionable(`electron.menu.click: ${reason}`);
-      await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: exact, ...call }));
     });
     await this.traceScreen();
   }
