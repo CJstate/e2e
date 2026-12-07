@@ -2,9 +2,9 @@
 #
 # Provisions the review bot's Mac from a clean macOS install, so a
 # replacement machine takes an hour. Run it as an admin user who can sudo,
-# with Xcode already at /Applications/Xcode.app (copy it from another Mac or
-# install it from the App Store: its download needs an Apple account, which
-# this script never sees):
+# with FileVault off and Xcode already at /Applications/Xcode.app (copy it
+# from another Mac or install it from the App Store: its download needs an
+# Apple account, which this script never sees):
 #
 #   scripts/bot/mac/setup.sh
 #   RUNNER_TOKEN=<registration token> RUNNER_URL=https://github.com/e2e-inc \
@@ -32,6 +32,9 @@ step() { printf '\n== %s\n' "$1"; }
 
 [ "$(uname -sm)" = "Darwin arm64" ] || { echo "expected an Apple silicon Mac" >&2; exit 1; }
 [ "$(id -u)" != 0 ] || { echo "run as an admin user, not root" >&2; exit 1; }
+# The login window ignores automatic login on an encrypted disk, so the bot's
+# session and its runner would wait for a person after every reboot.
+! fdesetup isactive >/dev/null || { echo "turn FileVault off first: automatic login needs it off" >&2; exit 1; }
 [ -d /Applications/Xcode.app ] || { echo "put Xcode at /Applications/Xcode.app first" >&2; exit 1; }
 sudo -v
 # The runtime download outlasts sudo's five minutes.

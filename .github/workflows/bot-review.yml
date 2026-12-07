@@ -158,11 +158,15 @@ jobs:
           set -euo pipefail
           mkdir -p context out
           gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
-            --json number,title,body,author,baseRefName,headRefName,labels,files,commits,comments,reviews,closingIssuesReferences,statusCheckRollup \
+            --json number,title,body,author,baseRefName,headRefName,headRefOid,labels,files,commits,comments,reviews,closingIssuesReferences,statusCheckRollup \
             > context/pr.json
-          # GitHub refuses a very large diff; the checkout still has it.
-          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > context/pr.diff \
-            || echo "GitHub would not render this diff. Read it from the checkout: git diff against the base branch." > context/pr.diff
+          # A push since the checkout would make this describe another commit.
+          if [ "$(jq -r .headRefOid context/pr.json)" != "$SHA" ]; then
+            echo "#$PR moved past $SHA; the run of the newer head reviews it"
+            exit 1
+          fi
+          # From the checkout, so the diff is of the commit under review.
+          git -C pr diff "origin/$(jq -r .baseRefName context/pr.json)...$SHA" > context/pr.diff
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" > context/review-comments.json
           gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
             --json number,title,author,headRefName,files,isDraft > context/open-prs.json
