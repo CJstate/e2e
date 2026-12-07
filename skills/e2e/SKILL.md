@@ -111,8 +111,8 @@ examples live at https://github.com/e2e-inc/e2e/tree/main/examples.
   is required.
 - **Imports:** import `test`, `describe`, hooks, `expect`, `credentials`, and
   `secrets` from `e2e`; import `test`, `describe`, and hooks from
-  `@e2e-dev/web`, `@e2e-dev/mobile`, or `@e2e-dev/desktop` when using their
-  engine fixture.
+  `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/desktop`, or `@e2e-dev/electron`
+  when using their engine fixture.
 - **Secrets:** never put secrets in test code. Declare them under
   `credentials` or `secrets` and pass `credentials.user(name).password` or
   `secrets.get(name)` only to `fill()` or `agent.act` `params`.

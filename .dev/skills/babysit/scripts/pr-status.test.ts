@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acknowledges, summarize } from './pr-status.ts';
+import { acknowledges, countPostOpenPushes, summarize } from './pr-status.ts';
 
 const reply = (text: string) => `_[model] responding on behalf of Owner_\n\n${text}`;
 
@@ -66,7 +66,30 @@ test('a running check or unknown mergeability is WAITING', () => {
   );
 });
 
-test('conflicts, failures, and unresolved threads are ACTION even while checks run', () => {
+test('threads or comments alone wait while checks or review bots are pending', () => {
+  const pendingReview = pr({
+    statusCheckRollup: [
+      { name: 'check', status: 'COMPLETED', conclusion: 'SUCCESS' },
+      { name: 'CodeRabbit', status: 'IN_PROGRESS', conclusion: null },
+    ],
+  });
+  const withThread = summarize({ now: later, pr: pendingReview, threads: [thread(false)], comments: [] });
+  assert.equal(withThread.verdict, 'WAITING');
+  assert.deepEqual(withThread.blockers, ['threads:1']);
+  const withComment = summarize({
+    now: later,
+    pr: pendingReview,
+    threads: [],
+    comments: [comment('review-bot[bot]', '2026-09-28T10:05:00Z')],
+    viewer: 'owner',
+  });
+  assert.equal(withComment.verdict, 'WAITING');
+  assert.deepEqual(withComment.blockers, ['comments:1']);
+  const finished = summarize({ now: later, pr: pr(), threads: [thread(false)], comments: [] });
+  assert.equal(finished.verdict, 'ACTION');
+});
+
+test('conflicts, failures, and standing change requests are ACTION even while checks run', () => {
   const status = summarize({
     now: later,
     pr: pr({
@@ -82,6 +105,52 @@ test('conflicts, failures, and unresolved threads are ACTION even while checks r
   assert.equal(status.verdict, 'ACTION');
   assert.deepEqual(status.blockers, ['conflict', 'failing:test', 'threads:1']);
   assert.equal(status.threads[0]?.author, 'review-bot[bot]');
+  const changesReq = summarize({
+    now: later,
+    pr: pr({ statusCheckRollup: [{ name: 'web', status: 'QUEUED' }] }),
+    threads: [],
+    comments: [],
+    reviews: [
+      {
+        id: 9,
+        user: { login: 'alice' },
+        state: 'CHANGES_REQUESTED',
+        body: 'fix bug',
+        html_url: 'u',
+        submitted_at: '2026-09-28T10:05:00Z',
+      },
+    ],
+  });
+  assert.equal(changesReq.verdict, 'ACTION');
+});
+
+test('postOpenPushes counts push times, not commit dates, and clusters close ones', () => {
+  const opened = '2026-09-28T10:00:00Z';
+  assert.equal(
+    countPostOpenPushes(opened, [
+      '2026-09-28T09:50:00Z',
+      '2026-09-28T10:00:30Z',
+      '2026-09-28T10:15:00Z',
+      '2026-09-28T10:15:30Z',
+      '2026-09-28T10:40:00Z',
+      '2026-09-28T11:05:00Z',
+    ]),
+    3,
+  );
+  // Two commits made seven minutes apart and pushed once have one check suite time.
+  const status = summarize({
+    now: later,
+    pr: pr({
+      createdAt: opened,
+      commits: [{ committedDate: '2026-09-28T10:20:00Z' }, { committedDate: '2026-09-28T10:27:00Z' }],
+    }),
+    threads: [thread(true), thread(false)],
+    comments: [],
+    headPushes: ['2026-09-28T10:28:00Z'],
+    forcePushes: ['2026-09-28T10:45:00Z'],
+  });
+  assert.equal(status.postOpenPushes, 2);
+  assert.equal(status.resolvedThreads, 1);
 });
 
 test("unacknowledged comments block whenever they were posted, except the agent's own", () => {

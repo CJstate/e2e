@@ -20,7 +20,8 @@ node .dev/skills/babysit/scripts/pr-status.ts [pr] --watch    # poll until it is
 ```
 
 No argument means the current branch's PR. The JSON has `verdict`
-(`READY`, `WAITING`, `ACTION`, `CLOSED`), `blockers`, failing and pending
+(`READY`, `WAITING`, `ACTION`, `CLOSED`), `blockers`, `postOpenPushes`,
+`resolvedThreads`, failing and pending
 `checks`, unresolved `threads` that still need you (with the ids to reply
 and resolve), `escalated` threads you already handed to the human,
 `comments` nobody acknowledged yet, minus your own, review summaries since
@@ -29,9 +30,14 @@ is a change request. Each comment blocks until you acknowledge it with a 👍
 from the `gh` user, status reports included, whenever it was posted:
 `gh api --method POST repos/{owner}/{repo}/issues/comments/<id>/reactions -f content=+1`.
 A change request blocks until its author approves or re-reviews, or a human
-dismisses it: push the requested change, reply, and re-request the review
-(`gh pr edit <pr> --add-reviewer <login>`).
-Right after a push it stays `WAITING` until checks report. Trust it over a
+dismisses it. Triage what it asks for first: fix clear in-scope blockers,
+reply, and re-request the review (`gh pr edit <pr> --add-reviewer <login>`),
+but if it asks for a direction change or out-of-scope work, stop and escalate
+to the PR owner instead of hacking the branch to clear it.
+Right after a push it stays `WAITING` until checks report. When the only
+blockers are `threads`, `comments`, or `maintainer-decision`, it stays
+`WAITING` while any check or review bot is still pending on the head, so a
+fast bot finishing early never triggers a premature push. Trust it over a
 check list you read by eye.
 
 The mobile jobs take longer than the default cap on a cold cache; pass
@@ -111,8 +117,9 @@ gh api "repos/{owner}/{repo}/pulls/<pr>/comments/<commentId>/replies" -F body=@"
 gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=<thread id>
 ```
 
-Every reply starts with that attribution line, posted as the `gh` user: the
-status script needs both to recognize your comments and the threads you
+Every reply starts with that exact `_[<model-id>] responding on behalf of <PR owner>_`
+attribution line (never HTML tags or blockquotes), posted as the `gh` user: the
+status script matches that line to recognize your comments and the threads you
 escalated (unresolved, your reply last), so an escalated thread stops
 blocking `READY` and a reviewer quoting the line cannot fake one. Keep
 replies short: what was wrong and the commit that fixed it, or the one fact
@@ -120,9 +127,34 @@ that disproves the claim. Plain hyphens, never em or en dashes.
 
 ## Scope
 
-Fix real defects inside the PR's intent. Refuse bot-driven scope creep:
-broad refactors, speculative edge cases, rewrites of pre-existing code. Say
-so in the reply and move on. Never churn code just to quiet a bot.
+The same scope boundary applies to **every** reviewer - bots, external
+reviewers, teammates, and teammates' AI review agents. A human username is
+not a license to widen the PR.
+
+Fix real defects inside the PR's intent (wrong user-visible behavior, security
+invariants, contract breaks, or data loss), whatever severity label the
+reviewer put on them. Refuse scope creep from any source: pre-existing bugs
+(file a follow-up), external spec-parity diffs, wording micro-qualifications,
+speculative edge-case hardening, broad refactors, and rewrites of untouched
+code. Never churn code just to quiet a bot or clear a long comment list.
+
+When a review drops a large multi-item list or pulls the PR in a different
+direction:
+
+1. Extract only clear in-scope blockers (wrong user-visible behavior,
+   security, contract break, or data loss introduced by this diff) and fix
+   those.
+2. Do **not** patch pre-existing issues, spec-parity deltas, optional items,
+   or unrequested redesigns into the open PR.
+3. For bot threads, reply with the scope boundary and resolve. For human or
+   teammate threads that ask a direction question or request scope beyond the
+   PR, reply with the blocker vs follow-up split, leave the thread
+   unresolved (escalated), and hand the decision to the PR owner.
+
+Check `postOpenPushes` from `pr-status.ts`: once `postOpenPushes >= 2`, stop
+pushing for non-blockers (wording tweaks, edge-case hardening, optional nits).
+Only red CI, a conflict, an in-scope change request, or a real user-visible /
+security / data-loss blocker justifies another push.
 
 ## Hand off
 

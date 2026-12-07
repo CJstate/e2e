@@ -44,6 +44,7 @@ interface PullRequest {
   isDraft: boolean;
   labels: { name: string }[];
   mergeable: string;
+  createdAt?: string;
   commits: { committedDate: string }[];
   statusCheckRollup?: Check[] | null;
 }
@@ -98,6 +99,10 @@ interface SummaryInput {
   threads: Thread[];
   comments: IssueComment[];
   reviews?: Review[];
+  forcePushes?: string[];
+  // When each pushed head's first check suite was created: a commit's own
+  // date is when it was made, so two commits sent in one push would count twice.
+  headPushes?: string[];
   viewer?: string;
   now?: number;
 }
@@ -108,12 +113,42 @@ const AGENT_REPLY = /^_\[[^\]]+\] responding on behalf of /;
 // GitHub exposes no push time; the head's first check start is the closest
 // signal, and the commit date (which can predate the push) the fallback.
 const SETTLE_MS = 120_000;
+const POST_OPEN_GRACE_MS = 60_000;
+const PUSH_CLUSTER_MS = 120_000;
 // A review in one of these states replaces its author's earlier verdict; a
 // plain comment review leaves it standing, as in GitHub's own review decision.
 const VERDICTS = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED']);
 
+/** Counts distinct push rounds after the PR opened, clustering push times that land close together. */
+export function countPostOpenPushes(createdAt: string | undefined, pushTimes: string[]): number {
+  if (createdAt === undefined) return 0;
+  const openedAt = Date.parse(createdAt);
+  if (!Number.isFinite(openedAt)) return 0;
+  const cutoff = openedAt + POST_OPEN_GRACE_MS;
+  const times = pushTimes
+    .map((pushedAt) => Date.parse(pushedAt))
+    .filter((time) => Number.isFinite(time) && time > cutoff)
+    .toSorted((a, b) => a - b);
+  let pushes = 0;
+  let last = -Infinity;
+  for (const time of times) {
+    if (time - last > PUSH_CLUSTER_MS) pushes += 1;
+    last = time;
+  }
+  return pushes;
+}
+
 /** Reduces raw GitHub data to blockers, pending work, and a verdict: READY, WAITING, ACTION, or CLOSED. */
-export function summarize({ pr, threads, comments, reviews = [], viewer, now = Date.now() }: SummaryInput) {
+export function summarize({
+  pr,
+  threads,
+  comments,
+  reviews = [],
+  forcePushes = [],
+  headPushes = [],
+  viewer,
+  now = Date.now(),
+}: SummaryInput) {
   const rollup = pr.statusCheckRollup ?? [];
   const failing: { name: string | undefined; link: string | null }[] = [];
   const pending: (string | undefined)[] = [];
@@ -201,6 +236,8 @@ export function summarize({ pr, threads, comments, reviews = [], viewer, now = D
     head: pr.headRefOid,
     headPushedAt,
     base: pr.baseRefName,
+    postOpenPushes: countPostOpenPushes(pr.createdAt, [...headPushes, ...forcePushes]),
+    resolvedThreads: threads.filter((thread) => thread.isResolved).length,
     checks: { failing, pending },
     threads: open,
     escalated: unresolved.filter((thread) => thread.escalated),
@@ -216,12 +253,23 @@ export function acknowledges(reactions: { content: string; user: Author }[], vie
 }
 
 /**
- * CLOSED for a merged or closed PR, else the most urgent open state. A pending
- * maintainer decision alone still waits for checks, since no fix clears it.
+ * Blockers that wait for pending checks and review bots before triggering
+ * ACTION, so a fast bot finishing early does not prompt a push while CI or
+ * another reviewer is still running on the same head.
+ */
+function deferredWhilePending(blocker: string): boolean {
+  return blocker === 'maintainer-decision' || blocker.startsWith('threads:') || blocker.startsWith('comments:');
+}
+
+/**
+ * CLOSED for a merged or closed PR, else the most urgent open state.
+ * Conflicts, drafts, failing checks, and standing change requests trigger
+ * ACTION immediately; threads, comments, and maintainer-decision wait while
+ * checks or review bots are still pending on the head.
  */
 function verdictOf(state: string, blockers: string[], pending: unknown[]): Verdict {
   if (state !== 'OPEN') return 'CLOSED';
-  if (blockers.some((blocker) => blocker !== 'maintainer-decision')) return 'ACTION';
+  if (blockers.some((blocker) => !deferredWhilePending(blocker))) return 'ACTION';
   if (pending.length > 0) return 'WAITING';
   if (blockers.length > 0) return 'ACTION';
   return 'READY';
@@ -240,12 +288,14 @@ function fetchStatus(selector: string | null) {
       'view',
       ...(selector === null ? [] : [selector]),
       '--json',
-      'number,url,state,headRefOid,baseRefName,isDraft,labels,mergeable,commits,statusCheckRollup',
+      'number,url,state,headRefOid,baseRefName,isDraft,labels,mergeable,createdAt,commits,statusCheckRollup',
     ]),
   ) as PullRequest;
   const [owner, repo] = new URL(pr.url).pathname.split('/').slice(1, 3);
-  const query = `query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line root:comments(first:1){nodes{databaseId author{login} body url}} latest:comments(last:1){nodes{author{login} body}}}}}}}`;
+  const query = `query($owner:String!,$repo:String!,$number:Int!,$after:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){timelineItems(first:100,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}} commits(last:100){nodes{commit{checkSuites(first:20){nodes{createdAt}}}}} reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line root:comments(first:1){nodes{databaseId author{login} body url}} latest:comments(last:1){nodes{author{login} body}}}}}}}`;
   const threads: Thread[] = [];
+  let forcePushes: string[] = [];
+  let headPushes: string[] = [];
   let after: string | null = null;
   do {
     const response = JSON.parse(
@@ -262,8 +312,28 @@ function fetchStatus(selector: string | null) {
         `number=${pr.number}`,
         ...(after === null ? [] : ['-f', `after=${after}`]),
       ]),
-    ) as { data: { repository: { pullRequest: { reviewThreads: ThreadPage } } } };
-    const page = response.data.repository.pullRequest.reviewThreads;
+    ) as {
+      data: {
+        repository: {
+          pullRequest: {
+            timelineItems?: { nodes: { createdAt?: string }[] };
+            commits?: { nodes: { commit: { checkSuites?: { nodes: { createdAt: string }[] } } }[] };
+            reviewThreads: ThreadPage;
+          };
+        };
+      };
+    };
+    const prData = response.data.repository.pullRequest;
+    if (after === null) {
+      forcePushes = (prData.timelineItems?.nodes ?? [])
+        .map((node) => node.createdAt)
+        .filter((createdAt): createdAt is string => typeof createdAt === 'string');
+      headPushes = (prData.commits?.nodes ?? []).flatMap(({ commit }) => {
+        const starts = (commit.checkSuites?.nodes ?? []).map((suite) => suite.createdAt).toSorted();
+        return starts.slice(0, 1);
+      });
+    }
+    const page = prData.reviewThreads;
     threads.push(...page.nodes);
     after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (after !== null);
@@ -297,7 +367,7 @@ function fetchStatus(selector: string | null) {
       gh(['api', '--paginate', '--slurp', `repos/${owner}/${repo}/pulls/${pr.number}/reviews?per_page=100`]),
     ) as Review[][]
   ).flat();
-  return summarize({ pr, threads, comments, reviews, viewer });
+  return summarize({ pr, threads, comments, reviews, forcePushes, headPushes, viewer });
 }
 
 /** A positive number of seconds for `flag`, or an error naming it. */

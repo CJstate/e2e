@@ -39,7 +39,7 @@ two or three sentences on the flow, then the file:line of each moving part. -->
 Up to three bullets on what you saw, in plain words. `Not run: ...` for what you could not check.
 Exact commands and output go in a <details> fold. Then what the change calls for:
 - A fix: the bug and the fix in a `| main | this PR |` table.
-- A speedup, or a runner, agent, or engine change: the `pnpm bench:ab` output in the fold.
+- A speedup, or a change to hot runner, agent, or engine loops: the `pnpm bench:ab` output in the fold.
 - Terminal output or UI: a recording from `pnpm record:terminal`.
 - On-screen behavior: the video from `e2e run --video`.
 -->
@@ -52,6 +52,6 @@ Ran it locally: yes | no - <why>
 
 - [ ] Changeset added (`pnpm changeset`) for any change to a published package, or the change is testbed, docs, or CI only.
 - [ ] Breaking change: title carries `!`, the changeset body names what breaks and what replaces it, and the deprecation warning landed a window earlier (stability policy in CONTRIBUTING.md).
-- [ ] Docs updated in the same PR: the `docs/**/*.mdx` page for the behavior, and `skills/e2e/` if the skill describes it.
+- [ ] Docs updated in the same PR: edge cases in `docs/reference/`, a guide only where it was wrong or the feature is new, and `skills/e2e/` if the skill describes it.
 - [ ] Contract change: emitted `.d.ts` reviewed, `tests/types/sdk-types.ts` updated; wire change edits the schema and both fixtures.
 - [ ] Engine contract change (`e2e/engine`): changesets for `e2e`, `@e2e-dev/web`, and `@e2e-dev/mobile`.

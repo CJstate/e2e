@@ -304,9 +304,9 @@ test.setup('sign in', { sessions: ['admin'] }, async ({ app, screen, session }) 
 ```
 
 - Import `test`, `describe`, and the hooks from `e2e`, or from
-  `@e2e-dev/web`, `@e2e-dev/mobile`, or `@e2e-dev/desktop` to type their
-  fixture. A `test.extend()` chain registers hooks that see its fixtures
-  through `test.beforeEach`.
+  `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/desktop`, or `@e2e-dev/electron`
+  to type their fixture. A `test.extend()` chain registers hooks that see its
+  fixtures through `test.beforeEach`.
 - Everything registers at import, so a `describe` body is synchronous
   (`async` is a `COLLECTION_ERROR`).
 - `test.only` and `describe.only` are for local runs: CI fails with

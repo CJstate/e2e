@@ -32,6 +32,10 @@ run, and after switching branches.
 | Runner, collect, locator, config, sessions, CLI flags | the testbed suite, or the file covering it | The built CLI end to end on a deterministic app |
 | Reporters (list, json, markdown, junit) | the testbed file plus `test:stress`, recorded with `pnpm record:terminal` | The printed and written output, hostile titles included |
 | `@e2e-dev/web` | the testbed file, then the web benchmark's `tests/` | Real Chromium on plain and hard surfaces |
+| `@e2e-dev/bidi` | `pnpm --filter @e2e-dev/testbed test:bidi` (`E2E_BIDI_BROWSER=firefox` for Firefox) | Real Chromium/Firefox over WebDriver BiDi |
+| `@e2e-dev/electron` | `pnpm --filter @e2e-dev/electron-testbed test` (after `pnpm build`) | Real Electron windows, preload bridge, and closed shadow roots |
+| `@e2e-dev/desktop` | `pnpm --filter @e2e-dev/desktop-testbed test:all` (macOS; `test:windows` on Windows; rebuild native addon after `crates/` edits) | Real native AppKit/SwiftUI/WinForms accessibility trees |
+| `@e2e-dev/dom` (reader or projection) | `pnpm test:dom` (`apps/dom-conformance`) plus web `crosscheck.test.ts` | Golden observations across web, bidi, and electron |
 | Agent (`src/agent/`), prompts, trace cache | the web benchmark's `tests-agent/` replay, then `--no-cache --ai-trace` | Replay still hits, and the live agent still reaches the goal |
 | `@e2e-dev/mobile` | the mobile benchmark on a simulator or emulator | Real devices; see `apps/mobile-benchmark` |
 | `e2e mcp` | the `e2e` MCP server on the testbed | The tools as a coding agent sees them |
@@ -48,7 +52,10 @@ cd apps/testbed && node node_modules/e2e/dist/cli/bin.js run tests/todos.e2e.ts
 cd apps/web-benchmark && pnpm run build     # the Next.js app, once per scenario change
 cd apps/web-benchmark && node node_modules/e2e/dist/cli/bin.js run tests/<scenario>.e2e.ts
 cd apps/web-benchmark && node node_modules/e2e/dist/cli/bin.js run --config e2e.agent.config.ts
-pnpm test:testbed && pnpm test:web-benchmark          # the whole gate, as CI runs it
+pnpm --filter @e2e-dev/testbed test:bidi              # WebDriver BiDi subset (E2E_BIDI_BROWSER=firefox)
+pnpm --filter @e2e-dev/electron-testbed test          # Electron testbed (E2E_ELECTRON_HEADED=1 to show windows)
+pnpm --filter @e2e-dev/desktop-testbed test:all       # macOS AppKit + SwiftUI testbeds (build:app first)
+pnpm test:dom                                         # golden observations across web, bidi, and electron
 pnpm --filter @e2e-dev/testbed test:scroll            # scroll_to by text, scripted; its own CI step
 ```
 
@@ -122,8 +129,8 @@ ran, and what you saw, with media:
   `Enter`, `Ctrl+C`, `Wait+Screen /regex/`). Watch the result before
   attaching it. A recording that stops before the frame you meant to show
   proves nothing.
-- **Benchmarks:** `pnpm bench:ab` for a perf claim and for any change to the
-  runner, the agent loop, or an engine. It builds the merge base beside the
+- **Benchmarks:** `pnpm bench:ab` for a perf claim or a change to hot
+  runner, agent, or engine loops. It builds the merge base beside the
   working tree and prints the main-vs-branch table, which goes whole into
   the PR body's `Commands and output` fold
   (`AGENTS.md`, "Measuring a change against main").

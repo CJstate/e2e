@@ -21,9 +21,11 @@ There is no separate spec. The code is the contract, pinned in three places:
   wire change edits the schema, both fixtures, and the producer in one review.
 - Security invariants are the list under Gotchas below, enforced by tests in
   `tests/integration/agent-policy.test.ts` and the secret-ledger unit tests.
-- Behavior changes update the matching `docs/**/*.mdx` page in the same
-  change, including "not implemented yet" callouts, and `skills/e2e/` when the
-  changed surface is described there. The site builds from `main`, so a page
+- Behavior changes update the docs in the same change, including "not
+  implemented yet" callouts, and `skills/e2e/` when the changed surface is
+  described there. Edge cases and fix details go in the `docs/reference/`
+  entry; a guide changes only where it is now wrong or a feature is new
+  (`authoring-docs`, "Where a fact goes"). The site builds from `main`, so a page
   marks an API that isn't on npm yet with the version that will ship it,
   "Available from `e2e` 0.27.0." (`authoring-docs`, "Unreleased APIs");
   `scripts/check-docs-versions.ts` (in `pnpm docs:check`) fails on a version
@@ -613,9 +615,9 @@ thread handled, and labeled `Ready for Human Review`. "It compiles" and
 - `## Verified` states whether the change was run locally, what was seen in
   up to three bullets, and what was not run. The evidence: a main-vs-branch
   table for fixes, the `pnpm bench:ab` output in a fold for a perf claim or
-  a runner, agent, or engine change, a `pnpm record:terminal` recording
-  when terminal output or UI changes, and the run's video for on-screen
-  behavior.
+  a change to hot runner, agent, or engine loops, a `pnpm record:terminal`
+  recording when terminal output or UI changes, and the run's video for
+  on-screen behavior.
 - Open every PR through the `ship-pr` skill (`.dev/skills/ship-pr`):
   checks, verification, fresh-context self-review, the PR, then the
   `babysit` skill (`.dev/skills/babysit`) until the label is on. Asking
@@ -813,7 +815,7 @@ output, shell, and size. `.gif` renders inside a markdown table, `.mp4` and
 with `origin/main` (a worktree under the system temp directory, installed and
 built once per commit) and the working tree, in pairs in a seeded random
 order, and prints a markdown table for the PR body. Use it for any perf claim
-and before and after a change to the runner, the agent loop, or an engine:
+or a change to hot runner, agent, or engine loops:
 
 ```bash
 pnpm bench:ab -- tests-agent/control-inventory.e2e.ts --config e2e.agent.config.ts
