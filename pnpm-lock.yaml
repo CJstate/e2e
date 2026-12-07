@@ -663,10 +663,15 @@ importers:
       '@e2e-dev/desktop-darwin-x64':
         specifier: workspace:*
         version: link:npm/darwin-x64
+      '@e2e-dev/desktop-win32-x64':
+        specifier: workspace:*
+        version: link:npm/win32-x64
 
   packages/desktop/npm/darwin-arm64: {}
 
   packages/desktop/npm/darwin-x64: {}
+
+  packages/desktop/npm/win32-x64: {}
 
   packages/dom:
     devDependencies:

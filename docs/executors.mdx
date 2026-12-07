@@ -210,6 +210,10 @@ or `model`. With neither configured, they reach the executor's optional
 `answer(question)`: e2e sends the redacted screen and the instruction as
 text, plus the screenshot in `images` when the call asks for `vision`, and
 checks the JSON that comes back. Without `answer` they fail with `MODEL_UNAVAILABLE`.
+The JSON can be bare or in a code fence tagged `json` or untagged. From `e2e`
+0.27.0 the tag can also be `jsonc`, and either tag can be in any case, such as
+`JSON`. A `jsonc` tag doesn't allow comments: a reply with comments fails
+the check.
 
 ```ts
 const own: StepExecutor = {

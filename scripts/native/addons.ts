@@ -43,7 +43,7 @@ const ADDONS: Readonly<Record<string, AddonSpec>> = {
     crate: 'e2e-desktop-napi',
     package: 'desktop',
     file: 'desktop',
-    targets: { 'aarch64-apple-darwin': 'darwin-arm64', 'x86_64-apple-darwin': 'darwin-x64' },
+    targets: { 'aarch64-apple-darwin': 'darwin-arm64', 'x86_64-apple-darwin': 'darwin-x64', 'x86_64-pc-windows-msvc': 'win32-x64' },
     types: 'src/native.ts',
     typeImports: ["import type { Envelope, Launched, RawWindow } from './driver.ts';", "import type { RawSnapshot } from './nodes.ts';"],
   },

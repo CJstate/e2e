@@ -180,11 +180,13 @@ keep the forced tool call.
 </Accordion>
 
 <Accordion title="Claude Opus 5.5, Sonnet 5.5, and Fable 5.1">
-These models bind each thinking block to the system prompt and the messages
-before it, and reject a request that replays the block after either changed.
-An agent step keeps its prompt fixed, and once it elides a superseded screen
-or screenshot from an earlier message it stops sending the thinking from that
-message on. The step's `--debug` transcript notes it.
+These models bind each thinking block to the system prompt, the tool list,
+and the messages before it, and can reject a request that replays the block
+after one changed. An agent step keeps its prompt fixed, and once it elides a
+superseded screen or screenshot from an earlier message it stops sending the
+thinking from that message on. Its forced conclusion turn offers only
+`complete_step`, so it stops sending the earlier thinking then too. The step's
+`--debug` transcript notes it.
 </Accordion>
 
 ## Several models in one config

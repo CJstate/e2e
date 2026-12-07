@@ -125,7 +125,10 @@ messages, the newest five per action, in the result of the action that
 opened them, or of the next action in the same step. A dialog that opens
 after a step's last action is only in the app log.
 
-The agents entry's `tools` and `system` carry over to the explorer. An
+The agents entry's `tools`, `system`, and `context` carry over to the
+explorer. To keep findings the team already dismissed out of a run, list them
+in an agent's `context` and explore as that agent: see "Leave out findings
+you already reviewed" in `docs/explore.mdx`. An
 `@e2e-dev/acp` executor (`claudeCode()`, `codex()`) explores itself and needs
 no model; a hand-rolled `StepExecutor` without `extend` is replaced by the
 built-in agent for the run, with a notice on stderr, and needs a `model` on

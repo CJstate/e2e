@@ -33,8 +33,9 @@ import {
   type SecretResolver,
 } from '../locator/screen.ts';
 import { engineAppInfo, joinLink, refusesLink } from '../config/app.ts';
+import { resolveAgentTools } from '../config/agent.ts';
 import type { ResolvedAgentConfig, ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
-import type { App, AppScreenshotOptions, CommandConfig, Expectable, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
+import type { AgentTool, App, AppScreenshotOptions, CommandConfig, Expectable, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
 import type { StepRecord, StepRecorder } from './steps.ts';
 
 export interface ArtifactSink {
@@ -221,7 +222,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
     const selection: AgentSelection = {
       name,
       config: resolved,
-      executor: resolved.executor ?? lazyBuiltInAgent(resolved),
+      executor: resolved.executor ?? lazyBuiltInAgent(resolved, () => resolveAgentTools(resolved.tools, environment.services ?? {}, `agents.${name}`)),
       // The built-in agent's assertions go to the judgment tier, so a
       // configured `judge` judges them. Only a custom executor judges its
       // own assertions through `runStep`.
@@ -584,12 +585,12 @@ function fixtureContext(
 }
 
 /**
- * The built-in agent, built from the entry's `system` and `tools`, behind a
- * dynamic import, so the agent's loop loads only if an `agent.act()` step
- * actually runs. Deterministic suites and custom-executor projects never pay
- * for it.
+ * The built-in agent, built from the entry's `system` and the project tools
+ * `tools` resolves, behind a dynamic import, so the agent's loop loads only
+ * if an `agent.act()` step actually runs. Deterministic suites and
+ * custom-executor projects never pay for it.
  */
-export function lazyBuiltInAgent(config: ResolvedAgentConfig): StepExecutor {
+export function lazyBuiltInAgent(config: ResolvedAgentConfig, tools: () => Readonly<Record<string, AgentTool>>): StepExecutor {
   let executor: StepExecutor | undefined;
   return {
     // Cache provenance and model policyVersion record this wrapper, not the
@@ -599,7 +600,7 @@ export function lazyBuiltInAgent(config: ResolvedAgentConfig): StepExecutor {
     async runStep(context) {
       if (executor === undefined) {
         const { createBuiltInAgent } = await import('../agent/default-agent.ts');
-        executor = createBuiltInAgent({ system: config.system, tools: config.tools });
+        executor = createBuiltInAgent({ system: config.system, tools: tools() });
       }
       return executor.runStep(context);
     },

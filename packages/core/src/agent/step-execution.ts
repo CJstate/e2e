@@ -28,7 +28,11 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
   const queue = new OperationQueue();
   const feed = new ObservationFeed(runtime, accounting, queue, {
     ...options.observation,
-    instructionBytes: tokenUpperBound(options.actions.instruction),
+    // The opening message carries the params beside the instruction, and
+    // every turn resends it; a judgment counts them the same way (`Invocation`).
+    instructionBytes:
+      tokenUpperBound(options.actions.instruction) +
+      (options.actions.params === undefined ? 0 : tokenUpperBound(JSON.stringify(options.actions.params))),
   });
   const dispatcher = new ActionDispatcher(runtime, accounting, feed, queue, options.actions);
   const bindings: StepExecutionBindings = {

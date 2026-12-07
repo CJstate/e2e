@@ -66,7 +66,7 @@ import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from 
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { RecordingMode } from '@e2e-dev/core/lib/types';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
-import { modelLabel } from '@e2e-dev/core/lib/config/agent';
+import { checkAgentTools, modelLabel } from '@e2e-dev/core/lib/config/agent';
 import { boundedInt, describeValue, positiveInt, timerMs } from '@e2e-dev/core/lib/config/validate';
 import { detectGit, redactGit, type GitInfo } from '../internal/git-info.ts';
 import { detectCi, redactCi, type CiInfo } from '../internal/ci.ts';
@@ -1207,9 +1207,12 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       return;
     }
 
-    processes = hasWork
-      ? await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: copyServiceValues(services.wire, services.call) })
-      : undefined;
+    if (hasWork) {
+      const serviceValues = copyServiceValues(services.wire, services.call);
+      // The in-memory tests' agents replace the config's of the same name, as `explore` replaces the one it explores as.
+      checkAgentTools(options.tests?.agents === undefined ? config.agents : new Map([...config.agents, ...options.tests.agents]), serviceValues);
+      processes = await startDeclaredProcesses(targets, config.projectRoot, processHooks, interrupted, debug, { services: serviceValues });
+    }
 
     // A run cancelled while the app was starting runs no test: the interrupt
     // alone decides the outcome.

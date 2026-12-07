@@ -204,6 +204,7 @@ value. To check that a secret's value is on screen, use a locator assertion.
 
 | Throws | When |
 | --- | --- |
+| `INVALID_ARGUMENT` | The assertion is not a string, or is empty or only whitespace. |
 | `ASSERTION_FAILED` | The judgment is false. |
 | `ASSERTION_INCONCLUSIVE` | The screen did not show enough to decide. |
 
@@ -286,7 +287,7 @@ changing, 100 through 60000 ms.
 | --- | --- |
 | `STEP_TIMEOUT` | The deadline expired. |
 | `STEP_BUDGET_EXHAUSTED` | The budget ran out. |
-| `INVALID_ARGUMENT` | An out-of-range option, invalid `params`, or an option `waitFor` does not take. |
+| `INVALID_ARGUMENT` | A condition that is not a string, or is empty or only whitespace; an out-of-range option, invalid `params`, or an option `waitFor` does not take. |
 
 `STEP_TIMEOUT` and `STEP_BUDGET_EXHAUSTED` carry the last judgment. When that
 round was inconclusive, they add the same vision hint as `agent.assert`.
@@ -323,7 +324,7 @@ const summary = await agent.extract('the workspace name and plan', {
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | The schema is not Standard Schema v1. |
+| `INVALID_ARGUMENT` | The instruction is not a string, or is empty or only whitespace; or the schema is not Standard Schema v1. |
 | `ASSERTION_INCONCLUSIVE` | The screen does not show the data. |
 | `MODEL_OUTPUT_INVALID` | Validation still fails after the repair round. |
 

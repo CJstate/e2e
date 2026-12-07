@@ -19,6 +19,7 @@ import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { launchesPinnedApp } from '@e2e-dev/core/lib/config/targets';
 import { classifyError, ConfigurationError, errorMessage, InfrastructureError, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { checkAgentTools, resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { NEVER_ABORTS, abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
@@ -484,6 +485,8 @@ export class SessionHost {
           abort.signal,
         );
       }
+      const serviceValues = copyServiceValues(services.wire, services.call);
+      checkAgentTools(config.agents, serviceValues);
 
       const attempt = await openStandaloneAttempt({
         // A session records video only between start_recording and
@@ -496,8 +499,8 @@ export class SessionHost {
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
         processes: this.apps,
-        services: copyServiceValues(services.wire, services.call),
-        notice: (scope, message) => this.log('info', `${scope}: ${message}`),
+        services: serviceValues,
+        notice: (scope, message, level = 'info') => this.log(level, `${scope}: ${message}`),
         ...(test === undefined ? {} : { test, agent: test.pair.agent }),
       });
       attemptToClose = attempt;
@@ -522,7 +525,7 @@ export class SessionHost {
         context: step.context,
         screen,
         session: attempt.session,
-        tools: config.agent.tools,
+        tools: resolveAgentTools(config.agent.tools, serviceValues, `agents.${config.agentNames[0]}`),
         redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
         projectRoot: config.projectRoot,
         attemptDir: attempt.artifactsDir,

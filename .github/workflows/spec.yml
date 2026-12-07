@@ -343,6 +343,39 @@ jobs:
           REQUIRE_DESKTOP_NATIVE: '1'
         run: pnpm --filter @e2e-dev/core run build && pnpm --filter @e2e-dev/desktop exec vitest run tests/unit/driver.test.ts
 
+  # The desktop driver on Windows: the crate's own checks there (its Windows
+  # backend compiles nowhere else), the addon built through the release's
+  # script and loaded through the engine, and the Windows Forms testbed
+  # driven in the background. GitHub-hosted, as electron-windows is: no
+  # Blacksmith label runs Windows.
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: ./.github/actions/rust-toolchain
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - uses: ./.github/actions/workspace-install
+      - run: node scripts/native/build-native.ts desktop --target x86_64-pc-windows-msvc
+      - name: Build
+        run: pnpm --filter @e2e-dev/core --filter e2e --filter @e2e-dev/desktop run build
+      - name: Load the addon through the engine
+        env:
+          REQUIRE_DESKTOP_NATIVE: '1'
+        run: pnpm --filter @e2e-dev/desktop exec vitest run tests/unit/driver.test.ts
+      - name: Windows testbed
+        working-directory: apps/desktop-testbed
+        run: pnpm build:app:windows && pnpm test:windows
+
   # The Electron engine on its testbed app. Electron has no headless mode, so
   # the app runs under a virtual display. One job per suite: each takes over
   # a minute, and neither needs the other.
@@ -419,7 +452,7 @@ jobs:
   # passes (the change cannot reach it); a failed or cancelled one fails it.
   gate:
     name: spec gate
-    needs: [check, testbed, test, bun, install, crates, native, electron, electron-windows]
+    needs: [check, testbed, test, bun, install, crates, native, native-windows, electron, electron-windows]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

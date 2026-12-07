@@ -23,7 +23,7 @@ export interface ActOptions {
 export declare function cancelInput(inputId: number): void
 
 /**
- * Checks that a key combo can be pressed on this Mac's keyboard layout, the way `press` reads it, and sends nothing: a
+ * Checks that a key combo can be pressed on this computer's keyboard layout, the way `press` reads it, and sends nothing: a
  * caller that moves focus first can refuse a combo the layout cannot type before anything changed.
  */
 export declare function checkCombo(combo: string): Promise<Envelope<unknown>>

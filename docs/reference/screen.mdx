@@ -185,6 +185,12 @@ getByPlaceholder(text: TextMatch, options?: TextMatchOptions): Locator;
 await screen.getByPlaceholder('Search memory...').fill('launch');
 ```
 
+<Note>
+On the web engine, a `RegExp` tests the raw `placeholder` attribute rather than
+its whitespace-normalized text, and `{ exact: false }` folds case with Unicode
+`RegExp` (`iu`) rules rather than `toLowerCase()`.
+</Note>
+
 #### `getByText`
 
 ```ts
