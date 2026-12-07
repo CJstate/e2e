@@ -146,6 +146,6 @@ threads and resolve the fixed and withdrawn ones, and re-check earlier
 summary findings. New findings only on lines changed since. On the third review with a must-fix still open, ask
 the maintainer to take the PR over or close it.
 
-Then add `Ready for Human Review` if CI is green, no review thread is
-unresolved, and no must-fix or out-of-scope finding is open; otherwise
+Then add `Ready for Human Review` if CI is green, every unresolved review
+thread is one escalated to the maintainer, and no must-fix or out-of-scope finding is open; otherwise
 remove it. Never approve, request changes, merge, or push.

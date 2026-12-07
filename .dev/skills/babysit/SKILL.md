@@ -170,7 +170,8 @@ When it is Ready:
    human.
 3. `gh pr edit <pr> --add-label "Ready for Human Review"`, then read the
    whole status again. If `headRefOid` moved since you first read it, or a
-   check, review, or thread changed, remove the label and go back to the
+   check, review, thread, or human
+   comment changed, remove the label and go back to the
    loop.
 4. If anything needs the human (escalated threads, unverifiable parts,
    declined scope), post one attributed comment listing exactly that.
