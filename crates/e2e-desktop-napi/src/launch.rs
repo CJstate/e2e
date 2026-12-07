@@ -35,6 +35,8 @@ pub struct LaunchRequest {
     /// A bundle id or an app name, looked up among the installed apps.
     pub bundle_id: Option<String>,
     pub arguments: Vec<String>,
+    /// Start the app with `-ApplePersistenceIgnoreState YES` before `arguments` (`FRESH_STATE`).
+    pub fresh_state: bool,
     /// The whole environment `open` runs with, which the app inherits.
     pub environment: Vec<(String, String)>,
     /// Marks the process the launch starts.
@@ -49,6 +51,36 @@ pub struct LaunchRequest {
     pub asked: Instant,
     /// Names the launch, so `cancel_input` can stop it before `open` runs.
     pub input_id: Option<u32>,
+}
+
+/// The arguments that keep the windows an app saved at its last quit from coming back, and keep AppKit from asking, in
+/// a modal alert, whether to reopen the windows of an app that quit uncleanly.
+const FRESH_STATE: [&str; 2] = ["-ApplePersistenceIgnoreState", "YES"];
+
+/// Whether a bundle is a Chromium app: it ships Chromium's renderer helper, beside its framework in
+/// `Contents/Frameworks` (an Electron app) or inside the framework's `Helpers` (a Chromium browser).
+fn chromium_app(bundle: &Path) -> bool {
+    let renderer = |folder: &Path| {
+        std::fs::read_dir(folder)
+            .map(|entries| entries.flatten().any(|entry| entry.file_name().to_string_lossy().ends_with(" Helper (Renderer).app")))
+            .unwrap_or(false)
+    };
+    let frameworks = bundle.join("Contents/Frameworks");
+    renderer(&frameworks)
+        || std::fs::read_dir(&frameworks)
+            .map(|entries| {
+                entries.flatten().any(|entry| entry.file_name().to_string_lossy().ends_with(".framework") && renderer(&entry.path().join("Helpers")))
+            })
+            .unwrap_or(false)
+}
+
+/// The arguments a launch passes. A Chromium app is started without `FRESH_STATE`: it restores its windows itself, not
+/// through AppKit, and reads its arguments its own way. A browser opens the `YES` as a page, and an app that parses
+/// `-ApplePersistenceIgnoreState` as single-letter switches can stop at one (VS Code takes its `s` for `--status` and
+/// exits).
+fn launch_arguments(arguments: &[String], fresh_state: bool, chromium: bool) -> Vec<String> {
+    let fresh = if fresh_state && !chromium { &FRESH_STATE[..] } else { &[] };
+    fresh.iter().map(|argument| (*argument).to_owned()).chain(arguments.iter().cloned()).collect()
 }
 
 /// The process a launch started.
@@ -175,7 +207,7 @@ pub fn launch(request: LaunchRequest) -> Outcome<Launched> {
         command.arg("-g");
     }
     command.arg("--env").arg(token_marker(&token));
-    command.arg(&bundle).arg("--args").args(&request.arguments);
+    command.arg(&bundle).arg("--args").args(launch_arguments(&request.arguments, request.fresh_state, chromium_app(Path::new(&bundle))));
     if hides_environment(&bundle) {
         command.arg(token_argument(&token));
     }
@@ -241,7 +273,31 @@ fn launched(pid: i32, bundle: &str, bundle_id: &str, running_before: Vec<i32>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Launched, hidden_by, token_argument, unclaimed};
+    use super::{Launched, chromium_app, hidden_by, launch_arguments, token_argument, unclaimed};
+    use std::path::Path;
+
+    #[test]
+    fn starts_a_chromium_app_without_the_fresh_state_arguments() {
+        let arguments = vec!["file:///tmp/page.html".to_owned()];
+        assert_eq!(launch_arguments(&arguments, true, false), ["-ApplePersistenceIgnoreState", "YES", "file:///tmp/page.html"]);
+        assert_eq!(launch_arguments(&arguments, true, true), ["file:///tmp/page.html"]);
+        assert_eq!(launch_arguments(&arguments, false, false), ["file:///tmp/page.html"]);
+    }
+
+    #[test]
+    fn tells_a_chromium_app_by_its_renderer_helper() {
+        let root = std::env::temp_dir().join(format!("e2e-desktop-bundles-{}", std::process::id()));
+        let make = |path: &str| std::fs::create_dir_all(root.join(path)).expect("a directory");
+        make("Browser.app/Contents/Frameworks/Browser Framework.framework/Helpers/Browser Helper (Renderer).app");
+        make("Editor.app/Contents/Frameworks/Electron Framework.framework/Helpers");
+        make("Editor.app/Contents/Frameworks/Editor Helper (Renderer).app");
+        make("Native.app/Contents/Frameworks/Sparkle.framework/Helpers/Updater.app");
+        assert!(chromium_app(&root.join("Browser.app")));
+        assert!(chromium_app(&root.join("Editor.app")));
+        assert!(!chromium_app(&root.join("Native.app")));
+        assert!(!chromium_app(Path::new("/nonexistent/App.app")));
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
 
     #[test]
     fn names_the_copies_that_ran_before_the_launch() {

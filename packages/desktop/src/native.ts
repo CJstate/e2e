@@ -50,6 +50,11 @@ export interface LaunchOptions {
   path?: string
   bundleId?: string
   arguments: Array<string>
+  /**
+   * Starts the app with `-ApplePersistenceIgnoreState YES` first, so no window it saved at its last quit comes back;
+   * left out for a Chromium app (an Electron app or a Chromium browser), which reads its arguments its own way.
+   */
+  freshState: boolean
   /** The whole environment the app is started with, beside launchd's own. */
   environment: Record<string, string>
   /** Marks the process the launch starts, as `E2E_DESKTOP_LAUNCH`. */

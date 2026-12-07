@@ -160,9 +160,9 @@ async function deadPid(): Promise<number> {
 }
 
 describe('DesktopSurface: launching', () => {
-  it("passes the target's launch arguments after its own, an object spelled as user defaults", async () => {
+  it("passes the target's launch arguments, an object spelled as user defaults, and asks for a fresh state", async () => {
     const { fake } = await launched({}, { launchArgumentValues: { AppleLanguages: ['fr'], e2e: true } });
-    expect(last<{ arguments: string[] }>(fake, 'launch')?.arguments).toEqual(['-ApplePersistenceIgnoreState', 'YES', '-AppleLanguages', '(fr)', '-e2e', 'YES']);
+    expect(last<{ arguments: string[]; freshState: boolean }>(fake, 'launch')).toMatchObject({ arguments: ['-AppleLanguages', '(fr)', '-e2e', 'YES'], freshState: true });
   });
 
   it('launches the app by id in the background, and reads only the windows of the process it launched', async () => {

@@ -28,9 +28,6 @@ const LATE_APP_MS = 2_000;
 /** How often it looks. */
 const LATE_APP_POLL_MS = 100;
 
-/** Launch arguments every launch gets first: no window or document the app saved at its last quit comes back. */
-const FRESH_STATE_ARGUMENTS = ['-ApplePersistenceIgnoreState', 'YES'];
-
 /** The cause of an input that was never sent, because the operation's budget ran out first. */
 export const NOT_SENT = new Error('the operation ran out of budget before anything was sent');
 
@@ -152,7 +149,9 @@ export class AppProcess {
     const start = (): Promise<Envelope<Launched>> =>
       (started = driver.launch({
         ...(('path' in target ? { path: target.path } : { bundleId: target.bundleId }) satisfies Partial<LaunchOptions>),
-        arguments: [...FRESH_STATE_ARGUMENTS, ...spec.arguments],
+        arguments: [...spec.arguments],
+        // `-ApplePersistenceIgnoreState YES` first, so no window or document the app saved at its last quit comes back; the driver leaves it out for a Chromium app, which reads its arguments its own way (a browser opens the `YES` as a page).
+        freshState: true,
         environment: spec.environment,
         token,
         // In the background unless `physicalInput` or the run's `--headed`: otherwise the app takes the keyboard from whoever is at the Mac.

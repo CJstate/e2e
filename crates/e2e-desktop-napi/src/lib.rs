@@ -100,6 +100,9 @@ pub struct LaunchOptions {
     pub path: Option<String>,
     pub bundle_id: Option<String>,
     pub arguments: Vec<String>,
+    /// Starts the app with `-ApplePersistenceIgnoreState YES` first, so no window it saved at its last quit comes back;
+    /// left out for a Chromium app (an Electron app or a Chromium browser), which reads its arguments its own way.
+    pub fresh_state: bool,
     /// The whole environment the app is started with, beside launchd's own.
     pub environment: HashMap<String, String>,
     /// Marks the process the launch starts, as `E2E_DESKTOP_LAUNCH`.
@@ -124,6 +127,7 @@ pub async fn launch(options: LaunchOptions) -> Value {
             path: options.path,
             bundle_id: options.bundle_id,
             arguments: options.arguments,
+            fresh_state: options.fresh_state,
             environment,
             token: options.token,
             activate: options.activate,
