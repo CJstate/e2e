@@ -1196,7 +1196,7 @@ After the browser or device the test ran on, a trace page has four parts.
 | Part | Holds |
 | --- | --- |
 | Steps | The node an action landed on, the values an assertion read while it waited, the replay cache's decision, what the app logged, where the page went, and how the screen changed since the step before |
-| App log | Console output, uncaught exceptions, failed requests, 4xx and 5xx responses, and the dialogs [`web({ dialogs })`](/reference/web#dialogs) answered, each with its step: up to 50 lines, errors and warnings first. An attempt keeps at most 200 errors and warnings and 100 other lines |
+| App log | Console output, uncaught exceptions, failed requests, 4xx and 5xx responses, and the dialogs [`web({ dialogs })`](/reference/web#dialogs) answered (from `@e2e-dev/web` 0.17.3), each with its step: up to 50 lines, errors and warnings first. An attempt keeps at most 200 errors and warnings and 100 other lines |
 | The agent's last turns | The agent's most recent model turns |
 | Screen at failure | The screenshot and the semantic tree, captured in at most 5 s. An app that doesn't answer in time gets no screen section |
 

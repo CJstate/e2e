@@ -179,7 +179,7 @@ root or a hidden one with `POLICY_DENIED`, and a missing file with
 The observation's `keyboardVisible` says whether an on-screen keyboard is
 showing, and is absent when the engine can't tell.
 
-`systemLog` lists what the engine logged as the `system` source since the
+`systemLog`, available from `e2e` 0.27.0, lists what the engine logged as the `system` source since the
 step's previous observation, such as a native dialog that
 [`web({ dialogs })`](/reference/web#dialogs) answered: redacted, at most five
 lines, absent when there were none. Each line comes once, with the first look

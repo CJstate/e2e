@@ -468,6 +468,8 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 #### `dialogs`
 
+Available from `@e2e-dev/web` 0.17.3.
+
 How a native dialog that no [`onDialog`](#ondialog) handler takes is
 answered, in every test of the target. Use it where no test can register a
 handler: `e2e explore`, a bug bash, or an `agent.act` step that confirms a

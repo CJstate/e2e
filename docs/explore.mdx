@@ -192,7 +192,8 @@ wrote.
 A native `confirm()`, `alert()`, `prompt()`, or `beforeunload` dialog with
 no handler fails the agent's action, so a charter that deletes something
 can't finish. Answer every dialog on a web target with
-[`web({ dialogs: 'accept' })`](/reference/web#dialogs):
+[`web({ dialogs: 'accept' })`](/reference/web#dialogs), available from
+`@e2e-dev/web` 0.17.3:
 
 ```ts title="e2e.config.ts"
 targets: [{ name: 'web', engine: web({ dialogs: 'accept' }), app: { url: 'http://localhost:3000' } }],
