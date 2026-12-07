@@ -1,0 +1,265 @@
+//! An app's menu bar, read through its accessibility tree, and one of its
+//! items pressed. The menus are read closed: a Cocoa app lists every item of
+//! its main menu whether or not the menu is open, and presses one the same way,
+//! so nothing opens on screen and the app may stay in the background.
+
+use crate::actions::{go, guarded, unread};
+use crate::ax::{self, Element, Value};
+use crate::failure::{Failure, Outcome, codes};
+use serde::Serialize;
+use std::time::Instant;
+
+/// How deep submenus are followed, past the menu bar: no app nests menus this far, and a cycle in a broken tree stops here.
+const MAX_DEPTH: usize = 8;
+
+/// The most items one menu lists; the rest are left out.
+const MAX_ITEMS: usize = 500;
+
+/// One item of a menu, or of the menu bar.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct MenuItem {
+    pub title: String,
+    pub enabled: bool,
+    /// The item shows a mark: a check, a dot, or a dash.
+    pub checked: bool,
+    /// Its key equivalent in the `press` grammar (`Shift+Meta+D`), when it has one this reader can name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    /// The items of its submenu; absent for an item that runs something.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submenu: Option<Vec<MenuItem>>,
+}
+
+/// The modifier bits of `AXMenuItemCmdModifiers`. With none of them, the key goes with Command alone.
+const MODIFIER_SHIFT: i64 = 1;
+const MODIFIER_OPTION: i64 = 1 << 1;
+const MODIFIER_CONTROL: i64 = 1 << 2;
+const MODIFIER_NO_COMMAND: i64 = 1 << 3;
+
+/// The key a menu shows as a glyph rather than a character (`AXMenuItemCmdGlyph`), by its name in the `press` grammar.
+fn glyph_key(glyph: i64) -> Option<&'static str> {
+    Some(match glyph {
+        0x02 => "Tab",
+        0x04 => "Enter",
+        0x09 => "Space",
+        0x0A => "Delete",
+        0x0B => "Enter",
+        0x17 => "Backspace",
+        0x1B => "Escape",
+        0x62 => "PageUp",
+        0x64 => "ArrowLeft",
+        0x65 => "ArrowRight",
+        0x66 => "Home",
+        0x68 => "ArrowUp",
+        0x69 => "End",
+        0x6A => "ArrowDown",
+        0x6B => "PageDown",
+        0x6F..=0x7A => return function_key(glyph - 0x6F + 1),
+        _ => return None,
+    })
+}
+
+fn function_key(number: i64) -> Option<&'static str> {
+    ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"].get(usize::try_from(number - 1).ok()?).copied()
+}
+
+/// The key a menu names by a character from Unicode's private range for function keys (`NSUpArrowFunctionKey` and the rest), or by a control character.
+fn character_key(character: char) -> Option<String> {
+    let named = match character as u32 {
+        0xF700 => "ArrowUp",
+        0xF701 => "ArrowDown",
+        0xF702 => "ArrowLeft",
+        0xF703 => "ArrowRight",
+        0xF704..=0xF70F => return function_key(i64::from(character as u32 - 0xF704 + 1)).map(str::to_owned),
+        0xF728 => "Delete",
+        0xF729 => "Home",
+        0xF72B => "End",
+        0xF72C => "PageUp",
+        0xF72D => "PageDown",
+        0x08 | 0x7F => "Backspace",
+        0x09 => "Tab",
+        0x0D | 0x03 => "Enter",
+        0x1B => "Escape",
+        0x20 => "Space",
+        _ if character.is_ascii_graphic() && character != '+' => return Some(character.to_string()),
+        _ => return None,
+    };
+    Some(named.to_owned())
+}
+
+/// A key equivalent in the `press` grammar: Control, Alt, Shift, and Meta, in the order macOS shows them, then the key.
+fn shortcut(character: Option<&str>, glyph: Option<i64>, modifiers: i64) -> Option<String> {
+    let key = match character.filter(|text| !text.is_empty()) {
+        Some(text) => {
+            let mut characters = text.chars();
+            match (characters.next(), characters.next()) {
+                (Some(character), None) => character_key(character)?,
+                _ => return None,
+            }
+        }
+        None => glyph_key(glyph?)?.to_owned(),
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if modifiers & MODIFIER_CONTROL != 0 {
+        parts.push("Control".into());
+    }
+    if modifiers & MODIFIER_OPTION != 0 {
+        parts.push("Alt".into());
+    }
+    if modifiers & MODIFIER_SHIFT != 0 {
+        parts.push("Shift".into());
+    }
+    if modifiers & MODIFIER_NO_COMMAND == 0 {
+        parts.push("Meta".into());
+    }
+    parts.push(key);
+    Some(parts.join("+"))
+}
+
+/// The app's menu bar element. An app with none (an agent app, or one still starting) fails as `ELEMENT_NOT_FOUND`.
+fn menu_bar(pid: i32) -> Outcome<Element> {
+    match Element::application(pid).attribute("AXMenuBar") {
+        Ok(Value::Element(element)) => Ok(element),
+        Ok(_) | Err(ax::AX_NO_VALUE | ax::AX_ATTRIBUTE_UNSUPPORTED) => Err(Failure::refused(codes::ELEMENT_NOT_FOUND, "the app has no menu bar")),
+        Err(error) => Err(unread(error, "read the app's menu bar")),
+    }
+}
+
+/// The items of a menu bar, or of the menu an item opens: the menu bar's own children, or the items of an item's one `AXMenu` child.
+fn items_of(element: &Element, menu_bar: bool) -> Outcome<Vec<Element>> {
+    let children = element.elements("AXChildren", MAX_ITEMS).map_err(|error| unread(error, "read a menu"))?;
+    if menu_bar {
+        return Ok(children);
+    }
+    match children.into_iter().next() {
+        Some(menu) => menu.elements("AXChildren", MAX_ITEMS).map_err(|error| unread(error, "read a menu")),
+        None => Ok(Vec::new()),
+    }
+}
+
+const ITEM_ATTRIBUTES: [&str; 7] =
+    ["AXRole", "AXTitle", "AXEnabled", "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdGlyph", "AXMenuItemCmdModifiers"];
+
+/// One item's attributes, `None` for a separator: an item with no title.
+struct ItemFacts {
+    title: String,
+    enabled: bool,
+    checked: bool,
+    shortcut: Option<String>,
+    /// Whether it opens a submenu: an item of the menu bar always does, a menu item when it has a child.
+    has_submenu: bool,
+}
+
+fn facts(element: &Element, in_menu_bar: bool) -> Outcome<Option<ItemFacts>> {
+    let values = element.attributes(&ITEM_ATTRIBUTES).map_err(|error| unread(error, "read a menu item"))?;
+    let text = |index: usize| values[index].as_ref().and_then(Value::text).map(str::to_owned);
+    let number = |index: usize| match values[index].as_ref() {
+        Some(Value::Number(number)) => Some(*number as i64),
+        _ => None,
+    };
+    let title = text(1).unwrap_or_default();
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let has_submenu = in_menu_bar || element.count("AXChildren").unwrap_or(0) > 0;
+    Ok(Some(ItemFacts {
+        title,
+        enabled: values[2].as_ref().and_then(Value::boolean).unwrap_or(true),
+        checked: text(3).is_some_and(|mark| !mark.is_empty()),
+        shortcut: if has_submenu { None } else { shortcut(text(4).as_deref(), number(5), number(6).unwrap_or(0)) },
+        has_submenu,
+    }))
+}
+
+fn read_items(element: &Element, menu_bar: bool, depth: usize, deadline: Instant) -> Outcome<Vec<MenuItem>> {
+    let mut out = Vec::new();
+    for item in items_of(element, menu_bar)? {
+        if Instant::now() >= deadline {
+            return Err(Failure::timeout("read the menu bar"));
+        }
+        let Some(facts) = facts(&item, menu_bar)? else { continue };
+        let submenu = if facts.has_submenu && depth < MAX_DEPTH { Some(read_items(&item, false, depth + 1, deadline)?) } else { None };
+        out.push(MenuItem { title: facts.title, enabled: facts.enabled, checked: facts.checked, shortcut: facts.shortcut, submenu });
+    }
+    Ok(out)
+}
+
+/// Every item of the app's menu bar, with their submenus, from the menu named for the app on. Items macOS adds to an
+/// app's menus (in Edit and Window) are listed too, in the system's language. Separators and hidden items are not.
+pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
+    read_items(&menu_bar(pid)?, true, 0, deadline)
+}
+
+/// Presses the menu item `path` names, one title per level from the menu bar down, each the first item with exactly
+/// that title. It must run something: an item that opens a submenu, or a disabled one, is refused and nothing is
+/// pressed. The press runs the item's action as choosing it from the open menu does.
+pub fn click(pid: i32, path: &[String], input_id: Option<u32>, deadline: Instant) -> Outcome<()> {
+    if path.is_empty() {
+        return Err(Failure::refused(codes::INVALID_ARGS, "name a menu item by its path from the menu bar"));
+    }
+    guarded(input_id, deadline, || {
+        let mut current = menu_bar(pid)?;
+        let mut in_menu_bar = true;
+        let mut walked: Vec<&str> = Vec::new();
+        for (index, title) in path.iter().enumerate() {
+            let found = find(&current, in_menu_bar, title)?;
+            walked.push(title);
+            let Some((element, facts)) = found else {
+                return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the menu has no item {}", quoted(&walked))));
+            };
+            let last = index == path.len() - 1;
+            if !last && !facts.has_submenu {
+                return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("{} opens no submenu", quoted(&walked))));
+            }
+            if last && facts.has_submenu {
+                return Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, format!("{} opens a submenu: name an item in it", quoted(&walked))));
+            }
+            if last && !facts.enabled {
+                return Err(Failure::refused(codes::ACTION_FAILED, format!("{} is disabled", quoted(&walked))));
+            }
+            current = element;
+            in_menu_bar = false;
+        }
+        go("press the menu item")?;
+        current.perform("AXPress").map_err(|error| match error {
+            // The press may have run before the app stopped answering.
+            ax::AX_CANNOT_COMPLETE => Failure::unconfirmed(codes::APP_UNRESPONSIVE, "press the menu item: the app did not answer in time"),
+            error => unread(error, "press the menu item"),
+        })
+    })
+}
+
+fn find(parent: &Element, menu_bar: bool, title: &str) -> Outcome<Option<(Element, ItemFacts)>> {
+    for item in items_of(parent, menu_bar)? {
+        if let Some(facts) = facts(&item, menu_bar)?
+            && facts.title == title
+        {
+            return Ok(Some((item, facts)));
+        }
+    }
+    Ok(None)
+}
+
+fn quoted(path: &[&str]) -> String {
+    path.iter().map(|title| format!("\"{title}\"")).collect::<Vec<_>>().join(" > ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shortcut;
+
+    #[test]
+    fn names_a_key_equivalent_in_the_press_grammar() {
+        assert_eq!(shortcut(Some("K"), None, 0).as_deref(), Some("Meta+K"));
+        assert_eq!(shortcut(Some("D"), None, 1).as_deref(), Some("Shift+Meta+D"));
+        assert_eq!(shortcut(Some("F"), None, 4 | 2).as_deref(), Some("Control+Alt+Meta+F"));
+        assert_eq!(shortcut(Some("x"), None, 8).as_deref(), Some("x"));
+        assert_eq!(shortcut(Some("\u{f700}"), None, 2).as_deref(), Some("Alt+Meta+ArrowUp"));
+        assert_eq!(shortcut(None, Some(0x6F + 4), 0).as_deref(), Some("Meta+F5"));
+        assert_eq!(shortcut(None, Some(0x1B), 8).as_deref(), Some("Escape"));
+        // `+` is the grammar's separator, and a key this reader cannot name is left out rather than guessed.
+        assert_eq!(shortcut(Some("+"), None, 0), None);
+        assert_eq!(shortcut(None, Some(0x14), 0), None);
+        assert_eq!(shortcut(None, None, 0), None);
+    }
+}

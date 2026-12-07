@@ -84,7 +84,7 @@ thread_local! {
 
 /// Refuses to send input once the caller gave up on the action: it was cancelled, or its deadline passed. The reads
 /// before an input can take long on a slow app, and input sent after the caller moved on would land unasked.
-fn go(what: &str) -> Outcome<()> {
+pub(crate) fn go(what: &str) -> Outcome<()> {
     CURRENT.with(|current| match current.borrow().as_ref() {
         Some((run, _)) if run.cancelled() => Err(Failure::refused(codes::TIMEOUT, format!("{what}: the action was cancelled before its input was sent"))),
         Some((_, deadline)) if Instant::now() >= *deadline => {
@@ -500,7 +500,7 @@ fn focus(element: &Element, deadline: Instant) -> Outcome<()> {
 
 /// Runs `work` as the action `input_id` names: until it returns, every input it sends first checks that the action was
 /// not cancelled and is still in time (`go`).
-fn guarded<T>(input_id: Option<u32>, deadline: Instant, work: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
+pub(crate) fn guarded<T>(input_id: Option<u32>, deadline: Instant, work: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
     CURRENT.with(|current| *current.borrow_mut() = Some((input::TypingRun::start(input_id), deadline)));
     let outcome = work();
     CURRENT.with(|current| current.borrow_mut().take());

@@ -20,6 +20,7 @@ mod input;
 mod launch;
 #[cfg(target_os = "macos")]
 mod layout;
+mod menu;
 mod refs;
 mod roles;
 mod runs;
@@ -380,6 +381,34 @@ pub async fn pointer(x: f64, y: f64, kind: String, input_id: Option<u32>, timeou
             None => None,
         };
         actions::pointer_at(x, y, &kind, input_id, deadline, target)?;
+        Ok(serde_json::json!({}))
+    })
+    .await
+}
+
+/// Every item of an app's menu bar, with their submenus, read with the menus closed.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawMenuItem[]>>")]
+pub async fn menu_bar(pid: i32, timeout_ms: f64) -> Value {
+    let deadline = deadline(timeout_ms);
+    blocking(move || data(menu::read(pid, deadline)?)).await
+}
+
+#[napi(object)]
+pub struct MenuClickOptions {
+    pub pid: i32,
+    /// One title per level from the menu bar down, each matched exactly: `["File", "Save"]`.
+    pub path: Vec<String>,
+    /// Names this press, so `cancelInput` can stop it before the item is pressed.
+    pub input_id: Option<u32>,
+    pub timeout_ms: f64,
+}
+
+/// Presses the menu item a path of titles names, as choosing it from the open menu does, with the menus closed.
+#[napi(ts_return_type = "Promise<Envelope<unknown>>")]
+pub async fn menu_click(options: MenuClickOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    blocking(move || {
+        menu::click(options.pid, &options.path, options.input_id, deadline)?;
         Ok(serde_json::json!({}))
     })
     .await

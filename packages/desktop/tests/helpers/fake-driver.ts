@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawWindow, RunningCopy } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawMenuItem, RawWindow, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -203,6 +203,15 @@ export class FakeDriver implements DesktopDriver {
   pointer(x: number, y: number, kind: string, inputId?: number | null, timeoutMs?: number | null, target?: PointerTarget | null): Promise<Envelope<unknown>> {
     this.pointerOptions.push({ inputId: inputId ?? undefined, timeoutMs: timeoutMs ?? undefined, target: target ?? undefined });
     return this.answer('pointer', [x, y, kind], ok({}));
+  }
+
+  /** The desktop engine never reads the menu bar (`@e2e-dev/electron` does): a call fails the test. */
+  menuBar(): Promise<Envelope<readonly RawMenuItem[]>> {
+    return Promise.reject(new Error('the desktop engine read the menu bar'));
+  }
+
+  menuClick(): Promise<Envelope<unknown>> {
+    return Promise.reject(new Error('the desktop engine pressed a menu item'));
   }
 
   screenshot(options: Parameters<DesktopDriver['screenshot']>[0]): Promise<Envelope<{ readonly scale_factor: number }>> {
