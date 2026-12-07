@@ -103,7 +103,7 @@ test('signs in and opens settings', async ({ app, screen, context, electron }) =
 ## The electron fixture
 
 The `electron` fixture controls the app itself: its launch, windows, main
-process, keys, dialogs, and downloads. The sections below show each one. The
+process, keys, menu bar, dialogs, and downloads. The sections below show each one. The
 [Electron engine reference](/reference/electron#the-electron-fixture) lists
 every member with its parameters, defaults, and errors.
 
@@ -175,15 +175,9 @@ for the `electron` window methods, including
 ## Run code in the main process
 
 Use `electron.evaluate()` for main-process APIs that aren't reachable from a
-window, such as triggering a menu item or stubbing a native dialog:
+window, such as stubbing a native dialog:
 
 ```ts
-// Trigger a menu item
-await electron.evaluate(({ Menu }) => {
-  Menu.getApplicationMenu()?.getMenuItemById('open-settings')?.click();
-});
-
-// Stub a native file dialog
 await electron.evaluate(({ dialog }, filePath) => {
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
 }, '/tmp/report.csv');
@@ -253,9 +247,48 @@ await electron.mouse.move(0, 0);
   `move`, `down`, `up`, and `wheel`. See
   [`keyboard`](/reference/electron#keyboard) and
   [`mouse`](/reference/electron#mouse).
-- A shortcut the page handles works. A menu accelerator doesn't: see
-  [Limits](#limits).
+- A shortcut the page handles works. A menu accelerator needs a native
+  press, on macOS: see [Use the menu bar](#use-the-menu-bar).
 - `type` never takes a secret. Fill one with `locator.fill()`.
+
+## Use the menu bar
+
+On macOS, `electron.menu` reads and clicks the app's menu bar with the menus
+closed, so nothing opens on screen and the app can stay in the background.
+Available from `@e2e-dev/electron` 0.1.2.
+
+```ts
+await electron.menu.click(['File', 'Save']);
+await electron.menu.click(['View', /^Zoom/]);
+
+const items = await electron.menu.items();
+const save = items.find((item) => item.label === 'File')?.submenu?.find((item) => item.label === 'Save');
+expect(save).toMatchObject({ enabled: true, shortcut: 'Meta+S' });
+```
+
+To test the accelerator itself, press it with `{ native: true }`. The key
+goes through macOS to the active window, the way a real keyboard sends it,
+so the menu and `before-input-event` receive it:
+
+```ts
+await electron.keyboard.press('ControlOrMeta+S', { native: true });
+```
+
+<Note>
+Both need Accessibility permission for the app that starts e2e, such as your
+terminal. Grant it in System Settings > Privacy & Security > Accessibility.
+</Note>
+
+- `click` waits for the item to be there and enabled. A string matches a
+  label exactly, and a `RegExp` is tested against it.
+- A native press needs the window on screen, so it doesn't work while your
+  app hides its windows. With the app in the background, only the menu gets
+  the key.
+- Electron updates a checkbox item's `checked` up to a second after a click:
+  check it with `expect.poll`.
+- On Windows and Linux, trigger a menu item with
+  [`electron.evaluate()`](#run-code-in-the-main-process):
+  `Menu.getApplicationMenu()?.getMenuItemById('save')?.click()`.
 
 ## Handle alert and confirm dialogs
 
@@ -417,8 +450,9 @@ details.
 - **Headless mode:** Electron always opens windows unless your app hides
   them, and `--headed` has no effect. Use `xvfb-run` on Linux CI.
 - **Menu accelerators:** keyboard events go straight to the page, so menu
-  shortcuts and `before-input-event` don't receive them. Trigger menu items
-  with `electron.evaluate()`.
+  shortcuts and `before-input-event` don't receive them. On macOS, press
+  them with `{ native: true }`; elsewhere, trigger the menu item with
+  `electron.evaluate()`. See [Use the menu bar](#use-the-menu-bar).
 - **Very long pages:** a `fullPage` screenshot more than 16384 image pixels
   on a side is refused, since Chromium repeats the top of the page past that
   size. Capture a `clip` of the page instead.

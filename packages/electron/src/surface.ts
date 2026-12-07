@@ -43,14 +43,17 @@ import { performAtPoint, performOnNode, pressKey, swipeWindow, typeText, type Ac
 import { AppProcess, DISCARD_CLOSE_MS, RESTART_CLOSE_MS, type AppDownload, type LaunchExtra } from './app-process.ts';
 import { answerWithin, Budget, withBudget } from './budget.ts';
 import { screenshotFile, screenshotName, withPixels } from './capture.ts';
+import { desktopDriver, driverCall, requireAccessibility, type DesktopDriver, type RawMenuItem } from './desktop-driver.ts';
 import { DevTools } from './devtools.ts';
 import { DialogRouter, type DialogHandler } from './dialogs.ts';
-import type { ElectronMainModule } from './fixtures.ts';
+import type { ElectronMainModule, ElectronMenuItem } from './fixtures.ts';
 import { closedWindow, invalidState, notActionable } from './errors.ts';
 import { checkJsonArgument, EvaluateError, functionSource } from './evaluate.ts';
 import { ensureFfmpeg } from './ffmpeg.ts';
 import { outsideApp } from './file-bound.ts';
 import { appPathProblem, describeExecutable, ensureElectronBinary, resolveExecutable } from './executable.ts';
+import { matchMenuPath, menuItems } from './menu.ts';
+import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
 import { checkCwd, checkLaunchArguments, type ResolvedElectronOptions } from './options.ts';
 import type { WindowMatcher } from './fixtures.ts';
@@ -67,6 +70,13 @@ const TRACE_READ_MS = 1_000;
 const TITLE_MS = 1_000;
 
 const NO_EXTRA: LaunchExtra = { args: [], env: {} };
+
+/** The desktop engine's native driver, with the permission it needs to read and drive another app. */
+function nativeDriver(what: string): DesktopDriver {
+  const driver = desktopDriver(what);
+  requireAccessibility(driver, what);
+  return driver;
+}
 
 function crashed(): Error {
   return invalidState('the window\'s renderer crashed: reload it from the main process with electron.evaluate, or restart the app');
@@ -421,6 +431,78 @@ export class ElectronSurface {
   async pressKey(key: string, operation: OperationContext): Promise<void> {
     const window = this.requireWindow(operation);
     await this.act(operation, 'keyboard.press', window, (budget) => pressKey(window, key, budget));
+  }
+
+  /**
+   * `electron.keyboard.press(key, { native: true })`: the key goes through
+   * the operating system to the active window's OS window, as a keyboard's
+   * would, so the app's menu takes its accelerators and `before-input-event`
+   * sees it. macOS only; the window must be shown and be the app's key window.
+   */
+  async pressNativeKey(key: string, operation: OperationContext): Promise<void> {
+    const window = this.requireWindow();
+    const combo = nativeCombo(key);
+    const driver = nativeDriver('a native key press');
+    await this.act(operation, 'keyboard.press', window, async (budget) => {
+      const windowId = await this.app.osWindowId(window.page);
+      if (windowId === undefined) throw notActionable('a native key goes to an OS window, and the active window is a view inside one: activate the window that holds it');
+      const pid = this.app.pid();
+      await driverCall(driver, budget, true, (call) => driver.press({ pid, windowId, combo, physical: false, ...call }));
+    });
+  }
+
+  // --- the app's menu bar ---
+
+  /** `electron.menu.items()`: the app's menu bar, read through macOS accessibility with the menus closed. */
+  async menuItems(operation: OperationContext): Promise<readonly ElectronMenuItem[]> {
+    this.failOnDialog();
+    const driver = nativeDriver('electron.menu');
+    const pid = this.app.pid();
+    return await withBudget(operation, 'electron.menu.items', async (budget) => menuItems(await driverCall(driver, budget, false, ({ timeoutMs }) => driver.menuBar(pid, timeoutMs))));
+  }
+
+  /**
+   * `electron.menu.click(path)`: waits for the item the path names to be
+   * there and enabled, then presses it as choosing it from the open menu
+   * does, with the menus closed and the app where it is.
+   */
+  async clickMenu(menuPath: readonly (string | RegExp)[], operation: OperationContext): Promise<void> {
+    this.failOnDialog();
+    const driver = nativeDriver('electron.menu');
+    const pid = this.app.pid();
+    await withBudget(operation, 'electron.menu.click', async (budget) => {
+      let labels: string[] | undefined;
+      let reason = 'the menu bar was not read in time';
+      await pollCondition({
+        deadline: budget.waits,
+        signal: operation.signal,
+        negated: false,
+        evaluate: async () => {
+          let items: readonly RawMenuItem[];
+          try {
+            items = await driverCall(driver, budget, false, ({ timeoutMs }) => driver.menuBar(pid, timeoutMs));
+          } catch (cause) {
+            // An app still starting has no menu bar yet, and a busy one may not answer: read again.
+            if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
+            reason = cause.message;
+            return false;
+          }
+          const match = matchMenuPath(items, menuPath);
+          if (match.kind === 'ambiguous') throw new TestError('INVALID_ARGUMENT', `electron.menu.click: ${match.reason}`);
+          if (match.kind === 'none') {
+            reason = match.reason;
+            return false;
+          }
+          labels = match.labels;
+          return true;
+        },
+        onTimeout: () => notActionable(`electron.menu.click: ${reason}`),
+      });
+      const exact = labels;
+      if (exact === undefined) throw notActionable(`electron.menu.click: ${reason}`);
+      await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: exact, ...call }));
+    });
+    await this.traceScreen();
   }
 
   // --- the fixture's keyboard and mouse ---

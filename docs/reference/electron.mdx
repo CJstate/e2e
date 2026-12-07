@@ -287,6 +287,7 @@ test('opens on saved settings', async ({ electron, screen }) => {
 | [`locator`](#locator) | `Locator` |
 | [`keyboard`](#keyboard) | `ElectronKeyboard` |
 | [`mouse`](#mouse) | `ElectronMouse` |
+| [`menu`](#menu) | `ElectronMenu` |
 | [`waitForURL`](#waitforurl) | `Promise<void>` |
 | [`expect(electron)`](#window-matchers) | `ElectronExpectation` |
 
@@ -295,7 +296,7 @@ Every async member is a recorded step named `electron.<method>`. The
 
 - `launch`: the test's [`timeout`](/reference/config#timeout), or its own
   `timeout` option.
-- `waitForWindow`, `window`, and `waitForDownload`:
+- `waitForWindow`, `window`, `waitForDownload`, and `menu.click`:
   [`actionTimeout`](/reference/config#actiontimeout), or their own `timeout`
   option.
 - `keyboard.type`: `actionTimeout` plus `delay` for each character.
@@ -612,7 +613,7 @@ await electron.keyboard.type('hello', { delay: 20 });
 
 | Method | Returns |
 | --- | --- |
-| `press(key)` | `Promise<void>` |
+| `press(key, { native }?)` | `Promise<void>` |
 | `down(key)` | `Promise<void>` |
 | `up(key)` | `Promise<void>` |
 | `type(text, { delay }?)` | `Promise<void>` |
@@ -634,8 +635,17 @@ await electron.keyboard.type('hello', { delay: 20 });
   `0`). `insertText` sends input events and no key events, as an input
   method's commit does.
 - A shortcut the page handles works. A menu accelerator does not, and
-  `before-input-event` never receives the keys. Trigger a menu item with
+  `before-input-event` never receives the keys, unless `press` is given
+  `{ native: true }`. Otherwise trigger a menu item with [`menu`](#menu) or
   [`evaluate`](#evaluate).
+- `press(key, { native: true })` sends the key through macOS to the active
+  window's OS window, as a keyboard does, so the menu takes its accelerators
+  and `before-input-event` receives the key. With the app in the background,
+  only the menu takes it. It runs on macOS only, with Accessibility
+  permission for the app that starts e2e, through the desktop engine's
+  native driver (`@e2e-dev/desktop-darwin-arm64` or `-x64`, installed with
+  this package). The window must be on screen and be the app's key window.
+  Available from `@e2e-dev/electron` 0.1.2.
 - [`ElectronKeyboard`](#types) has the declaration.
 
 | Throws | When |
@@ -643,6 +653,10 @@ await electron.keyboard.type('hello', { delay: 20 });
 | `POLICY_DENIED` | A secret. Fill one with `locator.fill()`. |
 | `INVALID_ARGUMENT` | The key or text is not a string, or `delay` is not a non-negative number. |
 | `UNSUPPORTED_CAPABILITY` | The keyboard has no such key: only named keys and the characters of a US keyboard have one. |
+| `INVALID_ARGUMENT` | `native` is not a boolean. |
+| `UNSUPPORTED_CAPABILITY` | A native press off macOS, of a key the native driver has no name for (`Insert`, `+`, a character with no key on a US keyboard), or of a shortcut that quits, logs out, or force-quits (`Meta+Q`, `Meta+Alt+Escape`, `Meta+Shift+Backspace`). Also a native press in an app whose main process opened no inspector. |
+| `ACTION_FAILED` | A native press to a window that is hidden, minimized, not the app's key window, or a view with no OS window of its own. |
+| `ENGINE_FAILURE` | A native press without Accessibility permission, or with the native driver not installed. |
 
 #### `mouse`
 
@@ -677,6 +691,54 @@ await electron.mouse.up();
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | `move` or `wheel` is given anything but two finite numbers, or `button` is not one of the three names. |
+
+#### `menu`
+
+Available from `@e2e-dev/electron` 0.1.2.
+
+```ts
+readonly menu: ElectronMenu;
+```
+
+The app's menu bar, read and clicked through macOS accessibility with the
+menus closed, so nothing opens on screen and the app can stay in the
+background.
+
+```ts
+await electron.menu.click(['File', 'Save']);
+await electron.menu.click(['View', /^Zoom/], { timeout: 2_000 });
+const items = await electron.menu.items();
+```
+
+| Method | Returns |
+| --- | --- |
+| `items()` | `Promise<readonly ElectronMenuItem[]>` |
+| `click(path, { timeout }?)` | `Promise<void>` |
+
+- `items()` lists every item of the menu bar with its submenus, from the
+  menu named for the app on. Each has `label`, `enabled`, `checked`, its
+  accelerator as `shortcut` in the `press` grammar (`'Shift+Meta+D'`, which
+  `keyboard.press(shortcut, { native: true })` presses), and `submenu`.
+  Items macOS adds to Edit and Window are listed too, in the system's
+  language. Separators and hidden items are not. `shortcut` is absent for a
+  key the grammar can't name, such as `+`.
+- Electron updates `checked` up to a second after a click changed it. Check
+  it with [`expect.poll`](/reference/expect#polling-a-value).
+- `click(path)` names the item by its labels from the menu bar down: a
+  string matches a label exactly, a `RegExp` is tested against it. It waits
+  for the item to be there and enabled, then runs it as choosing it from the
+  open menu does. The item must run something, not open a submenu.
+- It runs on macOS only, with Accessibility permission for the app that
+  starts e2e, through the desktop engine's native driver, as a
+  [native press](#keyboard) does.
+- [`ElectronMenu`](#types) has the declaration.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | `path` is not a non-empty array of strings and `RegExp`s, or a level matches more than one item. |
+| `ACTION_FAILED` | Within the budget, the item never was there, enabled, and an item that runs something. |
+| `UNSUPPORTED_CAPABILITY` | Off macOS. |
+| `ENGINE_FAILURE` | No Accessibility permission, or the native driver is not installed. |
 
 #### `waitForURL`
 
@@ -846,6 +908,10 @@ These hold on an Electron target and differ from a web target.
 - **Inspector port:** window automation runs over a private pipe, while the
   main process listens on an unauthenticated loopback port for
   [`electron.evaluate()`](#evaluate) during each test.
+- **Accessibility:** [`menu`](#menu) and a [native press](#keyboard) drive
+  the app through macOS accessibility, which needs the permission for the
+  app that starts e2e. That permission lets the test process read and drive
+  any app, not only yours.
 - **Secrets:** `launch`, `evaluate`, `keyboard`, and a window's `evaluate`
   refuse a secret with `POLICY_DENIED`. Fill one into a field with
   `locator.fill()`.
@@ -854,7 +920,8 @@ These hold on an Electron target and differ from a web target.
 
 `ElectronEngine`, `ElectronOptions`, `Electron`, `ElectronFixtures`,
 `ElectronWindow`, `ElectronContext`, `ElectronScreen`, `ElectronKeyboard`,
-`ElectronMouse`, `ElectronExpectation`, `ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog`, and
+`ElectronPressOptions`, `ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronExpectation`,
+`ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog`, and
 `DialogHandler` are exported from `@e2e-dev/electron`. The runtime exports
 are `electron`, also the default export, and `test`, `describe`,
 `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with the
@@ -898,8 +965,12 @@ export interface ElectronLaunchOptions {
   readonly timeout?: number | undefined;
 }
 
+export interface ElectronPressOptions {
+  readonly native?: boolean;
+}
+
 export interface ElectronKeyboard {
-  press(key: string): Promise<void>;
+  press(key: string, options?: ElectronPressOptions): Promise<void>;
   down(key: string): Promise<void>;
   up(key: string): Promise<void>;
   type(text: string, options?: { readonly delay?: number }): Promise<void>;
@@ -911,6 +982,19 @@ export interface ElectronMouse {
   down(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
   up(options?: { readonly button?: 'left' | 'right' | 'middle' }): Promise<void>;
   wheel(deltaX: number, deltaY: number): Promise<void>;
+}
+
+export interface ElectronMenuItem {
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly checked: boolean;
+  readonly shortcut?: string;
+  readonly submenu?: readonly ElectronMenuItem[];
+}
+
+export interface ElectronMenu {
+  items(): Promise<readonly ElectronMenuItem[]>;
+  click(path: readonly (string | RegExp)[], options?: { readonly timeout?: number }): Promise<void>;
 }
 
 export interface Dialog {

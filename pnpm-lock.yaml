@@ -858,6 +858,13 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7))
+    optionalDependencies:
+      '@e2e-dev/desktop-darwin-arm64':
+        specifier: workspace:*
+        version: link:../desktop/npm/darwin-arm64
+      '@e2e-dev/desktop-darwin-x64':
+        specifier: workspace:*
+        version: link:../desktop/npm/darwin-x64
 
   packages/github:
     devDependencies:

@@ -53,6 +53,10 @@
   "dependencies": {
     "@e2e-dev/dom": "workspace:*"
   },
+  "optionalDependencies": {
+    "@e2e-dev/desktop-darwin-arm64": "workspace:*",
+    "@e2e-dev/desktop-darwin-x64": "workspace:*"
+  },
   "peerDependencies": {
     "@e2e-dev/core": ">=0.27.0 <1",
     "e2e": ">=0.27.0 <1",

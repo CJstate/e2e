@@ -71,7 +71,12 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
     },
     activeWindow: () => handle(surface.shownWindow()),
     keyboard: {
-      press: async (key) => surface.pressKey(plainText(key, 'press'), context.operation()),
+      async press(key, options) {
+        const native = options?.native ?? false;
+        if (typeof native !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'electron.keyboard.press({ native }) takes a boolean');
+        const pressed = plainText(key, 'press');
+        await (native ? surface.pressNativeKey(pressed, context.operation()) : surface.pressKey(pressed, context.operation()));
+      },
       down: holdKey('down'),
       up: holdKey('up'),
       async type(value, options) {
@@ -102,6 +107,15 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
       async wheel(deltaX, deltaY) {
         numbers('wheel(deltaX, deltaY)', deltaX, deltaY);
         await surface.input('mouse.wheel', (window, budget) => budget.send(() => window.page.mouse.wheel(deltaX, deltaY)), context.operation());
+      },
+    },
+    menu: {
+      items: () => surface.menuItems(context.operation()),
+      async click(path, options) {
+        if (!Array.isArray(path) || path.length === 0 || !path.every(isPattern)) {
+          throw new TestError('INVALID_ARGUMENT', "electron.menu.click() takes the item's path from the menu bar down, a string or a RegExp per level: ['File', 'Save']");
+        }
+        await surface.clickMenu(path, context.operation(stepTimeout(options?.timeout, 'electron.menu.click')));
       },
     },
     async evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg?: A): Promise<R> {
@@ -146,13 +160,17 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
     waitForURL: { kind: 'resource', timeout: false, verifies: true, label: (url) => String(url) },
     launch: { kind: 'resource', timeout: false },
     keyboard: {
-      press: { ...input, label: (key) => String(key) },
+      press: { ...input, label: (key, options) => `${String(key)}${typeof options === 'object' && options !== null && (options as { native?: unknown }).native === true ? ' (native)' : ''}` },
       down: { ...input, label: (key) => String(key) },
       up: { ...input, label: (key) => String(key) },
       type: { kind: 'resource', timeout: false, label: (value) => `${typeof value === 'string' ? [...value].length : 0} chars` },
       insertText: { ...input, label: (value) => `${typeof value === 'string' ? [...value].length : 0} chars` },
     },
     mouse: { move: input, down: input, up: input, wheel: input },
+    menu: {
+      items: { kind: 'resource' },
+      click: { kind: 'resource', timeout: false, label: (path) => (Array.isArray(path) ? path.map(String).join(' > ') : '') },
+    },
     evaluate: { kind: 'resource' },
     waitForWindow: { kind: 'resource', timeout: false },
     window: { kind: 'resource', timeout: false, label: (which) => (typeof which === 'object' && which !== null ? JSON.stringify({ title: patternText(which.title), url: patternText(which.url) }) : '') },
