@@ -5,8 +5,9 @@
 
 use crate::actions::{guarded, perform, unread};
 use crate::ax::{self, Element, Value};
-use crate::failure::{Failure, Outcome, codes};
+use crate::failure::{Delivery, Failure, Outcome, codes};
 use crate::layout::{self, Layer};
+use crate::process;
 use serde::Serialize;
 use std::time::Instant;
 
@@ -246,7 +247,18 @@ fn read_items(element: &Element, menu_bar: bool, depth: usize, keys: &Keys, dead
 /// app's menus (in Edit and Window) are listed too, in the system's language. Items with no title (a separator, an
 /// icon-only item), hidden items, and the Apple menu are not.
 pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
-    read_items(&menu_bar(pid)?, true, 0, &Keys::read(), deadline)
+    of_live_app(pid, menu_bar(pid).and_then(|bar| read_items(&bar, true, 0, &Keys::read(), deadline)))
+}
+
+/// The outcome of a call on the app `pid`, unless it failed with nothing sent and the app is gone: a read of a menu of
+/// an app that quit fails as a stall or a gone element, which the caller would read again until its time ran out.
+fn of_live_app<T>(pid: i32, outcome: Outcome<T>) -> Outcome<T> {
+    match outcome {
+        Err(failure) if failure.delivery == Delivery::NotDelivered && !process::alive(pid) => {
+            Err(Failure::refused(codes::APP_NOT_FOUND, format!("no process {pid} is running")))
+        }
+        outcome => outcome,
+    }
 }
 
 /// One item of one menu, as `menu.click` matches a path against it: no shortcut and no submenu read.
@@ -262,6 +274,11 @@ pub struct LevelItem {
 /// own). Only the menus on the path are read, however large the others are. A title that is missing, that two items
 /// share, or whose item opens no submenu is refused.
 pub fn level(pid: i32, path: &[String], deadline: Instant) -> Outcome<Vec<LevelItem>> {
+    of_live_app(pid, level_of(pid, path, deadline))
+}
+
+/// `level`, without the check that a failure is not an app that quit.
+fn level_of(pid: i32, path: &[String], deadline: Instant) -> Outcome<Vec<LevelItem>> {
     let mut current = menu_bar(pid)?;
     let mut in_menu_bar = true;
     let mut walked: Vec<&str> = Vec::new();
@@ -297,7 +314,7 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
     if titles.len() != path.len() {
         return Err(Failure::refused(codes::INVALID_ARGS, "give the titles read at each level of the path"));
     }
-    guarded(input_id, deadline, || {
+    let outcome = guarded(input_id, deadline, || {
         let mut current = menu_bar(pid)?;
         let mut in_menu_bar = true;
         let mut walked: Vec<&str> = Vec::new();
@@ -328,7 +345,8 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
         // An error answer cannot show the item did not run (it may have rebuilt the menu as it ran): `perform` reads
         // the item again to tell, and reports an unclear answer as delivered, so the caller does not press it twice.
         perform(&current, "AXPress", "press the menu item")
-    })
+    });
+    of_live_app(pid, outcome)
 }
 
 /// The items of one menu with their facts, separators left out, read until the deadline.
