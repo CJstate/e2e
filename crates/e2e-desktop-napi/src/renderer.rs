@@ -242,9 +242,12 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
             Ok(_) => {
                 // The write's answer is no evidence: a browser answers kAXErrorNotImplemented to a write it applied.
                 let _ = app.write(ENHANCED);
+                let from = clock() + SETTLE;
                 match app.read(ENHANCED) {
-                    Ok(Some(true)) => readable(kind, clock() + SETTLE, now),
-                    _ => unreadable(Some(State { kind, readable_from: None, chromium_bundle: None })),
+                    Ok(Some(true)) => readable(kind, from, now),
+                    // The write may have applied though the read back failed: a later read that finds the switch on still
+                    // waits out `SETTLE` from this write.
+                    _ => unreadable(Some(State { kind, readable_from: Some(from), chromium_bundle: None })),
                 }
             }
         },
@@ -388,6 +391,12 @@ mod tests {
         assert_eq!(prepared.readiness, Readiness::Unreadable);
         let (_, _) = advance(state, &refused, &|| now + Duration::from_millis(10));
         assert_eq!(refused.writes.borrow().len(), 2);
+        // A write that applied, though its read back stalled: the next read finds the switch on and still waits.
+        let stalled = Fake::new(true, &[ENHANCED], &[Ok(Some(false)), Err(ax::AX_CANNOT_COMPLETE), Ok(Some(true))]);
+        let (state, prepared) = advance(None, &stalled, &|| now);
+        assert_eq!(prepared.readiness, Readiness::Unreadable);
+        let (_, prepared) = advance(state, &stalled, &|| now + Duration::from_millis(10));
+        assert_eq!(prepared.readiness, Readiness::Settling { until: now + SETTLE });
     }
 
     #[test]
