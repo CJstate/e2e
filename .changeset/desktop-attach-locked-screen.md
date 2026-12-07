@@ -2,4 +2,4 @@
 '@e2e-dev/desktop': patch
 ---
 
-`desktop({ attach: true })` fails `app.open()` on a locked screen with the same `the screen is locked` error a launch gives, instead of leaving `open_session` hanging for hours. A locked screen now fails any read at once rather than retrying until the timeout, and an attached copy whose window cannot be read fails the open within 10 s.
+`desktop({ attach: true })` fails `app.open()` on a locked screen with the same `the screen is locked` error a launch gives, instead of leaving `open_session` hanging for hours. A read that finds the screen locked now fails at once rather than retrying until the timeout, and an attached copy whose window cannot be read fails the open within 10 s.

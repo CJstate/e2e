@@ -612,8 +612,8 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   app that is not running.
 - A read goes down [`maxDepth`](#maxdepth) levels and takes at most 8,000
   elements.
-- A locked screen fails every read at once with `ENGINE_FAILURE`, never an
-  empty screen. Unlock it and run again.
+- A read that finds the screen locked fails at once with `ENGINE_FAILURE`,
+  never an empty screen. Unlock it and run again.
 - If the window tree is deeper than `maxDepth`, or the window holds more than
   8,000 elements, locators keep retrying until their timeout instead of
   returning false negatives, and screenshots of that window are refused.

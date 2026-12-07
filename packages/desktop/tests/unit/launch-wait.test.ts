@@ -260,11 +260,13 @@ describe('windowReadable', () => {
   });
 
   it('fails an attached copy whose window stays unreadable as a launch does, naming it as running', async () => {
-    const { app } = fakeApp([{ durationMs: 50, answer: unreadable() }], { attached: true });
+    const { app, starts } = fakeApp([{ durationMs: 50, answer: unreadable() }], { attached: true });
     expect(await waitFor(app)).toMatchObject({
       code: 'ENGINE_FAILURE',
       message: 'SpikeForm runs, but its window cannot be read through accessibility: the last read listed 1 window, 1 unreadable. The window may be off screen',
     });
+    // The wait's own 10 s, not the open's 15 s budget.
+    expect(starts.at(-1)?.offsetMs).toBeLessThan(10_000);
   });
 
   it('says an attached copy quit while the session waited for its window, not that it quit after a launch', async () => {
