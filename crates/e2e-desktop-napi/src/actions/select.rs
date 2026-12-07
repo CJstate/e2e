@@ -115,6 +115,20 @@ fn option_label(item: &Element) -> Result<Option<String>, AXError> {
     Ok(values.into_iter().flatten().find_map(|value| value.text().filter(|text| !text.is_empty()).map(str::to_owned)))
 }
 
+/// A pop-up button's options: its menu's items, and the items of each group in it, where Chromium puts the options of a
+/// web page's `<optgroup>`.
+fn options(menu: &Element) -> Outcome<Vec<Element>> {
+    let mut items = Vec::new();
+    for item in all(menu, "AXChildren", "read the list's options")? {
+        if item.attribute("AXRole").is_ok_and(|role| role.text() == Some("AXGroup")) {
+            items.extend(all(&item, "AXChildren", "read the list's options")?);
+        } else {
+            items.push(item);
+        }
+    }
+    Ok(items)
+}
+
 /// The pop-up button's menu, if it is already open.
 /// `Err` when the app did not answer in time: a stall is no proof the menu is closed.
 pub(super) fn current_menu(button: &Element) -> Result<Option<Element>, AXError> {
@@ -245,7 +259,7 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
         // Until the item is pressed nothing is chosen: a failure closes the menu again, and says when it stayed open,
         // since an open menu covers the window for the next action.
         let unchosen = |failure: Failure| unclosed(failure, close_menu(entry.pid, &menu));
-        let items = all(&menu, "AXChildren", "read the list's options").map_err(unchosen)?;
+        let items = options(&menu).map_err(unchosen)?;
         // A title the app did not answer in time may be the option asked for: that is no proof it is missing.
         let (found, stalled) =
             scan(items, "read the list's options", usize::MAX, |candidate| option_label(candidate).map(|text| text.as_deref() == Some(label)))
