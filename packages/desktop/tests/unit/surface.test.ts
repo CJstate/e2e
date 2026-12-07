@@ -1,31 +1,15 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { EngineAppInfo, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
+import type { SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDesktopFixture } from '../../src/desktop.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
-import { alive, failure, fakeDriver, killSpawned, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { alive, failure, fakeDriver, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { artifacts, cleanUp, initialized, last, launched, operation, signal } from '../helpers/surface.ts';
 
-const signal = new AbortController().signal;
-const surfaces: DesktopSurface[] = [];
-
-/** The artifact directories attempts were given, removed after each test. */
-const artifactDirs: string[] = [];
-
-afterEach(async () => {
-  // Disposing removes each surface's private state directory.
-  for (const surface of surfaces.splice(0)) await surface.dispose({ signal, timeoutMs: 2_000 }).catch(() => undefined);
-  killSpawned();
-  for (const directory of artifactDirs.splice(0)) rmSync(directory, { recursive: true, force: true });
-});
-
-function artifacts(): string {
-  const directory = mkdtempSync(path.join(tmpdir(), 'artifacts-'));
-  artifactDirs.push(directory);
-  return directory;
-}
+afterEach(cleanUp);
 
 /** Whether a process is gone within `ms`. */
 async function gone(pid: number, ms = 3_000): Promise<boolean> {
@@ -35,10 +19,6 @@ async function gone(pid: number, ms = 3_000): Promise<boolean> {
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-}
-
-function operation(origin: 'test' | 'agent' = 'test'): OperationContext {
-  return { signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin };
 }
 
 const ok = (data: unknown): Answer => ({ ok: true, data });
@@ -67,60 +47,10 @@ function screen(windowId: string, tree: Record<string, unknown>, extra: Record<s
 
 const testId = (value: string) => ({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value, exact: true } } }) as const;
 
-interface Launch {
-  /** The run's own `--headed`, as `init` receives it. */
-  readonly runHeaded?: boolean;
-  readonly openTimeoutMs?: number;
-  readonly observe?: boolean;
-  readonly options?: Parameters<typeof resolveOptions>[0];
-  readonly launchArgumentValues?: EngineAppInfo['launchArgumentValues'];
-  readonly app?: EngineAppInfo;
-  readonly projectRoot?: string;
-}
-
-/** A surface on the scripted driver, initialized but with nothing launched. */
-async function initialized(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArgumentValues, app, projectRoot = process.cwd() }: Launch = {}) {
-  const fake = 'calls' in scenario ? scenario : fakeDriver(scenario);
-  const surface = new DesktopSurface(resolveOptions({ settle: false, ...options }), 'macos', () => fake);
-  surfaces.push(surface);
-  await surface.init({
-    runId: 'run',
-    targetName: 'macos',
-    projectRoot,
-    app: app ?? { bundleId: 'dev.e2e.spike.form', ...(launchArgumentValues === undefined ? {} : { launchArgumentValues }) },
-    // A secret in the run's environment, which the app the engine launches may not see.
-    env: { HOME: '/Users/ada', PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', E2E_PROBE_SECRET: 'hunter2' },
-    headed: runHeaded,
-    workerSlot: 0,
-    signal,
-    log: () => undefined,
-  });
-  return { surface, fake };
-}
-
-/** A surface on the scripted driver, with the form launched (a real child process as the app) and observed once. */
-async function launched(scenario: Scenario | FakeDriver = {}, launch: Launch = {}) {
-  const { openTimeoutMs = 10_000, observe = true } = launch;
-  const { surface, fake } = await initialized(scenario, launch);
-  await surface.restart({ ...operation(), timeoutMs: openTimeoutMs });
-  const nodes = observe ? await surface.observe(operation(), undefined).then((observed) => [observed.root, ...(observed.root.children ?? [])]) : [];
-  const byTestId = (value: string) => {
-    const node = nodes.find((candidate) => candidate.testId === value);
-    if (node === undefined) throw new Error(`no node ${value}`);
-    return node.ref;
-  };
-  return { surface, fake, byTestId };
-}
-
 /** What a fixture factory is given, with every call on the test's own budget and nothing recorded. */
 function fixtureContext(timeoutMs = 10_000): Parameters<typeof createDesktopFixture>[1] {
   // oxlint-disable-next-line e2e/no-chained-type-assertions -- a stand-in for the two members the fixture reads
   return { operation: (timeout?: number) => ({ ...operation(), timeoutMs: timeout ?? timeoutMs }), fixture: <T,>(_name: string, value: T) => value } as unknown as Parameters<typeof createDesktopFixture>[1];
-}
-
-/** The arguments of the newest call of a method. */
-function last<T = Record<string, unknown>>(fake: FakeDriver, method: string): T | undefined {
-  return fake.of(method).at(-1)?.args[0] as T | undefined;
 }
 
 /** The input calls the surface made: actions, keys, and pointer input. */
@@ -1581,8 +1511,12 @@ describe('DesktopSurface: typing', () => {
     await keys.surface.typeText('ada', { replace: true }, operation());
     expect(inputs(keys.fake)).toEqual(['selectAll', 'press cmd+a', 'press backspace', 'type']);
     const background = await launched(refused());
-    await expect(background.surface.typeText('ada', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/Cmd\+A/) });
+    await expect(background.surface.typeText('ada', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/Select All/) });
     expect(inputs(background.fake)).toEqual(['selectAll']);
+    // On Windows the select-all key is Control+A: the driver reads cmd as the Windows key.
+    const onWindows = await launched(refused(), { options: { physicalInput: true }, platform: 'windows', env: {} });
+    await onWindows.surface.typeText('ada', { replace: true }, operation());
+    expect(inputs(onWindows.fake)).toEqual(['selectAll', 'press ctrl+a', 'press backspace', 'type']);
   });
 
   it('sends nothing when the control with keyboard focus takes no text, so no select-all or delete reaches a list or button', async () => {
@@ -2194,7 +2128,8 @@ describe('DesktopSurface: sweeping what killed workers left', () => {
     writeFileSync(path.join(planted, 'owner'), String(dead));
     writeFileSync(path.join(planted, 'app.json'), JSON.stringify({ token: 'token-planted' }));
     const link = path.join(tmpdir(), `e2e-desktop-worker-planted-${process.pid}`);
-    symlinkSync(planted, link);
+    // A junction on Windows, which reads as a link the same way and needs no privilege a symbolic link does.
+    symlinkSync(planted, link, 'junction');
     try {
       await initialized(fake);
       expect(await gone(victim, 300)).toBe(false);

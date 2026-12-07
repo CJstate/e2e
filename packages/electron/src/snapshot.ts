@@ -55,7 +55,7 @@ const ELEMENT_NODE = 1;
 
 /**
  * The concrete WAI-ARIA roles, as the web engine's `ARIA_ROLES` in
- * `packages/web/src/in-page/read-semantics.ts` lists them: a `role` token
+ * `packages/dom/src/in-page/read-semantics.ts` lists them: a `role` token
  * outside it is skipped.
  */
 const ARIA_ROLES = new Set([

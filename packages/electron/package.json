@@ -50,6 +50,9 @@
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run --project integration"
   },
+  "dependencies": {
+    "@e2e-dev/dom": "workspace:*"
+  },
   "peerDependencies": {
     "@e2e-dev/core": ">=0.25.1 <1",
     "e2e": ">=0.25.1 <1",
@@ -64,9 +67,9 @@
     "@e2e-dev/core": "workspace:*",
     "@swc/anyformat-image": "0.1.3",
     "@types/node": "26.6.11",
-    "devtools-protocol": "0.0.1758431",
+    "devtools-protocol": "0.0.1763548",
     "e2e": "workspace:*",
-    "electron": "45.5.0",
+    "electron": "45.6.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

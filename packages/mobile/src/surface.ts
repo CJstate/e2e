@@ -18,8 +18,6 @@ import path from 'node:path';
 import { formatPinnedRef, type CaptureSnapshotResult } from 'agent-device';
 import {
   EngineError,
-  KEY_NAMES,
-  parseKey,
   raceAbort,
   rejectUnknownKeys,
   stopProviderRecording,
@@ -68,7 +66,7 @@ import {
   type ProjectedNode,
   type ProjectedSnapshot,
 } from './nodes.ts';
-import { keyboardDragStart, keyboardShownIn, type KeyboardUnknown } from './keyboard.ts';
+import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
 import { DEVICE_PERMISSIONS, type AgentDeviceClient, type ClientFactory, type DevicePermission, type LaunchPermissions, type MobileOptions, type MobilePlatform, type PermissionState } from './options.ts';
 import { maskPng } from './png.ts';
 import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './scroll-to.ts';
@@ -196,6 +194,14 @@ function measuredKeyboard(raw: RawSnapshot): boolean | undefined {
   if (raw.keyboard?.kind === 'absent') return false;
   return undefined;
 }
+
+/**
+ * agent-device lease providers whose Android devices take text through the
+ * provider's own backend, not agent-device's adb, so a typed `\b` never
+ * becomes the delete key: BrowserStack and TestMu AI type over WebDriver,
+ * and Revyl enters text only at a point.
+ */
+const NO_ADB_TEXT_PROVIDERS: ReadonlySet<string> = new Set(['browserstack', 'testmu', 'revyl']);
 
 /**
  * Whether a capture shows the soft keyboard, by {@link keyboardShownIn}: a
@@ -1777,33 +1783,44 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * Keys on a touch surface, in the contract's key grammar: `Enter` submits
-   * through the soft keyboard, `Space` and any single character are typed
-   * into the focused field. agent-device exposes no key event bus, so
-   * modifiers and the other named keys (`Escape`, `Tab`, `Backspace`, the
-   * arrows) have nothing to land on and are refused.
+   * {@link softKey} on this device. On Android, the typed `\b` becomes
+   * `KEYCODE_DEL` only through agent-device's adb backend. The cloud
+   * providers in {@link NO_ADB_TEXT_PROVIDERS} take text through their own
+   * backend instead (a WebDriver session inserts the character, and Revyl
+   * types only at a point), so Backspace is refused there before anything is
+   * sent. Limrun reaches its Android instances over adb, so it keeps it.
    */
-  private async pressKey(client: AgentDeviceClient, entry: NodeBinding, key: string, settle: SettleOptions, input: InputBudget): Promise<unknown> {
-    const parsed = parseKey(key);
-    if (parsed === undefined) {
+  private softKey(key: string): SoftKey {
+    const sent = softKey(key);
+    const provider = this.device?.client?.leaseProvider;
+    if (sent.kind === 'delete' && this.options.platform === 'android' && provider !== undefined && NO_ADB_TEXT_PROVIDERS.has(provider)) {
       throw unsupported(
-        `"${key}" is not a key: press takes one key in the form [Modifier+]...Key, a named key (${KEY_NAMES.join(', ')}) or one character`,
+        `agent-device cannot press Backspace on an Android device leased from ${provider}: only its own adb backend types \\b as the delete key; clear the field with locator.clear() or fill() instead`,
       );
     }
-    if (parsed.modifiers.length > 0) {
-      throw unsupported(`agent-device cannot hold ${parsed.modifiers.join('+')} on a device surface; press the key alone`);
-    }
-    const enter = parsed.key.kind === 'named' && parsed.key.name === 'Enter';
-    if (!enter && parsed.key.kind === 'named' && parsed.key.name !== 'Space') {
-      throw unsupported(`agent-device cannot press ${parsed.key.name} on a device surface; only Enter, Space, and single characters reach the soft keyboard`);
+    return sent;
+  }
+
+  /**
+   * Keys on a touch surface, in the contract's key grammar, sent to the
+   * field once it holds focus: see {@link softKey}.
+   */
+  private async pressKey(client: AgentDeviceClient, entry: NodeBinding, key: string, settle: SettleOptions, input: InputBudget): Promise<unknown> {
+    const sent = this.softKey(key);
+    const field = typesIntoNode(entry);
+    // A tap on anything but a field, and on a disabled or read-only one,
+    // leaves focus where it was, so Backspace on it would delete from
+    // whichever field kept focus.
+    if (sent.kind === 'delete' && (!deletesFromNode(entry.node) || entry.node.states?.disabled === true || entry.node.states?.readonly === true)) {
+      const instead = field && entry.node.role === 'other' ? '; an unclassified element may hold text without being a field, so use fill() or clear() on it' : '';
+      throw unsupported(`agent-device can only press Backspace on an enabled, editable field; node ${entry.id} is ${describeField(entry.node)}${instead}`);
     }
     // A key reaches the field through the soft keyboard, which is up only
     // while the field holds focus.
-    if (entry.node.role === 'textbox' && entry.node.states?.focused !== true) {
+    if (field && entry.node.states?.focused !== true) {
       await input.press(client, { ...this.actionTarget(entry), ...settle });
     }
-    if (enter) return input.send(() => client.command.keyboard({ action: 'enter' }));
-    return input.send(() => client.interactions.type({ text: parsed.key.kind === 'char' ? parsed.key.char : ' ' }));
+    return input.send(() => sendSoftKey(client, sent));
   }
 
   /**
@@ -1839,29 +1856,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * One key to the focused field, with the same reach as a node press: Enter
-   * submits through the soft keyboard, Space and single characters are typed.
-   * Modifiers and the other named keys have no event bus to land on.
+   * One key to the focused field, with the same reach as a node press: see
+   * {@link softKey}.
    */
   async pressFocusedKey(key: string, operation: OperationContext, input: InputBudget): Promise<void> {
-    const parsed = parseKey(key);
-    if (parsed === undefined) {
-      throw unsupported(
-        `"${key}" is not a key: press takes one key in the form [Modifier+]...Key, a named key (${KEY_NAMES.join(', ')}) or one character`,
-      );
-    }
-    if (parsed.modifiers.length > 0) {
-      throw unsupported(`agent-device cannot hold ${parsed.modifiers.join('+')} on a device surface; press the key alone`);
-    }
+    const sent = this.softKey(key);
     const before = this.latestScreen;
-    if (parsed.key.kind === 'named' && parsed.key.name === 'Enter') {
-      await this.command('keyboard.press', (client) => input.send(() => client.command.keyboard({ action: 'enter' })), operation.signal);
-    } else if (parsed.key.kind === 'char' || parsed.key.name === 'Space') {
-      const text = parsed.key.kind === 'char' ? parsed.key.char : ' ';
-      await this.command('keyboard.press', (client) => input.send(() => client.interactions.type({ text })), operation.signal);
-    } else {
-      throw unsupported(`agent-device cannot press ${parsed.key.name} on a device surface; only Enter, Space, and single characters reach the soft keyboard`);
-    }
+    await this.command('keyboard.press', (client) => input.send(() => sendSoftKey(client, sent)), operation.signal);
     this.markAction(before);
   }
 

@@ -93,7 +93,9 @@ spread.
   matches.
 - **Actions**: tap, double tap, long press, fill, clear, check/uncheck (when
   the tree exposes the checked state, as switches do on both platforms),
-  focus on editable fields, `Enter`, single-character keys, swipe within a node, drag.
+  focus on editable fields, `Enter`, single-character keys, and `Backspace` on an
+  enabled, editable text field (not on an Android device from BrowserStack,
+  TestMu AI, or Revyl, or on Revyl iOS), swipe within a node, drag.
   `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`,
   `modifiers` on `tap` or `doubleTap`, focus on a control, and other keys fail with
   `UNSUPPORTED_CAPABILITY`.
@@ -141,7 +143,8 @@ Methods: `setNetwork`, `setAirplaneMode`, `setPermission`, `setLocation`,
 `enrollBiometrics`, `installApp`, `uninstallApp`, `isAppInstalled`,
 `openApp`, `openLink`, `closeApp`, `clearKeychain`, `foregroundApp`, `home`,
 `back`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
-`dismissKeyboard`, `isKeyboardShown`, `clipboard`, `setClipboard`, and the
+`dismissKeyboard`, `isKeyboardShown`, `clipboard`, `setClipboard`,
+`keyboard.type` and `keyboard.press` for the focused field, and the
 `locator` accessor.
 
 `device.unstable_raw` is the raw driver session, for what the methods do not

@@ -1,12 +1,14 @@
 import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { AgentError, type ExecutorActions, type ExecutorModelCall, type StepExecutorContext } from 'e2e';
 import { defineTool, registerProviderKey } from 'e2e/agent';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { acp } from '../src/index.ts';
+import { stepTools } from '../src/tools.ts';
 import type { AcpOptions } from '../src/types.ts';
 import { AGENT, attemptOf, cleanups, eventually, scripted } from './scripted.ts';
 
@@ -575,6 +577,62 @@ describe('acp', () => {
       cleanups.push(step.end);
       await expect(executor.extend!({ tools: { [name]: tool } }).runStep(step.ctx)).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining(name) });
     }
+  });
+
+  it('masks a registered value in the description of an extension tool it lists', async () => {
+    // Made for this run, so no variable of the shell that runs the test can already hold it, or the description around it.
+    const key = `sk-listed-${randomUUID()}`;
+    registerProviderKey('extension.listed-key', key);
+    const seed = defineTool({ description: `Seeds with ${key}`, inputSchema: z.object({}), execute: async () => 'seeded' }, { mutates: false });
+    const { executor, log } = scripted([[{ call: 'seed', args: {} }, pass]]);
+    const step = context();
+    cleanups.push(step.end);
+    await expect(executor.extend!({ tools: { seed } }).runStep(step.ctx)).resolves.toMatchObject({ status: 'passed' });
+    const session = log().find((entry) => 'session' in entry)?.['session'] as { descriptions: Record<string, string> };
+    // Not the words around the marker: a variable of the shell could hold those too, and mask more.
+    expect(session.descriptions['seed']).toMatch(/<secret:[^>]+>/);
+    expect(JSON.stringify(session.descriptions)).not.toContain(key);
+  });
+
+  it('masks a description with what is known when the list is read, not when it was built', () => {
+    // Made for this run, so no variable of the shell that runs the test can already hold it.
+    const key = `sk-late-${randomUUID()}`;
+    const seed = defineTool({ description: `Seeds with ${key}`, inputSchema: z.object({}), execute: async () => 'seeded' }, { mutates: false });
+    const step = context();
+    cleanups.push(step.end);
+    const listed = stepTools({ active: undefined, halt: () => undefined }, step.ctx, { seed }).find((tool) => tool.name === 'seed')!;
+    expect(listed.description).toBe(`Seeds with ${key}`);
+    registerProviderKey('extension.late-key', key);
+    expect(listed.description).toMatch(/^Seeds with <secret:[^>]+>$/);
+  });
+
+  it('lists a tool whose description is a function with no description, and runs it', async () => {
+    registerProviderKey('extension.function-key', `sk-function-${randomUUID()}`);
+    // The AI SDK takes a function of the call's context here. No list can show one, so the tool is listed bare.
+    let ran = 0;
+    const seed = defineTool({ description: () => 'Seeds', inputSchema: z.object({}), execute: async () => { ran += 1; return 'seeded'; } }, { mutates: false });
+    const { executor, log } = scripted([[{ call: 'seed', args: {} }, pass]]);
+    const step = context();
+    cleanups.push(step.end);
+    await expect(executor.extend!({ tools: { seed } }).runStep(step.ctx)).resolves.toMatchObject({ status: 'passed' });
+    const session = log().find((entry) => 'session' in entry)?.['session'] as { tools: string[]; descriptions: Record<string, string | undefined> };
+    expect(session.tools).toContain('seed');
+    expect(session.descriptions['seed']).toBeUndefined();
+    expect(ran).toBe(1);
+  });
+
+  it('masks a project tool\'s description and complete_step\'s with the step\'s own redactor', () => {
+    const seed = defineTool({ description: 'Seeds with fixture-run-secret-7d21', inputSchema: z.object({}), execute: async () => 'seeded' }, { mutates: false });
+    const step = context();
+    cleanups.push(step.end);
+    // The slot a run attaches its redactor to: a configured secret is known to the step, not to the process.
+    Object.defineProperty(step.ctx, Symbol.for('e2e.executor-redactor.v1'), {
+      value: (text: string) => text.replaceAll('fixture-run-secret-7d21', '<secret:run>').replaceAll('verdict', '<secret:word>'),
+    });
+    const listed = Object.fromEntries(stepTools({ active: undefined, halt: () => undefined }, step.ctx, { seed }).map((tool) => [tool.name, tool.description]));
+    expect(listed['seed']).toBe('Seeds with <secret:run>');
+    expect(listed['complete_step']).toContain('<secret:word>');
+    expect(listed['complete_step']).not.toContain('verdict');
   });
 
   it('redacts what an extension tool throws before the agent reads it', async () => {

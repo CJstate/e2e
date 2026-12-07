@@ -509,3 +509,8 @@ export function nextFrame(): Promise<void> {
 export function viewportSize(): { readonly width: number; readonly height: number } {
   return { width: innerWidth, height: innerHeight };
 }
+
+/** How many device pixels one CSS pixel covers. */
+export function pixelRatio(): number {
+  return devicePixelRatio;
+}

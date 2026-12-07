@@ -53,7 +53,7 @@ import type { LocalValue } from './evaluation.ts';
 import { closedTab, invalidState, notActionable, stale } from './errors.ts';
 import { describeBrowser, ensureBrowser, installedExecutable, pinnedVersion } from './install/index.ts';
 import { launchBrowser, type LaunchedBrowser } from './launch/launch.ts';
-import { CLOSED_SHADOW_PRELOAD } from './page-lib.ts';
+import { installPreloadScripts } from './page-lib.ts';
 import { BidiError } from './protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
@@ -388,7 +388,7 @@ export class BidiSurface {
     }
     // From here the context is the surface's: whoever takes over removes it.
     this.userContext = userContext;
-    await connection.send('script.addPreloadScript', { functionDeclaration: CLOSED_SHADOW_PRELOAD, userContexts: [userContext] });
+    await installPreloadScripts(connection, userContext);
     const tab = await this.newTab(generation);
     if (generation !== this.generation) throw superseded();
     this.shown = tab;

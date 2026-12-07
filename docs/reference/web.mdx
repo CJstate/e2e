@@ -664,7 +664,7 @@ const conditions = browser.locator(
   See [Shadow DOM](#shadow-dom).
 
 Pass `within` to run the selector inside another locator, as Playwright's
-`within.locator(selector)` does:
+`within.locator(selector)` does. It's available from `e2e` 0.27.0 and `@e2e-dev/web` 0.17.3:
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -1201,6 +1201,7 @@ const popup = await browser.waitForPopup(() =>
 );
 const code = await screen.getByText(/^TAB-/).textContent();
 await popup.close(); // the opener is active again
+if (code === null) throw new Error('Verification code not found in the popup');
 await screen.getByRole('textbox', 'Verification code').fill(code);
 ```
 

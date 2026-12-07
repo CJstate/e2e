@@ -203,6 +203,9 @@ current path and revision. Takes no arguments.
 On a large screen, hidden nodes and long lists, such as table rows, fold
 into one line that counts them: `… 94 more rows like these`. Folded nodes
 keep their ids, [`locate`](#locate) finds them, and `run_code` reads them.
+Folding can keep focused or selected nodes visible in long lists. Hidden
+nodes and their descendants do not count toward the limit for preserving
+marked nodes. The overall output cap can still omit a visible marked node.
 
 - A link's `href` is its path when it is on the app URL's origin, else
   origin and path.
@@ -434,7 +437,7 @@ their end point as `to_x` and `to_y`.
 | `tap_at` | `x`, `y` | Taps the bare point through the engine's `performAt`. Without `performAt` the point must land on a listed control, which is tapped by id. | `tap` or `performAt` |
 | `hover_at` | `x`, `y` | Hovers the same way: the bare point through `performAt`'s `hover` kind, otherwise a listed control under it by id. | the `hover` action or pointer kind |
 | `drag_at` | `x`, `y`, `to_x`, `to_y` | Drags from the first point to the second through `performAt`'s `dragTo` kind. Without that kind the points must land on two different listed controls, which are dragged by id, or the call fails with `UNSUPPORTED_CAPABILITY`. | the `dragTo` action or pointer kind |
-| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Swipes from the first point to the second through `performAt`'s `swipeTo` kind. | the `swipeTo` pointer kind and no `dragTo` one |
+| `swipe_at` | `x`, `y`, `to_x`, `to_y` | Swipes from the first point to the second through `performAt`'s `swipeTo` kind. Available from `e2e` 0.27.0. | the `swipeTo` pointer kind and no `dragTo` one |
 | `type_at` | `x`, `y`, `value`; `replace` on an engine with a keyboard | Fills a listed input under the point by id. With a keyboard, anything else is tapped to focus it and typed into, at the caret unless `replace` is set. Without one, a point on nothing listed fails. | `type` or a keyboard |
 | `press_at` | `x`, `y`, `key` | Sends the key to a listed control under the point by id. With a keyboard, anything else is tapped to focus it and the key goes through the keyboard. | `press` or a keyboard |
 | `select_at` | `x`, `y`, `value` (the option's visible label) | Picks the option in the listed select-like control under the point. Nothing listed there fails. | `select` |
@@ -849,6 +852,15 @@ and passes its id to every `tools`, `call`, and `close_session`.
 - Sessions on one app command share its process: the first session starts
   it, and it stops when the last of them closes. A URL declared with port
   `0` gets its own port in each session, and so its own process.
+- When a shared app command exits on its own (exit code `0` included, as in
+  `e2e run`), the server stops what is left of its process group (on macOS and
+  Linux), logs the exit as a warning (with the command's recent output when the
+  command sets [`log`](/web#let-the-runner-start-it)), and starts the command
+  again for the next session. Sessions that were already open are not restarted;
+  on a fixed port their next page load reaches the restarted app only while a
+  session opened after the exit stays open, because closing the last newer
+  session stops the restarted command. Close and reopen older sessions to
+  hold the restarted command and start clean.
 - On mobile, each session needs its own simulator or emulator: declare one
   target per device, each naming its `device`, and open each session on its
   own target.

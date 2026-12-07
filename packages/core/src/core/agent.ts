@@ -17,7 +17,8 @@ import { rejectUnknownKeys } from '../internal/options.ts';
 import { lazily, lazyBuiltInAgent } from '../run/fixtures.ts';
 import { targetIdentity } from '../run/sessions.ts';
 import { WorkerModels } from '../run/worker-models.ts';
-import type { ActOptions, ActResult, Agent, AgentConfig, CacheStore } from '../types.ts';
+import type { ActOptions, ActResult, Agent, AgentConfig, AgentTool, CacheStore } from '../types.ts';
+import type { AgentConfigEntry } from '../types/agent-config.ts';
 import { sessionInternals } from './internals.ts';
 import type { Session } from './launch.ts';
 import path from 'node:path';
@@ -54,8 +55,12 @@ export interface AgentCacheOptions {
   readonly strict?: boolean;
 }
 
-/** The agent's model, budgets, and context, as an `agents` entry of a config takes them, plus what only a program sets. */
-export type CreateAgentOptions = AgentConfig & {
+/**
+ * The agent's model, budgets, and context, as an `agents` entry of a config
+ * takes them, plus what only a program sets. Each tool is a `defineTool`
+ * value: a program starts no services for a tool factory to read.
+ */
+export type CreateAgentOptions = AgentConfigEntry<AgentTool> & {
   /** Replays recorded `act` flows; every `act` then names its recording with `cacheKey`. */
   readonly cache?: AgentCacheOptions;
 };
@@ -117,7 +122,7 @@ export function createAgent(session: Session, options: CreateAgentOptions): Cach
   const internals = sessionInternals(session, 'createAgent');
   if (typeof options !== 'object' || options === null) throw new TestError('INVALID_ARGUMENT', 'createAgent options must be an object with a model');
   const { cache, ...entry } = options;
-  const resolved = resolveAgentConfig(entry as AgentConfig, 'createAgent');
+  const resolved = resolveAgentConfig(entry as AgentConfig, 'createAgent', { allowToolFactories: false });
   const { config, attempt, target } = internals;
   const cacheConfig = cache === undefined ? undefined : resolveAgentCache(cache, config.projectRoot);
   // A missing model fails the first call that needs one, as `MODEL_UNAVAILABLE`, never the construction.
@@ -125,7 +130,7 @@ export function createAgent(session: Session, options: CreateAgentOptions): Cach
   const selection: AgentSelection = {
     name: AGENT_NAME,
     config: resolved,
-    executor: resolved.executor ?? lazyBuiltInAgent(resolved),
+    executor: resolved.executor ?? lazyBuiltInAgent(resolved, () => resolved.tools),
     customExecutor: resolved.executor !== undefined,
     judge: lazily(() => models.judge(resolved, AGENT_NAME, attempt.agentRuntime.attempt)),
     agentContext: resolved.context,

@@ -56,7 +56,8 @@
   },
   "optionalDependencies": {
     "@e2e-dev/desktop-darwin-arm64": "workspace:*",
-    "@e2e-dev/desktop-darwin-x64": "workspace:*"
+    "@e2e-dev/desktop-darwin-x64": "workspace:*",
+    "@e2e-dev/desktop-win32-x64": "workspace:*"
   },
   "peerDependencies": {
     "@e2e-dev/core": ">=0.26.0 <1",

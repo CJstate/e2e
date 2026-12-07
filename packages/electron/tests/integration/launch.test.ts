@@ -49,6 +49,9 @@ interface Launched {
   launch(timeoutMs?: number, signal?: AbortSignal, spentMs?: number): Promise<void>;
 }
 
+/** A main-script expression for a `data:` URL of `html`. Percent-encoding leaves nothing a double-quoted literal has to escape. */
+const dataUrl = (html: string): string => `"data:text/html,${encodeURIComponent(html)}"`;
+
 /** An app whose main script runs `body` once Electron is ready, with `electron`'s exports in scope. */
 function appWith(body: string, launchArguments: readonly string[] = []): Launched {
   const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-launch-'));
@@ -108,7 +111,7 @@ describe('launch', () => {
 
   it('lists a <webview> guest as a window of its own', async () => {
     const page = `<title>Host</title><webview src="data:text/html,<title>Guest</title>"></webview>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL(${dataUrl(page)}));`);
     await launch();
     // A window is listed once it starts loading, before its document has a title.
     await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
@@ -606,7 +609,7 @@ describe('app.back()', () => {
       document.getElementById('step').textContent = 'two';
       addEventListener('popstate', (event) => { document.getElementById('step').textContent = event.state?.step ?? 'one'; });
     </script>`;
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const surface = new ElectronSurface(resolveOptions({}));
     Object.assign(surface, { app, windowList: windows, dialogs });
@@ -922,7 +925,7 @@ describe('an app with no inspector', () => {
 describe('values and states read from the DOM', () => {
   it('reads an editing host\'s text, an option\'s value, and a hidden switch\'s checked state', async () => {
     const page = `<body><div contenteditable data-testid="editor">Hello</div><div contenteditable hidden data-testid="hidden-editor">Hidden <b>text</b></div><select data-testid="country"><option data-testid="us" value="us">United States</option><option data-testid="plain">Plain text</option></select><div role="switch" aria-checked="true" data-testid="switch" hidden>Wi-Fi</div></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -943,7 +946,7 @@ describe('values and states read from the DOM', () => {
     const page = `<body><fieldset disabled><div id="host"></div><input type="checkbox" data-testid="light" style="display:none"></fieldset><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" data-testid="shadowed" style="display:none">';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -966,7 +969,7 @@ describe('values and states read from the DOM', () => {
       <table><tr><th data-testid="lone" ${hidden}>Name</th></tr></table>
       <table><tr><th data-testid="header" ${hidden}>Name</th></tr><tr><td>1</td></tr></table>
     </div></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -988,7 +991,7 @@ describe('values and states read from the DOM', () => {
     const page = `<body><fieldset disabled><div id="host"><input type="checkbox" data-testid="slotted" style="display:none"></div></fieldset><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div><slot></slot></div>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1009,7 +1012,7 @@ describe('values and states read from the DOM', () => {
       customElements.define('x-group', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<fieldset disabled><slot></slot></fieldset>'; } });
       document.getElementById('outer').attachShadow({ mode: 'open' }).innerHTML = '<x-group><input type="checkbox" data-testid="nested" style="display:none"></x-group>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     expect(await window.page.evaluate(() => document.getElementById('outer')?.shadowRoot?.querySelector('input')?.matches(':disabled'))).toBe(false);
@@ -1031,7 +1034,7 @@ describe('a checkbox its label draws', () => {
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" id="inner" data-testid="inner" style="display:none">';
       document.getElementById('paired').attachShadow({ mode: 'open' }).innerHTML = '<div><label for="pair">Box</label></div><div><input type="checkbox" id="pair" data-testid="pair" style="display:none"></div>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1050,7 +1053,7 @@ describe('a checkbox its label draws', () => {
     const page = `<body><label>Wrapped <span id="host"><input type="checkbox" data-testid="wrapped" style="display:none"></span></label><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<b><slot></slot></b>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1069,7 +1072,7 @@ describe('a modal dialog', () => {
   it('leaves the page behind it to a text query, with no role, as inert content is', async () => {
     // The field's wrapper is one Chromium's tree leaves out; the script's source is text only the DOM holds.
     const page = `<body><button>Behind modal</button><dialog id="modal"><p>In modal</p><div class="field"><input aria-label="Name"><span style="display:none">Required</span></div><button>Submit</button></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const raw = await readWindow(new DevTools(), window);
@@ -1095,7 +1098,7 @@ describe('a modal dialog', () => {
     // showModal() still blocks the page, but the dialog's node carries no `modal: true`, so no dialog is found to
     // exempt the elements that hold it: blocking everything would place <body> with the script's source.
     const page = `<body><button>Behind modal</button><dialog id="modal" ${attributes}><p>In modal</p></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1111,7 +1114,7 @@ describe('a modal dialog', () => {
 describe('node boxes', () => {
   it('are where the page draws them under a page zoom, far down the document', async () => {
     const page = `<body style="margin:0"><div style="height:30000px"></div><button id="far" style="height:12px">Far</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const drawn = (await window.page.evaluateInPage(`() => { const far = document.getElementById('far'); far.scrollIntoView(); return far.getBoundingClientRect().y; }`, undefined)) as number;
@@ -1129,7 +1132,7 @@ describe('node boxes', () => {
 describe('a link', () => {
   it('reads as the page resolves it, against its <base href>', async () => {
     const page = `<head><base href="https://example.com/help/"></head><body><a href="faq">FAQ</a></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const tree = JSON.stringify(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
@@ -1141,7 +1144,7 @@ describe('a display: contents wrapper', () => {
   it('holds the controls in it for a query scoped to it', async () => {
     // With no id or other attribute of note, Chromium's tree leaves the wrapper out.
     const page = `<body><span style="display:contents"><button>Inside</button></span><button>Outside</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
@@ -1151,7 +1154,7 @@ describe('a display: contents wrapper', () => {
 
   it('takes the controls it holds from beside it, so each is read once', async () => {
     const page = `<body><span style="display:contents" data-testid="wrapper"><button>Inside</button></span><button>Outside</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1166,7 +1169,7 @@ describe('a display: contents wrapper', () => {
 
   it('keeps the text of hidden content in it beside the controls it holds', async () => {
     const page = `<body><span style="display:contents" data-testid="wrapper"><button>Go</button><span aria-hidden="true">Note</span></span></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1196,7 +1199,7 @@ function pageApp(page: string, { width, height, scale }: { readonly width: numbe
 
 /** A surface on an app whose one hidden window shows `page`, with a way to find a node by role and name. */
 async function surfaceOn(page: string): Promise<{ surface: ElectronSurface; windows: Windows; operation: OperationContext; named(role: string, name: string): Promise<SemanticNode> }> {
-  const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+  const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
   await launch();
   const surface = new ElectronSurface(resolveOptions({}));
   Object.assign(surface, { app, windowList: windows, dialogs });
@@ -1353,7 +1356,7 @@ describe('setInputFiles', () => {
 describe('pixels', () => {
   it('withholds the pixels when the page takes the masks away', async () => {
     const page = `<body style="margin:0"><iframe style="border:0;width:300px;height:200px" srcdoc="<body style=margin:0;background:red>"></iframe><script>new MutationObserver((records) => { for (const record of records) for (const node of record.addedNodes) if (node.popover) node.remove(); }).observe(document.documentElement, { childList: true });</script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
@@ -1364,7 +1367,7 @@ describe('pixels', () => {
 
   it('masks a nested document in a page its root zooms', async () => {
     const page = `<html style="zoom:2"><body style="margin:0"><div style="height:20px"></div><iframe style="border:0;margin-left:30px;width:100px;height:50px" srcdoc="<body style=margin:0;background:red>"></iframe></body></html>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
@@ -1377,7 +1380,7 @@ describe('pixels', () => {
 
   /** An observation with pixels of a window showing `page`, and how many of its pixels are red. */
   async function observed(page: string): Promise<{ readonly pixels: boolean; readonly red: number; readonly masked: number | undefined }> {
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
@@ -1401,7 +1404,7 @@ describe('pixels', () => {
 
   it('refuses a screenshot when a password field appears, or a masked element moves, after the masks are placed', async () => {
     const refusal = async (reaction: string): Promise<string> => {
-      const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(`<body style="margin:0">${RED_FRAME}${onMasks(reaction)}</body>`))}));`);
+      const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(`<body style="margin:0">${RED_FRAME}${onMasks(reaction)}</body>`)}));`);
       await launch();
       return String(await screenshotFile(new DevTools(), windows.require(), directory, 'shot.png', () => undefined).then(() => 'taken', (error: unknown) => error));
     };
@@ -1588,7 +1591,7 @@ describe('pixels', () => {
 });
 
 describe('video', () => {
-  const page = (title: string, colour: string): string => `'data:text/html,' + ${JSON.stringify(encodeURIComponent(`<title>${title}</title><body style="margin:0;background:${colour}">`))}`;
+  const page = (title: string, colour: string): string => dataUrl(`<title>${title}</title><body style="margin:0;background:${colour}">`);
   const TWO_WINDOWS = `app.whenReady().then(async () => {
     await new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${page('One', 'rgb(255,0,0)')});
     await new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${page('Two', 'rgb(0,0,255)')});
@@ -1730,9 +1733,9 @@ describe('held input across windows', () => {
   it('applies a held modifier and mouse button in another window, releases them on up or close, and isolates a hung chord', async () => {
     const html = `<input id="field" value="abc" /><script>globalThis.moves = []; globalThis.wheels = []; addEventListener('mousemove', (event) => globalThis.moves.push([event.buttons, event.shiftKey])); addEventListener('wheel', (event) => globalThis.wheels.push([event.buttons, event.shiftKey]));</script>`;
     const { app, windows, launch } = appWith(`app.whenReady().then(async () => {
-      await new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(`<title>First</title>${html}`))});
-      await new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(`<title>Second</title>${html}`))});
-      await new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(`<title>Third</title>${html}`))});
+      await new BrowserWindow({ show: false }).loadURL(${dataUrl(`<title>First</title>${html}`)});
+      await new BrowserWindow({ show: false }).loadURL(${dataUrl(`<title>Second</title>${html}`)});
+      await new BrowserWindow({ show: false }).loadURL(${dataUrl(`<title>Third</title>${html}`)});
     });`);
     await launch();
     await expect.poll(() => windows.open().length, { timeout: 10_000 }).toBe(3);

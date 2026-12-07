@@ -93,6 +93,7 @@ These calls fail with `POLICY_DENIED`.
 | A password into a field that isn't a password field | Purpose must match. A generic secret fills any editable input. `run_code`'s code is not held to this. |
 | A mutating project tool requesting an observation | Observe in a separate call. |
 | `vision: 'only'` when pixels are withheld | There is nothing to fall back to. |
+| A tool's input schema, or an `agent.extract` schema, nested too deep to mask its descriptions | A secret value in it can't be shown to be masked, so nothing is sent. |
 | `browser.setCookies` with a cookie URL that isn't `http:` or `https:` | Only a web origin holds cookies. |
 | `toHaveScreenshot()` when the engine can't prove every secure field is masked | The screenshot isn't kept. |
 | An agent, executor, or MCP `upload` of a file outside the project root, a hidden file, or a file under a hidden directory | Only project files, and the sample files e2e ships (`sample:photo.png` and the rest), can leave the computer through a form. |
@@ -236,7 +237,13 @@ export default {
 
 The runner replaces every registered secret value with `<secret:name>` in:
 
-- model input, including project tool results, structured text fields, and tool or engine error messages,
+- model input, including project tool results, structured text fields, tool
+  or engine error messages, and a tool's description with the `description`,
+  `title` and `$comment` texts of its input schema (in the
+  [ACP executor](/subscriptions#use-your-coding-agent)'s tool list, the
+  tool's own description only), and the same three texts in an
+  `agent.extract` schema, as the model and a custom executor's `answer`
+  read it,
 - reports and trace pages, including skip reasons and AI trace tool results,
 - text downloads,
 - what your code prints during `e2e run`: tests, the top-level code of the
@@ -342,7 +349,28 @@ Redaction matches strings. These pass through:
 - in an `e2e explore --changed-since` brief, a run of fewer than 8
   characters of a value, such as a short last line of a multiline key that
   git prints on a line of its own,
-- `command.log`: the runner captures your app's output as written.
+- `command.log`: the runner captures your app's output as written,
+- a [project tool](/tools)'s definition outside its descriptions: its name,
+  its input schema's field names, allowed and default values, limits,
+  patterns, examples and keys JSON Schema does not define, its input
+  examples, its provider options, and a provider-defined tool's id and
+  arguments. The model repeats them to call the tool, or the provider reads
+  them, so masking them would change the tool. The
+  [ACP executor](/subscriptions#use-your-coding-agent) lists tools itself:
+  it masks each tool's own description with the values known when its
+  coding agent reads the list, and not field descriptions,
+- a description that is not a text string, and one inside a part of a
+  tool's input schema that is not plain data: a class instance, a proxy, or
+  an object or list with a `toJSON` method of its own or with a property
+  behind a getter or setter. e2e runs none of a schema's code and passes
+  such a part, with everything inside it, to the provider untouched. An
+  instance of a class that extends `null` and has no getter, setter or
+  `toJSON` is read as plain data.
+
+A schema nested deeper than the mask can walk is not sent: the step fails
+with `POLICY_DENIED` before the request, naming the tool for an input
+schema, or the response schema for an `agent.extract` schema. How deep that
+is depends on the machine and the process.
 
 ### Downloads
 
