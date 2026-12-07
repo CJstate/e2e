@@ -533,8 +533,9 @@ Available from `@e2e-dev/desktop` 0.1.2.
 The engine reads and drives the web content of Electron apps, such as VS Code
 and Slack, and of Chromium browsers, through the accessibility tree. To test
 a web or Electron app you build, use [`@e2e-dev/web`](/reference/web) or
-[`@e2e-dev/electron`](/reference/electron): they read the DOM, which holds
-more than the accessibility tree.
+[`@e2e-dev/electron`](/reference/electron): they read the page over the
+DevTools protocol, its DOM included, which holds more than the accessibility
+tree.
 
 - Chromium builds the accessibility tree of a page only when an assistive
   app asks for it. The engine asks the first time it reads a window of an
