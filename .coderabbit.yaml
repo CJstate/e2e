@@ -13,14 +13,8 @@ reviews:
   sequence_diagrams: false
   estimate_code_review_effort: false
 
-  # Gate automatic reviews to the Ready for Human Review label and disable
-  # per-push incremental re-reviews so CodeRabbit does not race Cubic on early
-  # pushes or trigger ping-pong review loops.
   auto_review:
-    enabled: false
-    labels:
-      - 'Ready for Human Review'
-    auto_incremental_review: false
+    enabled: true
     drafts: false
 
   path_filters:
