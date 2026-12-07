@@ -1,10 +1,11 @@
 //! One window's accessibility tree, read into the raw snapshot shape
 //! `nodes.ts` projects: a node per element, a ref for every control, and the
 //! tree cut where the depth limit, the node budget, or the deadline stops it.
+//! `status_items.rs` reads the app's status items with the same walk.
 
 use crate::ax::{self, Element, Value};
 use crate::failure::{Failure, Outcome, codes};
-use crate::refs::{self, Entry};
+use crate::refs::{self, Entry, Home};
 use crate::roles;
 use crate::windows::{self, Rect};
 use serde::Serialize;
@@ -50,42 +51,42 @@ pub struct NativeId {
 }
 
 /// One node of a snapshot, as `nodes.ts` reads it.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct RawNode {
     #[serde(skip_serializing_if = "Option::is_none")]
-    ref_id: Option<String>,
-    role: &'static str,
+    pub(crate) ref_id: Option<String>,
+    pub(crate) role: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<String>,
+    pub(crate) value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    hint: Option<String>,
+    pub(crate) hint: Option<String>,
     /// A heading's level, 1-based, from `AXHeadingLevel` (macOS 26), else from the number a web view reports as the
     /// heading's value.
     #[serde(skip_serializing_if = "Option::is_none")]
-    level: Option<u32>,
+    pub(crate) level: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    placeholder: Option<String>,
+    pub(crate) placeholder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    native_id: Option<NativeId>,
+    pub(crate) native_id: Option<NativeId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    states: Vec<&'static str>,
+    pub(crate) states: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    available_actions: Vec<&'static str>,
+    pub(crate) available_actions: Vec<&'static str>,
     /// The axes a node offered `Scroll` scrolls along: `vertical`, `horizontal`, or both.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    scroll_axes: Vec<&'static str>,
+    pub(crate) scroll_axes: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    bounds: Option<Rect>,
+    pub(crate) bounds: Option<Rect>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    subtree_truncated: bool,
+    pub(crate) subtree_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    children_count: Option<usize>,
+    pub(crate) children_count: Option<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    children: Vec<RawNode>,
+    pub(crate) children: Vec<RawNode>,
 }
 
 #[derive(Serialize)]
@@ -113,22 +114,26 @@ pub struct RawSnapshot {
     truncated: bool,
     ref_count: usize,
     tree: RawNode,
-    window: WindowRef,
+    /// The window read; none for a read of the app's status items.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<WindowRef>,
 }
 
 /// What a snapshot is asked for.
 pub struct Request {
     pub pid: i32,
-    pub window: u32,
     pub max_depth: usize,
     /// Keep only controls and the nodes that hold them.
     pub interactive: bool,
     pub deadline: Instant,
 }
 
-struct Walk {
+pub(crate) struct Walk {
     pid: i32,
-    window: u32,
+    /// Where the elements being read are, which their refs carry.
+    home: Home,
+    /// Elements the walk does not go into, as if their parent did not list them.
+    left_out: Vec<Element>,
     snapshot: String,
     max_depth: usize,
     interactive: bool,
@@ -429,15 +434,21 @@ fn push(actions: &mut Vec<&'static str>, action: &'static str) {
 impl Walk {
     /// What macOS draws over the title bar, read the first time it is asked for in this snapshot.
     fn drawn_rects(&mut self) -> Vec<Rect> {
-        self.drawn.get_or_insert_with(|| windows::drawn_over_title_bar(self.pid, self.window)).clone()
+        let (pid, Home::Window(window)) = (self.pid, self.home) else { return Vec::new() };
+        self.drawn.get_or_insert_with(|| windows::drawn_over_title_bar(pid, window)).clone()
     }
 
     fn expired(&self) -> bool {
         Instant::now() >= self.deadline
     }
 
+    /// Keeps the walk out of `element`: its parent reads as if it did not list it.
+    pub(crate) fn leave_out(&mut self, element: Element) {
+        self.left_out.push(element);
+    }
+
     /// Notes a read of an element that still exists and did not answer: the snapshot is no longer complete.
-    fn lose(&mut self) {
+    pub(crate) fn lose(&mut self) {
         self.complete = false;
         self.lost += 1;
     }
@@ -569,7 +580,7 @@ impl Walk {
 
     /// Reads one node and the levels under it. `None` for a node an interactive read leaves out, or one that is gone.
     /// `clip` is the part of the screen the node can show in: the window, cut by every scroll area above it.
-    fn node(&mut self, element: &Element, level: usize, root: bool, clip: Option<Rect>) -> Option<RawNode> {
+    pub(crate) fn node(&mut self, element: &Element, level: usize, root: bool, clip: Option<Rect>) -> Option<RawNode> {
         if self.nodes >= MAX_NODES {
             self.truncated = true;
             return None;
@@ -701,7 +712,7 @@ impl Walk {
                     .any(|action| matches!(*action, "Click" | "SetValue" | "Select" | "Scroll" | "RightClick" | "TypeText" | "Expand" | "ScrollTo")))
         {
             let reference = format!("@{}:e{}", self.snapshot, self.refs.len() + 1);
-            self.refs.push((reference.clone(), Entry { element: element.clone(), pid: self.pid, window: self.window }));
+            self.refs.push((reference.clone(), Entry { element: element.clone(), pid: self.pid, home: self.home }));
             Some(reference)
         } else {
             None
@@ -751,7 +762,12 @@ impl Walk {
             node.subtree_truncated = element.count("AXChildren").unwrap_or(0) > 0;
         } else {
             let lost = self.lost;
-            let (children, count) = self.children(element, role);
+            let (mut children, mut count) = self.children(element, role);
+            if !self.left_out.is_empty() {
+                let listed = children.len();
+                children.retain(|child| !self.left_out.contains(child));
+                count -= listed - children.len();
+            }
             if count > children.len() {
                 node.subtree_truncated = true;
             }
@@ -804,70 +820,85 @@ pub(crate) fn content_name(texts: &[String]) -> Option<String> {
     label(Some(texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")))
 }
 
-/// Reads one window of a process.
-pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
-    let window = windows::find(request.pid, request.window)?;
-    let app = Element::application(request.pid);
-    let (focused, focus_unknown) = match app.attribute("AXFocusedUIElement") {
-        Ok(Value::Element(focused)) => (Some(focused), false),
-        Err(ax::AX_CANNOT_COMPLETE) => (None, true),
-        _ => (None, false),
-    };
+impl Walk {
+    /// A walk of elements at `home`, with nothing read yet.
+    pub(crate) fn begin(request: &Request, home: Home) -> Self {
+        let (focused, focus_unknown) = match Element::application(request.pid).attribute("AXFocusedUIElement") {
+            Ok(Value::Element(focused)) => (Some(focused), false),
+            Err(ax::AX_CANNOT_COMPLETE) => (None, true),
+            _ => (None, false),
+        };
+        Self {
+            pid: request.pid,
+            home,
+            left_out: Vec::new(),
+            snapshot: refs::snapshot_id(),
+            max_depth: request.max_depth.max(1),
+            interactive: request.interactive,
+            deadline: request.deadline,
+            focused,
+            focus_unknown,
+            title_bar: None,
+            chrome: None,
+            drawn: None,
+            nodes: 0,
+            complete: !focus_unknown,
+            timed_out: false,
+            root_unread: false,
+            lost: 0,
+            truncated: false,
+            refs: Vec::new(),
+            content: Vec::new(),
+        }
+    }
+
+    /// The snapshot of a walk that read `tree`, its refs kept for the actions that name them.
+    pub(crate) fn finish(mut self, tree: RawNode, window: Option<WindowRef>) -> RawSnapshot {
+        let ref_count = self.refs.len();
+        refs::insert_all(std::mem::take(&mut self.refs));
+        RawSnapshot {
+            snapshot_id: self.snapshot,
+            complete: self.complete,
+            timed_out: self.timed_out,
+            root_unread: self.root_unread,
+            truncated: self.truncated,
+            ref_count,
+            tree,
+            window,
+        }
+    }
+}
+
+/// Accessibility permission taken away during a walk answers every read with an error the walk takes for an element's
+/// own answer, and leaves it out: the tree would read as complete, and empty where it was not read.
+pub(crate) fn still_trusted(what: &str) -> Outcome<()> {
+    if ax::trusted() {
+        return Ok(());
+    }
+    Err(Failure::refused(codes::PERM_DENIED, format!("this process lost its Accessibility permission while it read {what}")))
+}
+
+/// Reads window `id` of a process.
+pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
+    let window = windows::find(request.pid, id)?;
     let window_bounds = window.frame().map(|(x, y, width, height)| Rect { x, y, width, height });
     let title = window.text("AXTitle");
-    let chrome = window_chrome(&window);
-    let mut walk = Walk {
-        pid: request.pid,
-        window: request.window,
-        snapshot: refs::snapshot_id(),
-        max_depth: request.max_depth.max(1),
-        interactive: request.interactive,
-        deadline: request.deadline,
-        focused,
-        focus_unknown,
-        title_bar: chrome.as_deref().and_then(title_bar_band),
-        chrome,
-        drawn: None,
-        nodes: 0,
-        complete: !focus_unknown,
-        timed_out: false,
-        root_unread: false,
-        lost: 0,
-        truncated: false,
-        refs: Vec::new(),
-        content: Vec::new(),
-    };
+    let mut walk = Walk::begin(&request, Home::Window(id));
+    walk.chrome = window_chrome(&window);
+    walk.title_bar = walk.chrome.as_deref().and_then(title_bar_band);
     // The window must answer: one that does not is gone, or its app is.
     match window.attribute("AXRole") {
         Ok(_) => {}
-        Err(ax::AX_INVALID_ELEMENT) => return Err(Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} closed", request.window))),
+        Err(ax::AX_INVALID_ELEMENT) => return Err(Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {id} closed"))),
         Err(ax::AX_CANNOT_COMPLETE) => {
             return Err(Failure::refused(codes::APP_UNRESPONSIVE, "the app did not answer in time").with_details(serde_json::json!({ "retryable": true })));
         }
         Err(ax::AX_API_DISABLED) => return Err(Failure::refused(codes::PERM_DENIED, "this process has no Accessibility permission")),
         Err(_) => {}
     }
-    let tree = walk
-        .node(&window, 1, true, window_bounds)
-        .ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} could not be read", request.window)));
-    // Accessibility permission taken away during the walk answers every read with an error the walk takes for an
-    // element's own answer, and leaves it out: the tree would read as complete, and empty where it was not read.
-    if !ax::trusted() {
-        return Err(Failure::refused(codes::PERM_DENIED, "this process lost its Accessibility permission while it read the window"));
-    }
-    let tree = tree?;
-    let ref_count = walk.refs.len();
-    refs::insert_all(std::mem::take(&mut walk.refs));
-    Ok(RawSnapshot {
-        snapshot_id: walk.snapshot,
-        complete: walk.complete,
-        timed_out: walk.timed_out,
-        root_unread: walk.root_unread,
-        truncated: walk.truncated,
-        ref_count,
-        tree,
-        window: WindowRef { id: request.window.to_string(), title },
-    })
+    let tree = walk.node(&window, 1, true, window_bounds).ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {id} could not be read")));
+    still_trusted("the window")?;
+    Ok(walk.finish(tree?, Some(WindowRef { id: id.to_string(), title })))
 }
 
 #[cfg(test)]

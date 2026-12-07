@@ -11,7 +11,7 @@ use super::roles::{self, Traits};
 use super::uia::{self, Element};
 use super::window_list::{self, Rect};
 use crate::failure::{Failure, Outcome, codes};
-use crate::refs::{self, Entry};
+use crate::refs::{self, Entry, Home};
 use crate::roles::{bears_value, collection, expandable, interactive, named_by_content, takes_text, text, toggleable};
 use serde::Serialize;
 use std::time::Instant;
@@ -480,7 +480,7 @@ impl Walk {
                     .any(|action| matches!(*action, "Click" | "SetValue" | "Select" | "Scroll" | "RightClick" | "TypeText" | "Expand" | "ScrollTo")))
         {
             let reference = format!("@{}:e{}", self.snapshot, self.refs.len() + 1);
-            self.refs.push((reference.clone(), Entry { element: Element::new(element.clone()), pid: self.pid, window: self.window }));
+            self.refs.push((reference.clone(), Entry { element: Element::new(element.clone()), pid: self.pid, home: Home::Window(self.window) }));
             Some(reference)
         } else {
             None

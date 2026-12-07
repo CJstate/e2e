@@ -5,7 +5,7 @@
 
 use crate::failure::{Failure, Outcome, codes};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 use serde::Serialize;
 use std::io::Read;
@@ -231,6 +231,12 @@ pub fn launch(request: LaunchRequest) -> Outcome<Launched> {
 fn unclaimed(bundle: &str, before: &[i32]) -> Failure {
     Failure::unconfirmed(codes::TIMEOUT, format!("{bundle} was opened, but no new process carries this launch's token"))
         .with_details(serde_json::json!({ "kind": "unclaimed", "running_before": before }))
+}
+
+/// Whether the app shows in the Dock; `None` when no app runs as `pid`. One that does not is an accessory, such as a
+/// menu bar app, which may run with no window at all.
+pub fn in_dock(pid: i32) -> Option<bool> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).map(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
 }
 
 fn launched(pid: i32, bundle: &str, bundle_id: &str, running_before: Vec<i32>) -> Launched {

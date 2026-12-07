@@ -407,11 +407,16 @@ the way a user would.
   TaskBoard (`app/macos-swiftui/TaskBoard.swift`, `build/TaskBoard.app`),
   for the surfaces AppKit's form has none of (sheets, alerts, popovers, a
   stepper, a toolbar menu, a lazy 200-row list, tabs, a window with no
-  focusable control). Its e2e suites on `@e2e-dev/desktop`: `tests/`
+  focusable control); and a menu bar app with no Dock icon and no window,
+  FocusTimer (`app/macos-menubar/main.swift`, `build/FocusTimer.app`): a
+  status item with a menu and a submenu, one named by its tooltip that shows
+  a popover (`tests-menubar/`, `e2e.menubar.config.ts`,
+  `pnpm test:menubar`). Its e2e suites on `@e2e-dev/desktop`: `tests/`
   locators only (`pnpm test`), `tests-swiftui/` TaskBoard
-  (`e2e.swiftui.config.ts`, `pnpm test:swiftui`; `pnpm test:all` runs both
-  whole, each into its own report), `tests-physical/` the physical pointer and
-  keyboard (`pnpm test:physical`, which moves your pointer), and
+  (`e2e.swiftui.config.ts`, `pnpm test:swiftui`; `pnpm test:all` runs those
+  and the menu bar suite whole, each into its own report), `tests-physical/`
+  the physical pointer and keyboard (`pnpm test:physical`, which moves your
+  pointer), and
   `tests-agent/` one `agent.act`. Hand-run on a Mac with Accessibility
   permission and the native driver built; no CI job runs them yet. For
   Windows, a Windows Forms sign-in form and controls window

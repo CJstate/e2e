@@ -2,7 +2,7 @@ import { EngineError, type OperationContext } from '@e2e-dev/core/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DriverFailure } from '../../src/driver.ts';
 import type { WindowsRead } from '../../src/launch-report.ts';
-import { windowReadable, type LaunchedApp } from '../../src/launch-wait.ts';
+import { STATUS_ITEMS_UNREAD, windowReadable, type LaunchedApp } from '../../src/launch-wait.ts';
 import type { ProjectedScreen } from '../../src/nodes.ts';
 
 /**
@@ -32,6 +32,7 @@ function screen(): ProjectedScreen {
     cutShort: false,
     timedOut: false,
     rootUnread: false,
+    windowId: 'w-mine',
   };
 }
 
@@ -40,6 +41,12 @@ const unreadable = (): WindowsRead => ({ windows: [{ id: 'w-mine', pid: 1, acces
 
 /** A read that listed no window. */
 const listedNone = (): WindowsRead => ({ windows: [], candidates: 0, failures: [] });
+
+/** A read that listed no window and read the app's status items in the menu bar, which are in none. */
+const statusItems = (): WindowsRead => {
+  const { windowId: _none, ...items } = screen();
+  return { windows: [], candidates: 0, failures: [], screen: { ...items, root: { ref: { id: 'root', revision: '' }, role: 'application' }, viewport: { width: 0, height: 0 } } };
+};
 
 /** A read that listed one window and read it. */
 const readable = (): WindowsRead => ({ windows: [{ id: 'w-mine', pid: 1 }], candidates: 1, failures: [], screen: screen() });
@@ -57,7 +64,7 @@ interface ReadStart {
 }
 
 /** A launched app on scripted reads, recording the budget of each read the wait starts. */
-function fakeApp(reads: readonly ScriptedRead[], { foreground = false }: { foreground?: boolean } = {}): { app: LaunchedApp; starts: ReadStart[] } {
+function fakeApp(reads: readonly ScriptedRead[], { foreground = false, inDock = true }: { foreground?: boolean; inDock?: boolean } = {}): { app: LaunchedApp; starts: ReadStart[] } {
   const starts: ReadStart[] = [];
   let firstAt: number | undefined;
   let index = 0;
@@ -84,6 +91,7 @@ function fakeApp(reads: readonly ScriptedRead[], { foreground = false }: { foreg
       if (read.candidates === 0) return undefined;
       throw new EngineError('NODE_STALE', 'no window of SpikeForm could be read through accessibility, or each closed while it was read', { retryable: true });
     },
+    inDock: () => inDock,
     exited: () => Promise.resolve(false),
     screenLocked: () => false,
   };
@@ -165,6 +173,50 @@ describe('windowReadable', () => {
     });
     // The operation's deadline, not the slowest read past the wait's deadline, bounded the last read.
     expect(starts.at(-1)?.budgetMs).toBe(110);
+  });
+
+  it('opens an app with no Dock icon on its status items, though it lists no window', async () => {
+    const { app, starts } = fakeApp([{ durationMs: 130, answer: statusItems() }], { inDock: false });
+    await expect(waitFor(app)).resolves.toBe('opened');
+    expect(starts).toHaveLength(1);
+  });
+
+  it('waits for the window of an app with a Dock icon whose status item shows first', async () => {
+    const { app } = fakeApp([
+      { durationMs: 130, answer: statusItems() },
+      { durationMs: 130, answer: statusItems() },
+      { durationMs: 130, answer: readable() },
+    ]);
+    await expect(waitFor(app)).resolves.toBe('opened');
+  });
+
+  it('says an app with a Dock icon that shows only a status item opens on a window', async () => {
+    const { app } = fakeApp([{ durationMs: 130, answer: statusItems() }], { foreground: true });
+    const outcome = await waitFor(app);
+    expect(outcome).toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message:
+        'SpikeForm launched and shows a status item in the menu bar, but opened no window within 10 s. An app with a Dock icon is open once its window can be read; one with none (LSUIElement, or the accessory activation policy) is open on its status item alone',
+    });
+  });
+
+  it('keeps the hint to bring the app forward for one in the background that shows only a status item', async () => {
+    const { app } = fakeApp([{ durationMs: 130, answer: statusItems() }]);
+    const outcome = await waitFor(app);
+    expect(outcome).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/shows a status item in the menu bar, but opened no window.*run with --headed for them, or set desktop\(\{ physicalInput: true \}\)$/) });
+  });
+
+  it('says an app with no Dock icon showed neither a window nor a status item', async () => {
+    const { app } = fakeApp([{ durationMs: 130, answer: listedNone() }], { inDock: false });
+    const outcome = await waitFor(app);
+    expect(outcome).toMatchObject({ code: 'ENGINE_FAILURE', message: 'SpikeForm launched, but showed no window and no status item in the menu bar within 10 s' });
+  });
+
+  it('says an app that lists no window did not answer for its status items, never that a window cannot be read', async () => {
+    const unread = new EngineError('NODE_STALE', 'status items: the app did not answer in time', { retryable: true, cause: STATUS_ITEMS_UNREAD });
+    const { app } = fakeApp([{ durationMs: 130, answer: unread }], { inDock: false });
+    const outcome = await waitFor(app);
+    expect(outcome).toMatchObject({ code: 'ENGINE_FAILURE', message: 'SpikeForm launched and listed no window, and did not answer for its status items in the menu bar within 10 s' });
   });
 
   it('still says a background app opened no window when its reads list none', async () => {

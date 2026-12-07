@@ -29,7 +29,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'listWindows' | 'snapshot' | 'act' | 'press' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -127,6 +127,13 @@ export class FakeDriver implements DesktopDriver {
   }
 
 
+  /** What `inDock` answers: false for an app that runs as an accessory, such as a menu bar app. */
+  dock: boolean | null = true;
+
+  inDock(_pid: number): boolean | null {
+    return this.dock;
+  }
+
   processStarted(pid: number): number | null {
     if (this.startsUnreadable || !alive(pid)) return null;
     return this.startTimes.get(pid) ?? 1_000_000 + pid;
@@ -152,6 +159,11 @@ export class FakeDriver implements DesktopDriver {
 
   snapshot(options: Parameters<DesktopDriver['snapshot']>[0]): Promise<Envelope<RawSnapshot>> {
     return this.answer('snapshot', [options], snapshotAnswer('macos/appkit-form'));
+  }
+
+  /** An app with no status items, unless the scenario scripts some. */
+  statusItems(options: Parameters<DesktopDriver['statusItems']>[0]): Promise<Envelope<RawSnapshot | null>> {
+    return this.answer('statusItems', [options], ok(null));
   }
 
   act(options: Parameters<DesktopDriver['act']>[0]): Promise<Envelope<unknown>> {

@@ -38,6 +38,12 @@ export declare function focusWindow(pid: number, windowIdText: string, inputId?:
 export declare function forgetProcess(pid: number): void
 
 /**
+ * Whether the app shows in the Dock; `null` when no app runs as `pid`. An app that does not, such as a menu bar app,
+ * may run with no window at all.
+ */
+export declare function inDock(pid: number): boolean | null
+
+/**
  * A fresh id for one call's input (`act`, `press`, `pointer`, `launch`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
  * thread shares the addon, and with it the ids `cancelInput` reaches.
  */
@@ -144,4 +150,18 @@ export declare function status(): Status
 export interface Status {
   accessibility: boolean
   screenRecording: boolean
+}
+
+/**
+ * The app's status items in the menu bar, as a snapshot of their own: an `application` holding a `menubar` of one
+ * node per item, with its open menu or the popover it shows. `null` when the app shows none, as every app on Windows
+ * does: its notification area icons are not read.
+ */
+export declare function statusItems(options: StatusItemsOptions): Promise<Envelope<RawSnapshot | null>>
+
+export interface StatusItemsOptions {
+  pid: number
+  maxDepth: number
+  interactive: boolean
+  timeoutMs: number
 }

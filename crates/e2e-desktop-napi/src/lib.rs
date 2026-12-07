@@ -26,6 +26,8 @@ mod runs;
 #[cfg(target_os = "macos")]
 mod snapshot;
 #[cfg(target_os = "macos")]
+mod status_items;
+#[cfg(target_os = "macos")]
 mod system;
 #[cfg(target_os = "macos")]
 mod windows;
@@ -127,6 +129,17 @@ pub async fn processes_carrying(token: String) -> Option<Vec<i32>> {
     spawn_blocking(move || process::carrying(&token)).await.ok().flatten()
 }
 
+/// Whether the app shows in the Dock; `null` when no app runs as `pid`. An app that does not, such as a menu bar app,
+/// may run with no window at all.
+#[napi]
+pub fn in_dock(pid: i32) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| launch::in_dock(pid));
+    // Windows has no Dock, and no app there is read by anything but its windows.
+    #[cfg(windows)]
+    return process::started(pid).map(|_| true);
+}
+
 /// Drops the refs of a process that quit.
 #[napi]
 pub fn forget_process(pid: i32) {
@@ -194,21 +207,55 @@ fn window_id(id: &str) -> Outcome<u32> {
     id.parse::<u32>().map_err(|_| Failure::refused(codes::WINDOW_NOT_FOUND, format!("\"{id}\" is not a window id")))
 }
 
+#[cfg(target_os = "macos")]
+fn request(pid: i32, max_depth: u32, interactive: bool, deadline: Instant) -> snapshot::Request {
+    snapshot::Request { pid, max_depth: max_depth as usize, interactive, deadline }
+}
+
 /// One window's accessibility tree.
 #[napi(ts_return_type = "Promise<Envelope<RawSnapshot>>")]
 pub async fn snapshot(options: SnapshotOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        let request = snapshot::Request {
+        let window = window_id(&options.window_id)?;
+        #[cfg(target_os = "macos")]
+        let read = snapshot::snapshot(request(options.pid, options.max_depth, options.interactive, deadline), window);
+        #[cfg(windows)]
+        let read = snapshot::snapshot(snapshot::Request {
             pid: options.pid,
-            window: window_id(&options.window_id)?,
+            window,
             max_depth: options.max_depth as usize,
             interactive: options.interactive,
             deadline,
-        };
-        data(snapshot::snapshot(request)?)
+        });
+        data(read?)
     })
     .await
+}
+
+#[napi(object)]
+pub struct StatusItemsOptions {
+    pub pid: i32,
+    pub max_depth: u32,
+    pub interactive: bool,
+    pub timeout_ms: f64,
+}
+
+/// The app's status items in the menu bar, as a snapshot of their own: an `application` holding a `menubar` of one
+/// node per item, with its open menu or the popover it shows. `null` when the app shows none, as every app on Windows
+/// does: its notification area icons are not read.
+#[napi(ts_return_type = "Promise<Envelope<RawSnapshot | null>>")]
+pub async fn status_items(options: StatusItemsOptions) -> Value {
+    #[cfg(target_os = "macos")]
+    {
+        let deadline = deadline(options.timeout_ms);
+        blocking(move || data(status_items::snapshot(request(options.pid, options.max_depth, options.interactive, deadline))?)).await
+    }
+    #[cfg(windows)]
+    {
+        let _ = options;
+        envelope(Ok(Value::Null))
+    }
 }
 
 #[napi(object)]

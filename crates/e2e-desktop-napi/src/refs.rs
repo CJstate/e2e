@@ -21,7 +21,24 @@ const MAX_REFS: usize = 100_000;
 pub struct Entry {
     pub element: Element,
     pub pid: i32,
-    pub window: u32,
+    pub home: Home,
+}
+
+/// Where an element was read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Home {
+    Window(u32),
+    /// The app's status items in the menu bar, with their menus and popovers: in no window.
+    #[cfg(target_os = "macos")]
+    StatusItems,
+}
+
+#[cfg(windows)]
+impl Home {
+    pub fn window(self) -> u32 {
+        let Home::Window(id) = self;
+        id
+    }
 }
 
 #[derive(Default)]

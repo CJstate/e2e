@@ -100,7 +100,9 @@ test('signs in', async ({ app, screen }) => {
   hands it to the app under test through the accessibility API; no helper
   process sees it. A secure field reports no value, and screenshots paint over its
   bounds; when a secure field has no bounds, the screenshot is withheld.
-- Not supported yet: the menu bar, and web content (a browser window, an
+- On macOS, an app's status items in the menu bar are read with its window,
+  and an app with no Dock icon opens on them alone.
+- Not supported yet: the app's own menus (File, Edit), and web content (a browser window, an
   Electron app, a web view).
 - One worker per target: its workers would share one screen. Two desktop
   targets run at the same time. With `physicalInput: true` they would share the

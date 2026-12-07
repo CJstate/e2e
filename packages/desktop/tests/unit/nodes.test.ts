@@ -264,6 +264,18 @@ describe('projectSnapshot', () => {
     expect(all(root).every((node) => node.states?.hidden === true)).toBe(true);
   });
 
+  it("reads an app's status items with no window: under the menubar role, each box where it is on the screen", () => {
+    const item = { ref_id: '@s:e1', role: 'menuitem', name: 'Focus', states: ['expanded'], bounds: { x: 1409, y: 3, width: 59, height: 24 } };
+    const screen = projectSnapshot({ snapshot_id: 's', tree: { role: 'application', children: [{ role: 'menubar', children: [item] }] } }, minter());
+    expect(screen.windowId).toBeUndefined();
+    expect(screen.viewport).toEqual({ width: 0, height: 0 });
+    expect(screen.root).toMatchObject({
+      role: 'application',
+      children: [{ role: 'menubar', children: [{ role: 'menuitem', name: 'Focus', states: { expanded: true }, rect: { x: 1409, y: 3, width: 59, height: 24 } }] }],
+    });
+    expect([...screen.bindings.values()].every((binding) => binding.windowId === undefined)).toBe(true);
+  });
+
   it("takes the window's title from its accessibility root, not the window list's app name", () => {
     const screen = projectSnapshot({ snapshot_id: 's', window: { id: 'w-1', title: 'SignInForm' }, tree: { role: 'window', name: 'Sign In', children: [] } }, minter());
     expect(screen.title).toBe('Sign In');

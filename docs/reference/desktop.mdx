@@ -178,6 +178,9 @@ export default {
 - `app.open()` quits the copy the engine launched before, then launches the
   app fresh. It leaves the app in the background unless the run is `--headed`
   or [`physicalInput`](#physicalinput) is on.
+- On macOS, an app with no Dock icon is open once its
+  [status items](#status-items) can be read, with no window. Available from `@e2e-dev/desktop` 0.1.2:
+  earlier releases fail when the app lists no window.
 - A copy you opened yourself is left alone, and the engine never reads or
   drives it. An app that runs one copy at a time hands the launch to a copy
   that is already running, so `app.open()` fails and names that copy: quit it
@@ -193,7 +196,7 @@ export default {
 | `INVALID_CONFIG` | At config load: an `app.url`; neither `app.bundleId` nor `app.appPath`; an `app.appPath` that ends in neither `.app` nor `.exe`; or `app.permissions`. |
 | `UNSUPPORTED_CAPABILITY` | The run includes this target on any OS but macOS and Windows. Fails before any test starts. |
 | `ENGINE_FAILURE` | When the worker starts: the app that starts e2e has no Accessibility permission, the native driver could not be loaded, or the `appPath` build is not one the engine can launch: a build for the other OS, a bundle whose bundle id is not `bundleId`, one whose executable is missing from a build cut short or lost its execute permission in a copy, or an `.exe` that is not a file or whose name is not `bundleId`. |
-| `ENGINE_FAILURE` | `app.open()`: no app has the target's `bundleId` or is at its `appPath`, the app quit right after it launched, it listed no window within 10 s, the screen is locked, or its window cannot be read through accessibility. |
+| `ENGINE_FAILURE` | `app.open()`: no app has the target's `bundleId` or is at its `appPath`, the app quit right after it launched, it listed no window within 10 s (on macOS, for an app with no Dock icon: no window and no status item), the screen is locked, or its window cannot be read through accessibility. |
 
 #### Environment
 
@@ -552,7 +555,8 @@ A read is one snapshot of the active window. Sheets and open context or
 pop-up menus are included, so `getByRole('menuitem', 'Copy')` finds a menu's
 items. Window chrome (Close, Minimize, Zoom) is left out.
 
-- Only an app with no open windows reads as empty. A window that can't be
+- Only an app with no open windows, and on macOS no
+  [status item](#status-items), reads as empty. A window that can't be
   read never reads as empty, so `not.toBeVisible()` can't pass on it.
 - Before `app.open()`, or after [`desktop.closeApp()`](#closeapp), a locator
   fails at once with `APP_NOT_OPEN`, so a negative assertion can't pass on an
@@ -563,11 +567,50 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   window holds more than 8,000 elements, locators keep retrying until their
   timeout instead of returning false negatives, and screenshots of that
   window are refused.
-- The app's menu bar isn't readable yet. Trigger a menu item with a key
-  shortcut (`press`).
+- The app's own menus (File, Edit) aren't readable yet. Trigger a menu item
+  with a key shortcut (`press`). Its [status items](#status-items) are read.
 - Browser windows, Electron apps, and web views aren't supported. Use
   [`@e2e-dev/web`](/reference/web) for web apps and
   [`@e2e-dev/electron`](/reference/electron) for Electron apps.
+
+### Status items
+
+Available from `@e2e-dev/desktop` 0.1.2.
+
+On macOS, every read of the screen includes the app's status items: what it
+puts at the right of the menu bar with `NSStatusItem`. They are the last child of the
+window's root, a `menubar` that holds one `menuitem` each. An app with no
+window reads as that `menubar` alone.
+
+```ts
+const focus = screen.getByRole('menuitem', 'Focus');
+await focus.tap();
+await expect(focus).toBeExpanded();
+await screen.getByRole('menuitem', 'Duration').tap();
+await screen.getByRole('menuitem', '50 minutes').tap();
+```
+
+- A status item is named by its title, else by its image's accessibility
+  description, else by its tooltip.
+- `tap` opens the item's menu, and on an open one closes it. An item with no
+  menu gets a press, which runs its action, such as showing a popover.
+- An open menu's items are read under the status item, and a popover's
+  controls too. A closed menu's items are not read. A submenu's items are
+  read once a tap on its parent item opens it.
+- Tapping a menu item picks it and closes the menu.
+- The app stays in the background: none of this needs `physicalInput`.
+- A status item, its menu, and its popover are in no window, whichever window
+  is active or minimized. `press`, typing key by key, `hover`, and
+  `doubleTap` go through a window, so they fail on those nodes. `fill` works,
+  since it sets the value through accessibility.
+- A screenshot is of a window: it shows no status item, and fails for an app
+  with no window.
+- An app with a Dock icon still has to open a window for `app.open()` to
+  pass.
+- A checkmark on a menu item isn't read as `checked` yet.
+- On Windows, an app's notification area icons aren't read.
+- macOS shows one menu at a time on the whole Mac. A menu another app opens,
+  such as a second desktop target's or one you open yourself, closes this one.
 
 ### Roles and names
 
