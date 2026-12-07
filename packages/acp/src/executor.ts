@@ -205,9 +205,14 @@ function hold(ctx: StepExecutorContext, agent: Agent, memoryKey: string): Held {
   return held;
 }
 
-/** The extension's tools and the step's own `agent.act` tools, which take a name they share, as the built-in agent's do. */
+/** The extension's tools and the step's own `agent.act` tools, which take a name they share, as the built-in agent's do: those of the step's platform. */
 function offeredBy(ctx: StepExecutorContext, extra: ExtraTools): ExtraTools {
-  return ctx.step.tools === undefined ? extra : { ...extra, ...ctx.step.tools };
+  const offered = ctx.step.tools === undefined ? extra : { ...extra, ...ctx.step.tools };
+  return Object.fromEntries(Object.entries(offered).filter(([, defined]) => appliesTo(defined, ctx)));
+}
+
+function appliesTo(defined: ExtraTools[string], ctx: StepExecutorContext): boolean {
+  return defined.annotations.platforms === undefined || defined.annotations.platforms.includes(ctx.target.platform);
 }
 
 /**
@@ -223,6 +228,7 @@ function lists(held: Held, offered: ExtraTools): boolean {
 /** Refuses an `agent.act` tool an MCP server cannot list, as core refuses other invalid `agent.act` tools. */
 function checkStepTools(ctx: StepExecutorContext): void {
   for (const [name, defined] of Object.entries(ctx.step.tools ?? {})) {
+    if (!appliesTo(defined, ctx)) continue;
     const unlisted = unlistable((defined.tool as { inputSchema?: unknown }).inputSchema);
     if (unlisted !== undefined) {
       throw new TestError('INVALID_ARGUMENT', `agent.act options.tools.${name} has no schema an ACP agent can list (${unlisted}): give it a z.object() inputSchema`);

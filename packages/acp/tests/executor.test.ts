@@ -641,6 +641,19 @@ describe('acp', () => {
     expect(log().filter((entry) => 'session' in entry)).toHaveLength(1);
   });
 
+  it("ignores an agent.act tool scoped to another platform: no schema check, and no fresh session", async () => {
+    const elsewhere = (description: string) => defineTool({ description, inputSchema: z.string(), execute: async () => 'swiped' }, { mutates: true, platforms: ['ios'] });
+    const { executor, log } = scripted([[pass], [pass]]);
+    const first = context();
+    cleanups.push(first.end);
+    const later = () => context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } }).ctx;
+    await expect(executor.runStep(withTools(first.ctx, { swipe: elsewhere('first') }))).resolves.toMatchObject({ status: 'passed' });
+    await expect(executor.runStep(withTools(later(), { swipe: elsewhere('second') }))).resolves.toMatchObject({ status: 'passed' });
+    const sessions = log().filter((entry) => 'session' in entry).map((entry) => (entry['session'] as { tools: string[] }).tools);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).not.toContain('swipe');
+  });
+
   it('refuses an extension tool whose schema is not an object', async () => {
     const scalar = defineTool({ description: 'Looks up', inputSchema: z.string(), execute: async () => 'found' }, { mutates: false });
     const { executor } = scripted([[pass]]);
