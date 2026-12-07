@@ -33,6 +33,8 @@ test.describe('web content in Chrome', () => {
     await screen.getByRole('spinbutton', 'Price').fill('1.23');
     await screen.getByRole('slider', 'Volume').fill('11');
     await expect(screen.getByRole('slider', 'Volume')).toHaveValue('11');
+    // A step of 0.1 reaches 0.3 as the 32-bit float 0.30000001192092896.
+    await screen.getByRole('slider', 'Balance').fill('0.3');
   });
 
   test('finds an HTML id the browser toolbar also uses', async ({ app, screen }) => {

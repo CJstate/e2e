@@ -260,6 +260,9 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
                 Ok(Value::Number(number)) => Some(number),
                 _ => None,
             };
+            // Chromium keeps a range input's value as a 32-bit float: a step of 0.1 reaches `0.3` as 0.30000001192092896,
+            // further from the 64-bit 0.3 than the rounding a sum of steps is allowed.
+            let target = if entry.web_content { f64::from(target as f32) } else { target };
             // The number read above, not a second read, which a stall would turn into no number and a fill that stops
             // short without a step.
             let mut shown = Some(first);
