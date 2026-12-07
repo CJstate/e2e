@@ -20,8 +20,8 @@ of skipping it quietly.
 **Important:** first put each new docs fact where
 [authoring-docs](../authoring-docs/SKILL.md#important-where-a-fact-goes)
 says (edge cases and fix details go to `docs/reference/`, not a guide), then
-run its shortening pass on every guide section the change touches (`docs/**/*.mdx` outside
-`docs/reference/`), even for a one-paragraph edit. A reference page the
+run its shortening pass on every guide section that grew (`docs/**/*.mdx`
+outside `docs/reference/`). A reference page the
 change touches follows
 [authoring-docs, Reference pages](../authoring-docs/references/reference-pages.md)
 instead: `## Reference` first, minimal summary tables, every fact kept. The

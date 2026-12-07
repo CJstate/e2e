@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * One JSON snapshot of what stands between a PR and human review: conflicts,
- * failing and pending checks, unresolved review threads, comments nobody
- * acknowledged, and standing change requests.
+ * failing and pending checks, unresolved review threads, unanswered comments,
+ * and standing change requests.
  *
  * Agent replies start with the babysit skill's attribution line and come from
  * the `gh` user; that marks the agent's own comments and the threads it
- * escalated to the human, which are listed but do not block. A comment is
- * acknowledged by a 👍 from the `gh` user, whenever it was posted. Review
- * summaries since the push are listed; a reviewer whose latest verdict is
+ * escalated to the human, which are listed but do not block. A human's comment
+ * blocks until the agent replies after it; a bot's comment since the push is
+ * listed but never blocks. Review summaries since the push are listed; a reviewer whose latest verdict is
  * changes-requested blocks until they approve, re-review, or are dismissed.
  *
  * Usage: `node .dev/skills/babysit/scripts/pr-status.ts [pr] [--watch] [--interval <s>] [--timeout <s>]`
@@ -73,7 +73,7 @@ interface ThreadPage {
 }
 
 /** GitHub nulls the author of a comment or review whose account was deleted. */
-type Author = { login: string } | null;
+type Author = { login: string; type?: string } | null;
 
 interface IssueComment {
   id: number;
@@ -81,7 +81,6 @@ interface IssueComment {
   created_at: string;
   html_url: string;
   body: string;
-  acknowledged?: boolean;
 }
 
 interface Review {
@@ -208,21 +207,34 @@ export function summarize({
       };
     });
   const open = unresolved.filter((thread) => !thread.escalated);
-  const unacknowledged = comments
-    .filter((comment) => comment.acknowledged !== true && !byAgent(comment.user?.login, comment.body))
+  const isBot = (user: Author) => user?.type === 'Bot' || (user?.login.endsWith('[bot]') ?? false);
+  const lastReply = comments
+    .filter((comment) => byAgent(comment.user?.login, comment.body))
+    .map((comment) => comment.created_at)
+    .toSorted()
+    .at(-1);
+  const newComments = comments
+    .filter((comment) => !byAgent(comment.user?.login, comment.body))
+    .filter((comment) =>
+      isBot(comment.user)
+        ? headPushedAt === null || comment.created_at > headPushedAt
+        : lastReply === undefined || comment.created_at > lastReply,
+    )
     .map((comment) => ({
       id: comment.id,
       author: comment.user?.login ?? null,
+      bot: isBot(comment.user),
       url: comment.html_url,
       body: comment.body.slice(0, 600),
     }));
+  const unanswered = newComments.filter((comment) => !comment.bot);
   const blockers: string[] = [];
   if (pr.mergeable === 'CONFLICTING') blockers.push('conflict');
   if (pr.isDraft) blockers.push('draft');
   if (pr.labels.some(({ name }) => name === DECISION_LABEL)) blockers.push('maintainer-decision');
   if (failing.length > 0) blockers.push(`failing:${failing.map((check) => check.name).join(',')}`);
   if (open.length > 0) blockers.push(`threads:${open.length}`);
-  if (unacknowledged.length > 0) blockers.push(`comments:${unacknowledged.length}`);
+  if (unanswered.length > 0) blockers.push(`comments:${unanswered.length}`);
   const submitted = reviews.filter(
     (review): review is Review & { submitted_at: string } => review.submitted_at !== null,
   );
@@ -258,16 +270,12 @@ export function summarize({
     checks: { failing, pending },
     threads: open,
     escalated: unresolved.filter((thread) => thread.escalated),
-    comments: unacknowledged,
+    comments: newComments,
     reviews: newReviews,
     changesRequested,
   };
 }
 
-/** True when `viewer` reacted 👍 among a comment's reactions; any other reaction or reactor does not count. */
-export function acknowledges(reactions: { content: string; user: Author }[], viewer: string): boolean {
-  return reactions.some((reaction) => reaction.content === '+1' && reaction.user?.login === viewer);
-}
 
 /**
  * Blockers that wait for pending checks and review bots before triggering
@@ -357,30 +365,11 @@ function fetchStatus(selector: string | null) {
     after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (after !== null);
   const viewer = (JSON.parse(gh(['api', 'user'])) as { login: string }).login;
-  const acknowledgedBy = (id: number) =>
-    acknowledges(
-      (
-        JSON.parse(
-          gh([
-            'api',
-            '--paginate',
-            '--slurp',
-            `repos/${owner}/${repo}/issues/comments/${id}/reactions?content=%2B1&per_page=100`,
-          ]),
-        ) as { content: string; user: Author }[][]
-      ).flat(),
-      viewer,
-    );
   const comments = (
     JSON.parse(
       gh(['api', '--paginate', '--slurp', `repos/${owner}/${repo}/issues/${pr.number}/comments?per_page=100`]),
-    ) as (IssueComment & { reactions?: Record<string, number> })[][]
-  )
-    .flat()
-    .map((comment) => ({
-      ...comment,
-      acknowledged: (comment.reactions?.['+1'] ?? 0) > 0 && acknowledgedBy(comment.id),
-    }));
+    ) as IssueComment[][]
+  ).flat();
   const reviews = (
     JSON.parse(
       gh(['api', '--paginate', '--slurp', `repos/${owner}/${repo}/pulls/${pr.number}/reviews?per_page=100`]),

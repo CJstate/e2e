@@ -24,11 +24,10 @@ No argument means the current branch's PR. The JSON has `verdict`
 `resolvedThreads`, failing and pending
 `checks`, unresolved `threads` that still need you (with the ids to reply
 and resolve), `escalated` threads you already handed to the human,
-`comments` nobody acknowledged yet, minus your own, review summaries since
-the push (`reviews`), and `changesRequested`: reviewers whose latest verdict
-is a change request. Each comment blocks until you acknowledge it with a 👍
-from the `gh` user, status reports included, whenever it was posted:
-`gh api --method POST repos/{owner}/{repo}/issues/comments/<id>/reactions -f content=+1`.
+new `comments` (`bot: true` for bots), review summaries since the push
+(`reviews`), and `changesRequested`: reviewers whose latest verdict is a
+change request. A human's comment blocks until you post an attributed reply
+after it; a bot's comment since the push is listed but never blocks.
 A change request blocks until its author approves or re-reviews, or a human
 dismisses it. Triage what it asks for first: fix clear in-scope blockers,
 reply, and re-request the review (`gh pr edit <pr> --add-reviewer <login>`),
@@ -81,11 +80,11 @@ your own sleep loop.
       - `check` failing on `fallow`, `docs:check-errors`, or
         `check:peer-ranges` names the exact file; fix the cause, never
         silence the rule.
-   4. **Comments** in `comments`: status reports (the `e2e-github`
-      summaries, docs deploys) just get the 👍 once you have read them;
-      reviews get triaged like threads, one reply covering them, then the 👍.
-   5. **Review summaries** in `reviews`: GitHub has no reaction to
-      acknowledge them, so they never block. Read every one anyway; a finding
+   4. **Comments** in `comments`: read every one. Status reports (the
+      `e2e-github` summaries, docs deploys) need nothing. A finding gets
+      triaged like a thread; one attributed PR comment answers all of them.
+   5. **Review summaries** in `reviews`: they never block. Read every one
+      anyway; a finding
       in a summary body with no thread of its own gets triaged like a thread,
       answered in one attributed PR comment.
    6. **Maintainer decision** (`maintainer-decision`): the PR carries

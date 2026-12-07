@@ -59,13 +59,14 @@ Examples of facts that landed in the wrong place and were moved:
 - "Learn from the Electron engine", a table of what the contract assumed
   while the engine was built, was history no reader acts on. #2555 cut it.
 
-## IMPORTANT: shorten every page
+## Shortening pass
 
-**Run this pass on every guide section you write or edit, before you
-commit.** A first draft is always too long, and an edit that adds one
-paragraph often repeats a fact the page already has.
+**Run this pass when a guide section grows**: a new section, or an edit
+that adds a paragraph or more. A first draft is always too long, and an
+added paragraph often repeats a fact the page already has. A fix that only
+corrects or deletes text needs no pass.
 
-In a fix or feature PR, the pass covers the sections the change touches.
+In a fix or feature PR, the pass covers the sections that grew.
 Don't restructure the rest of the page. A whole-page cleanup is its own PR,
 one page per PR ([Rewriting a legacy page](#rewriting-a-legacy-page)).
 
@@ -317,7 +318,7 @@ before you edit a translated page.
 - [ ] Every new fact is in the right place
       ([Where a fact goes](#important-where-a-fact-goes)): a fix added no
       sentence to a guide, and edge cases went to `docs/reference/`.
-- [ ] The shortening pass ran on every guide section touched, measured
+- [ ] The shortening pass ran on every guide section that grew, measured
       before and after; on a reference page, duplicates merged and no fact
       cut.
 - [ ] Every new or merged sentence was checked against `src/`.

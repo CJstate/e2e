@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acknowledges, countPostOpenPushes, headPushTimes, summarize } from './pr-status.ts';
+import { countPostOpenPushes, headPushTimes, summarize } from './pr-status.ts';
 
 const reply = (text: string) => `_[model] responding on behalf of Owner_\n\n${text}`;
 
@@ -45,8 +45,8 @@ function thread(isResolved: boolean, author = 'review-bot[bot]', replyBody?: str
 }
 
 /** An issue comment by `login` at `createdAt`. */
-function comment(login: string, createdAt: string, body = 'review', acknowledged = false) {
-  return { id: 1, user: { login }, created_at: createdAt, html_url: 'u', body, acknowledged };
+function comment(login: string, createdAt: string, body = 'review') {
+  return { id: 1, user: { login }, created_at: createdAt, html_url: 'u', body };
 }
 
 test('green checks, no threads, and a mergeable PR are READY', () => {
@@ -80,7 +80,7 @@ test('threads or comments alone wait while checks or review bots are pending', (
     now: later,
     pr: pendingReview,
     threads: [],
-    comments: [comment('review-bot[bot]', '2026-09-28T10:05:00Z')],
+    comments: [comment('alice', '2026-09-28T10:05:00Z')],
     viewer: 'owner',
   });
   assert.equal(withComment.verdict, 'WAITING');
@@ -168,24 +168,28 @@ test('headPushTimes skips the head the PR opened with, even when its suite start
   );
 });
 
-test("unacknowledged comments block whenever they were posted, except the agent's own", () => {
+test("a human's comment blocks until the agent replies after it; bot comments never block", () => {
   const status = summarize({
     now: later,
     pr: pr(),
     threads: [],
     comments: [
+      comment('alice', '2026-09-28T09:20:00Z', 'answered'),
       comment('review-bot[bot]', '2026-09-28T09:30:00Z', 'before the push'),
-      comment('review-bot[bot]', '2026-09-28T10:05:00Z'),
-      comment('owner', '2026-09-28T10:06:00Z', reply('fixed')),
-      comment('owner', '2026-09-28T10:07:00Z', 'human note', true),
+      comment('owner', '2026-09-28T09:40:00Z', reply('fixed')),
+      comment('review-bot[bot]', '2026-09-28T10:05:00Z', 'bot report'),
+      comment('bob', '2026-09-28T10:07:00Z', 'human note'),
     ],
     viewer: 'owner',
   });
   assert.deepEqual(
-    status.comments.map((entry) => entry.body),
-    ['before the push', 'review'],
+    status.comments.map((entry) => [entry.body, entry.bot]),
+    [
+      ['bot report', true],
+      ['human note', false],
+    ],
   );
-  assert.deepEqual(status.blockers, ['comments:2']);
+  assert.deepEqual(status.blockers, ['comments:1']);
 });
 
 test('a merged PR is CLOSED', () => {
@@ -308,13 +312,6 @@ test("review summaries since the push are listed, and a reviewer's standing chan
     status.reviews.map((entry) => entry.author),
     ['carol'],
   );
-});
-
-test("only the viewer's own 👍 acknowledges a comment", () => {
-  const reaction = (content: string, login: string | null) => ({ content, user: login === null ? null : { login } });
-  assert.equal(acknowledges([reaction('+1', 'owner')], 'owner'), true);
-  assert.equal(acknowledges([reaction('heart', 'owner'), reaction('eyes', 'owner')], 'owner'), false);
-  assert.equal(acknowledges([reaction('+1', 'someone'), reaction('+1', null)], 'owner'), false);
 });
 
 test('a comment or review by a deleted account still counts', () => {
