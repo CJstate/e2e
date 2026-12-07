@@ -59,7 +59,7 @@ const FRESH_STATE: [&str; 2] = ["-ApplePersistenceIgnoreState", "YES"];
 
 /// Whether a bundle is a Chromium app: it ships Chromium's renderer helper, beside its framework in
 /// `Contents/Frameworks` (an Electron app) or inside the framework's `Helpers` (a Chromium browser).
-fn chromium_app(bundle: &Path) -> bool {
+pub(crate) fn chromium_app(bundle: &Path) -> bool {
     let renderer = |folder: &Path| {
         std::fs::read_dir(folder)
             .map(|entries| entries.flatten().any(|entry| entry.file_name().to_string_lossy().ends_with(" Helper (Renderer).app")))

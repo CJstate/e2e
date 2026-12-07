@@ -144,8 +144,11 @@ struct Walk {
     /// The app did not answer which element holds its focus in time: no node reads as focused, and the read is
     /// incomplete, never filled in from each element's own `AXFocused` (a table's cells report the table's focus).
     focus_unknown: bool,
-    /// Until when a page with nothing in it is one Chromium is still building (`renderer`), a hole in the read.
+    /// Until when a page with nothing in it, or a window with no page in it, is one Chromium is still building
+    /// (`renderer`), a hole in the read.
     building_until: Option<Instant>,
+    /// How many web pages the read met.
+    pages: usize,
     /// The window's own title-bar buttons, as it names them (`AXCloseButton`, ...); `None` when it names none.
     chrome: Option<Vec<Element>>,
     /// The band of the screen, top to bottom, the window's title-bar buttons sit in; `None` when it names none.
@@ -755,6 +758,9 @@ impl Walk {
         // those do not count toward `max_depth`, so a dense web app reads as deep as the controls in it.
         let child_level = if at.web && wrapper(&node) { level } else { level + 1 };
         let child_at = At { depth: at.depth + 1, web: at.web || role == "webarea" };
+        if role == "webarea" {
+            self.pages += 1;
+        }
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
         } else if child_level > self.max_depth || child_at.depth > MAX_TREE_DEPTH {
@@ -803,7 +809,7 @@ impl Walk {
             }
             // Chromium builds a page's tree a moment after it was switched on: a page with nothing in it yet is not one
             // with nothing on it.
-            if role == "webarea" && node.children.is_empty() && self.building_until.is_some_and(|until| Instant::now() < until) {
+            if role == "webarea" && node.children.is_empty() && building(self.building_until, Instant::now()) {
                 self.lose();
                 node.subtree_truncated = true;
             }
@@ -866,21 +872,31 @@ pub(crate) fn content_name(texts: &[String]) -> Option<String> {
     label(Some(texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")))
 }
 
+/// Whether Chromium may still be building a page's tree at `now`, from `renderer::Prepared::building_until`.
+fn building(building_until: Option<Instant>, now: Instant) -> bool {
+    building_until.is_some_and(|until| now < until)
+}
+
+/// What a read does about the pages of a Chromium app (`renderer`): the instant it waits for before it reads, and whether
+/// the pages are missing from the read, and missing because they read whole only past the read's deadline.
+fn pages_wait(readiness: Readiness, deadline: Instant) -> (Option<Instant>, bool, bool) {
+    match readiness {
+        Readiness::Ready => (None, false, false),
+        Readiness::Settling { until } if until <= deadline => (Some(until), false, false),
+        Readiness::Settling { .. } => (None, true, true),
+        Readiness::Unreadable => (None, true, false),
+    }
+}
+
 /// Reads one window of a process.
 pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
     let window = windows::find(request.pid, request.window)?;
     // The pages of a Chromium app read only once switched on, and in part for a moment after.
     let web = renderer::prepare(request.pid);
-    let (pages_missing, pages_late) = match web.readiness {
-        Readiness::Ready => (false, false),
-        Readiness::Settling { until } if until <= request.deadline => {
-            std::thread::sleep(until.saturating_duration_since(Instant::now()));
-            (false, false)
-        }
-        // The pages will read whole once Chromium built them, past this read's deadline.
-        Readiness::Settling { .. } => (true, true),
-        Readiness::Unreadable => (true, false),
-    };
+    let (settled, pages_missing, pages_late) = pages_wait(web.readiness, request.deadline);
+    if let Some(settled) = settled {
+        std::thread::sleep(settled.saturating_duration_since(Instant::now()));
+    }
     let app = Element::application(request.pid);
     let (focused, focus_unknown) = match app.attribute("AXFocusedUIElement") {
         Ok(Value::Element(focused)) => (Some(focused), false),
@@ -900,6 +916,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         focused,
         focus_unknown,
         building_until: web.building_until,
+        pages: 0,
         title_bar: chrome.as_deref().and_then(title_bar_band),
         chrome,
         drawn: None,
@@ -925,6 +942,10 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
     let tree = walk
         .node(&window, 1, At { depth: 1, web: false }, true, window_bounds)
         .ok_or_else(|| Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} could not be read", request.window)));
+    // A busy renderer publishes its page a moment late, and until then the window holds no page at all.
+    if walk.pages == 0 && building(walk.building_until, Instant::now()) {
+        walk.lose();
+    }
     // Accessibility permission taken away during the walk answers every read with an error the walk takes for an
     // element's own answer, and leaves it out: the tree would read as complete, and empty where it was not read.
     if !ax::trusted() {
@@ -947,9 +968,11 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RawNode, content_name, expanded, inner_clip, level_of, missed, native_id, outside, selected, shown_value, wrapper};
+    use super::{RawNode, building, content_name, expanded, inner_clip, level_of, missed, native_id, outside, pages_wait, selected, shown_value, wrapper};
     use crate::ax;
+    use crate::renderer::Readiness;
     use crate::windows::Rect;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn names_a_row_from_the_text_inside_it() {
@@ -1083,5 +1106,25 @@ mod tests {
     fn never_reads_a_zero_size_node_as_outside() {
         // An open context menu on macOS 27: its `AXMenu` is 0x0 at the screen's corner, its items are in the window.
         assert!(!outside(Rect { x: 0.0, y: 1080.0, width: 0.0, height: 0.0 }, WINDOW));
+    }
+
+    #[test]
+    fn waits_for_a_chromium_page_within_the_deadline_and_reads_it_as_missing_past_it() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(5);
+        assert_eq!(pages_wait(Readiness::Ready, deadline), (None, false, false));
+        let soon = now + Duration::from_secs(2);
+        assert_eq!(pages_wait(Readiness::Settling { until: soon }, deadline), (Some(soon), false, false));
+        assert_eq!(pages_wait(Readiness::Settling { until: deadline + Duration::from_secs(1) }, deadline), (None, true, true));
+        assert_eq!(pages_wait(Readiness::Unreadable, deadline), (None, true, false));
+    }
+
+    #[test]
+    fn takes_a_chromium_page_as_still_building_only_until_the_renderer_says() {
+        let now = Instant::now();
+        assert!(building(Some(now + Duration::from_secs(1)), now));
+        assert!(!building(Some(now), now));
+        // A native app.
+        assert!(!building(None, now));
     }
 }
