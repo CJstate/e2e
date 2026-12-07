@@ -16,6 +16,7 @@ import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import { defineTool, getToolContext } from '@e2e-dev/core/lib/agent/tool';
 import { z } from 'zod';
 import { fakeExecutorContext } from '../helpers/fake-executor-context.ts';
+import { derivedReason } from '@e2e-dev/core/lib/agent/derived';
 import { stubEngine } from '../helpers/fake-engine.ts';
 
 function node(id: string, extra: Partial<SemanticNode> = {}): SemanticNode {
@@ -145,6 +146,16 @@ it('shows the system lines a repeated scroll ran into in its result, even when a
   expect(scrolls).toBe(2);
   expect(JSON.stringify(result)).toContain('the page stopped scrolling');
   expect(JSON.stringify(result)).toContain('- alert dialog \\"Loaded more\\" opened; accepting it');
+});
+
+it('counts a value a system line showed as this run\'s data, so the replay cache never types it again', async () => {
+  const route = appLog();
+  const feed = feedOver(blank, { route });
+  await feed.observe();
+  expect(derivedReason('TK-4972', 'type the ticket number', undefined, feed.evidence())).toBeUndefined();
+  route.push({ source: 'system', level: 'info', text: 'alert dialog "Your ticket is TK-4972" opened; accepting it' });
+  await feed.observe();
+  expect(derivedReason('TK-4972', 'type the ticket number', undefined, feed.evidence())).toBe('minted-token');
 });
 
 describe('prepareObservation', () => {

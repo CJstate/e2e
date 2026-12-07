@@ -58,7 +58,8 @@ import type { JsonValue } from '../types.ts';
 /** What the step showed the model, which a typed value may have been read off. */
 export interface StepEvidence {
   /**
-   * What the screens displayed, one string per node
+   * What the screens displayed, one string per node, and each `system` log
+   * line the step handed out, such as a dialog's message
    * (`ObservationFeed.shownText`): the fields that echo a typed value are
    * already left out of it.
    */

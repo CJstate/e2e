@@ -95,7 +95,7 @@ export class ObservationFeed {
   /** A cache probe may supply the executor's first look, once, before any action. */
   private opening: AgentObservation | undefined;
   private semanticHistory = true;
-  /** What the step's screens have shown, one string per node, oldest first; see MAX_SHOWN_TEXTS. */
+  /** What the step's screens have shown, one string per node, and the `system` lines it handed out, oldest first; see MAX_SHOWN_TEXTS. */
   private readonly shown = new Set<string>();
   /** What the step's tools returned; see MAX_TOOL_OUTPUT_TEXTS. */
   private readonly toolTexts = new Set<string>();
@@ -260,13 +260,17 @@ export class ObservationFeed {
 
   /**
    * The `system` lines the engine logged since the step's previous look,
-   * redacted before they are clipped; undefined when there were none.
+   * redacted before they are clipped; undefined when there were none. Each
+   * line joins what the step showed, since a value the model types may have
+   * come from a dialog's message.
    */
   private systemLog(): readonly string[] | undefined {
     const { lines, skipped, cursor } = this.runtime.engine.session.appLog.systemLines(this.systemCursor);
     this.systemCursor = cursor;
     if (lines.length === 0) return undefined;
     const shown = lines.map((line) => bound(this.runtime.redact(line.replace(/\s+/g, ' ').trim()), MAX_EVENT_DETAIL_CHARS));
+    for (const line of shown) this.shown.add(line);
+    this.trimShown();
     return skipped === 0 ? shown : [`${String(skipped)} earlier line${skipped === 1 ? '' : 's'} not shown`, ...shown];
   }
 
@@ -490,6 +494,11 @@ export class ObservationFeed {
         if (text !== undefined && text !== '') this.shown.add(text);
       }
     }
+    this.trimShown();
+  }
+
+  /** Drops the oldest of what the step showed past `MAX_SHOWN_TEXTS`. */
+  private trimShown(): void {
     for (const oldest of this.shown) {
       if (this.shown.size <= MAX_SHOWN_TEXTS) break;
       this.shown.delete(oldest);
