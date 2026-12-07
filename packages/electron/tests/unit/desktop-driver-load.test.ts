@@ -2,6 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The modules the mocked `require` answers, by specifier; any other throws as a missing module does. */
 const modules = vi.hoisted(() => new Map<string, unknown>());
+/** The files the mocked `node:fs` holds, by path: a checkout's desktop package and its build. */
+const files = vi.hoisted(() => new Map<string, string>());
+/** Where the mocked `require.resolve` finds each specifier; any other throws. */
+const resolved = vi.hoisted(() => new Map<string, string>());
+
+vi.mock('node:fs', () => ({
+  existsSync: (file: string) => files.has(file),
+  readFileSync: (file: string) => {
+    const text = files.get(file);
+    if (text === undefined) throw new Error(`ENOENT: ${file}`);
+    return text;
+  },
+  realpathSync: (file: string) => file,
+}));
 
 vi.mock('node:module', () => ({
   createRequire: () =>
@@ -12,7 +26,9 @@ vi.mock('node:module', () => ({
       },
       {
         resolve: (specifier: string) => {
-          throw new Error(`Cannot find module '${specifier}'`);
+          const file = resolved.get(specifier);
+          if (file === undefined) throw new Error(`Cannot find module '${specifier}'`);
+          return file;
         },
       },
     ),
@@ -20,6 +36,17 @@ vi.mock('node:module', () => ({
 
 const PACKAGE = '@e2e-dev/desktop-darwin-arm64';
 const resolves = () => Promise.resolve({ ok: true, data: [] });
+/** A checkout: the platform package inside the desktop package, which `build:native` writes the addon beside. */
+const DESKTOP = '/repo/packages/desktop';
+const CHECKOUT_BUILD = `${DESKTOP}/desktop.darwin-arm64.node`;
+
+/** Lays out a checkout whose desktop package holds a build of the addon. */
+function checkout(): void {
+  resolved.set(`${PACKAGE}/package.json`, `${DESKTOP}/npm/darwin-arm64/package.json`);
+  files.set(`${DESKTOP}/package.json`, JSON.stringify({ name: '@e2e-dev/desktop' }));
+  files.set(CHECKOUT_BUILD, '');
+}
+
 const complete = { status: () => ({ accessibility: true }), inputId: () => 1, cancelInput: () => undefined, menuBar: resolves, menuLevel: resolves, menuClick: resolves, press: resolves };
 
 /** `desktopDriver` from a fresh copy of the module, so no earlier test's driver is cached. */
@@ -41,6 +68,8 @@ describe('desktopDriver', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     Object.defineProperty(process, 'arch', { value: 'arm64' });
     modules.clear();
+    files.clear();
+    resolved.clear();
   });
 
   afterEach(() => {
@@ -49,6 +78,22 @@ describe('desktopDriver', () => {
   });
 
   it('loads an addon that has every call', async () => {
+    modules.set(PACKAGE, complete);
+    expect(await load()).toBe(complete);
+  });
+
+  it('takes a checkout build that has every call before the platform package', async () => {
+    checkout();
+    const build = { ...complete };
+    modules.set(CHECKOUT_BUILD, build);
+    modules.set(PACKAGE, complete);
+    expect(await load()).toBe(build);
+  });
+
+  it('passes over a checkout build made before a call was added, for the platform package', async () => {
+    checkout();
+    const { menuLevel: _level, ...stale } = complete;
+    modules.set(CHECKOUT_BUILD, stale);
     modules.set(PACKAGE, complete);
     expect(await load()).toBe(complete);
   });
