@@ -94,6 +94,8 @@ export async function windowReadable(operation: OperationContext, launched: Laun
       if (cause.cause === STATUS_ITEMS_UNREAD) itemsUnread = true;
       else if (stale) sawWindow = true;
     }
+    // A read that finished says anew whether the status items went unread.
+    if (current !== undefined) itemsUnread = false;
     // A screen with no window is the app's status items alone: all there is to wait for in an app with no Dock icon.
     if (screen !== undefined && screen.windowId === undefined) {
       // A read of them cut short may have left out every one: no screen to open on yet.

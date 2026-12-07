@@ -226,6 +226,12 @@ describe('windowReadable', () => {
     expect(starts).toHaveLength(2);
   });
 
+  it('says the app showed no status item once a whole read finds none, after one that went unanswered', async () => {
+    const unread = new EngineError('NODE_STALE', 'status items: the app did not answer in time', { retryable: true, cause: STATUS_ITEMS_UNREAD });
+    const { app } = fakeApp([{ durationMs: 130, answer: unread }, { durationMs: 130, answer: listedNone() }], { inDock: false });
+    expect(await waitFor(app)).toMatchObject({ code: 'ENGINE_FAILURE', message: 'SpikeForm launched, but showed no window and no status item in the menu bar within 10 s' });
+  });
+
   it('still says a background app opened no window when its reads list none', async () => {
     const { app } = fakeApp([{ durationMs: 130, answer: listedNone() }]);
     const outcome = await waitFor(app);
