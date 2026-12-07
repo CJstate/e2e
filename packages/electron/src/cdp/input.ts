@@ -220,6 +220,16 @@ export class Keyboard {
     else this.shared.modifiers.delete(modifier);
   }
 
+  /**
+   * Forgets a shared hold on a key pressed and released outside this
+   * keyboard (a native press through the OS), sending nothing: the key went
+   * up there, as `press` releases it here.
+   */
+  forget(key: string): void {
+    const code = KEY_LAYOUT.get(platformKey(key))?.code;
+    if (code !== undefined) this.release(code, false);
+  }
+
   /** Presses a key down and releases it on this page, releasing a shared hold on that key once the press answers. */
   async press(key: string): Promise<void> {
     await this.down(key, { local: true });

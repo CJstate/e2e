@@ -451,6 +451,16 @@ describe('held input shared across windows', () => {
     expect(one.keyboard.holds('Shift')).toBe(false);
   });
 
+  it('forgets a held key that a native press released, sending nothing', async () => {
+    const { target, events } = recorder();
+    const keyboard = new Keyboard(target, new HeldInput());
+    await keyboard.down('a');
+    keyboard.forget('a');
+    expect(events).toHaveLength(1);
+    await keyboard.down('a');
+    expect(events[1]).toMatchObject({ type: 'keyDown', key: 'a', autoRepeat: false });
+  });
+
   it('releases a button held in one window when another window clicks with it, as one mouse does', async () => {
     const first = recorder();
     const one = new PageTarget('1', first.target.session, 'file:///1.html');

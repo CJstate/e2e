@@ -14,7 +14,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ConfigurationError, Deadline, EngineError, pollCondition, raceAbort, sleep, TestError, validateComputedStyleProperties, withTimeout } from '@e2e-dev/core/engine';
+import { ConfigurationError, Deadline, EngineError, parseKey, pollCondition, raceAbort, sleep, TestError, validateComputedStyleProperties, withTimeout } from '@e2e-dev/core/engine';
 import type {
   ComputedStyleProperty,
   ComputedStyleValues,
@@ -450,6 +450,9 @@ export class ElectronSurface {
       if (windowId === undefined) throw notActionable('a native key goes to an OS window, and the active window is a view inside one: activate the window that holds it');
       const pid = this.app.pid();
       await driverCall(driver, budget, true, (call) => driver.press({ pid, windowId, combo, physical: false, ...call }));
+      // The key went down and up through the OS: a hold of it by `keyboard.down` ended, as a page press ends it.
+      const pressed = parseKey(key)?.key;
+      if (pressed !== undefined) window.page.keyboard.forget(pressed.kind === 'named' ? pressed.name : pressed.char);
     });
   }
 
