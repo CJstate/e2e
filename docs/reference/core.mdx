@@ -187,8 +187,9 @@ with `CANCELLED`, and so does every operation after `close`.
 #### `saveState`
 
 Captures the session's persisted state in memory (cookies and storage in
-browsers, or app data and keychain on local mobile simulators, emulators, and
-`DeviceProvider`s implementing `state`). An engine with no state to capture,
+browsers, app data on local iOS simulators and Android emulators/devices,
+the keychain on iOS simulators, or custom state from `DeviceProvider`s
+implementing `state`). An engine with no state to capture,
 such as `desktop()` or `mobile()` with a `DeviceProvider` that does not
 implement `state`, throws `UNSUPPORTED_CAPABILITY`.
 
