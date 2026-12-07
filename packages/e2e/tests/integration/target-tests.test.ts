@@ -662,12 +662,15 @@ test.describe('flow', { serial: true }, () => {
     expect(rerun.results.filter((result) => result.target.name === 'api' && result.selected !== false).map((result) => result.status)).toEqual([]);
   });
 
-  it('reruns no passed serial member for a failed sibling its platforms now keep off the target', async () => {
-    const flow = (platforms: string): string =>
-      `import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test.describe('inner'${platforms}, () => {\n    test('step b', async () => { throw new Error('not yet'); });\n  });\n});\n`;
+  it.each([
+    ['its platforms now keep off the target', ", { platforms: ['ios'] }"],
+    ['now skipped', ', { skip: true }'],
+  ])('reruns no passed serial member for a failed sibling %s', async (_, options) => {
+    const flow = (inner: string): string =>
+      `import { test } from 'e2e';\ntest.describe('flow', { serial: true }, () => {\n  test('step a', async () => {});\n  test.describe('inner'${inner}, () => {\n    test('step b', async () => { throw new Error('not yet'); });\n  });\n});\n`;
     const created = project({ 'tests/flow.e2e.ts': flow(''), 'e2e.config.ts': configSource([fakeTarget('g', ', grep: /step a/')]) });
     expect((await runIt(created)).results.map((result) => [result.test.title, result.status])).toEqual([['step a', 'passed'], ['step b', 'failed']]);
-    writeFileSync(path.join(created.dir, 'tests/flow.e2e.ts'), flow(", { platforms: ['ios'] }"));
+    writeFileSync(path.join(created.dir, 'tests/flow.e2e.ts'), flow(options));
     const listed = cli(created.dir, ['list', '--last-failed']);
     expect(listed.status).toBe(2);
     expect(listed.stderr).toContain('NO_TESTS');

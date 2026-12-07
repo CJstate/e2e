@@ -131,8 +131,9 @@ export function runsOnPairs(
  * `lastFailed` widened by the members that bring a failed serial sibling onto
  * its target: a member the target's `grep` keeps off runs only beside one the
  * target takes, so rerunning it reruns those members of its group. A sibling
- * whose `platforms` or `targets` now keep it off the target never runs there,
- * so `isSibling` must refuse it, or its stale failure reruns passed members.
+ * that is now skipped, or whose `platforms` or `targets` now keep it off the
+ * target, does not run there, so `isSibling` must refuse it, or its stale
+ * failure reruns passed members.
  */
 export function withSerialBringers(
   lastFailed: ReadonlySet<string>,

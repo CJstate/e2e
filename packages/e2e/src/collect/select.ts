@@ -366,7 +366,7 @@ export function select(
             withSetupConsumers(filters.lastFailed, collection.tests, targets, optionsByTest, sessionProducers),
             collection.tests,
             targets,
-            (target, test) => runsOn.get(target.name)!.has(test.id) && !takesOwn(target, test, targetsOfFile) && letsOnto(target, optionsByTest.get(test.id)!),
+            (target, test) => runsOn.get(target.name)!.has(test.id) && !takesOwn(target, test, targetsOfFile) && runnableOn(target, optionsByTest.get(test.id)!),
             (target, test) => takesOwn(target, test, targetsOfFile) && runnableOn(target, optionsByTest.get(test.id)!),
             optionsByTest,
           ),
