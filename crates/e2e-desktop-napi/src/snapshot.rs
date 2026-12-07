@@ -758,9 +758,7 @@ impl Walk {
 
         let inner = inner_clip(role, read.bounds, clip);
         let content_from = self.content.len();
-        // A page nests its controls in unnamed wrappers (a `<div>` with no role) far deeper than a native window does:
-        // those do not count toward `max_depth`, so a dense web app reads as deep as the controls in it.
-        let child_level = if at.web && wrapper(&node) { level } else { level + 1 };
+        let child_level = level_below(level, at.web && wrapper(&node));
         // Only a Chromium app's pages: WebKit's (Safari, a web view) read as before.
         let child_at = At { depth: at.depth + 1, web: at.web || (role == "webarea" && self.page_host.is_some()) };
         if role == "webarea" {
@@ -776,7 +774,7 @@ impl Walk {
         }
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
-        } else if child_level > self.max_depth || child_at.depth > MAX_TREE_DEPTH {
+        } else if past_reach(child_level, child_at.depth, self.max_depth) {
             let count = match element.count("AXChildren") {
                 Ok(count) => count,
                 Err(error) => {
@@ -848,6 +846,19 @@ impl Walk {
         }
         Some(node)
     }
+}
+
+/// The level a node's children are read at. A page nests its controls in unnamed wrappers (a `<div>` with no role) far
+/// deeper than a native window does: a wrapper's children are at its own level, so a dense web app reads as deep as the
+/// controls in it.
+fn level_below(level: usize, web_wrapper: bool) -> usize {
+    if web_wrapper { level } else { level + 1 }
+}
+
+/// Whether a node at `level` (the levels that count toward `max_depth`) and `depth` (every level) is past what a read
+/// walks: `MAX_TREE_DEPTH` bounds the recursion, wrappers included.
+fn past_reach(level: usize, depth: usize, max_depth: usize) -> bool {
+    level > max_depth || depth > MAX_TREE_DEPTH
 }
 
 /// Where a node sits: how many levels down, and whether in a web page.
@@ -1000,7 +1011,8 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::{
-        RawNode, building, content_name, expanded, inner_clip, level_of, missed, native_id, outside, page_missing, pages_wait, selected, shown_value, wrapper,
+        MAX_TREE_DEPTH, RawNode, building, content_name, expanded, inner_clip, level_below, level_of, missed, native_id, outside, page_missing, pages_wait,
+        past_reach, selected, shown_value, wrapper,
     };
     use crate::ax;
     use crate::renderer::Readiness;
@@ -1150,6 +1162,19 @@ mod tests {
         assert_eq!(pages_wait(Readiness::Settling { until: soon }, deadline), (Some(soon), false, false));
         assert_eq!(pages_wait(Readiness::Settling { until: deadline + Duration::from_secs(1) }, deadline), (None, true, true));
         assert_eq!(pages_wait(Readiness::Unreadable, deadline), (None, true, false));
+    }
+
+    #[test]
+    fn counts_every_level_toward_max_depth_but_a_web_pages_wrappers() {
+        // A native node, and a web page's node that is no wrapper, count.
+        assert_eq!(level_below(3, false), 4);
+        // A web page's wrapper does not.
+        assert_eq!(level_below(3, true), 3);
+        assert!(!past_reach(24, 24, 24));
+        assert!(past_reach(25, 25, 24));
+        // Wrappers deep in a page: within max_depth, past the recursion bound.
+        assert!(!past_reach(10, MAX_TREE_DEPTH, 24));
+        assert!(past_reach(10, MAX_TREE_DEPTH + 1, 24));
     }
 
     #[test]
