@@ -237,8 +237,8 @@ fn read_items(element: &Element, menu_bar: bool, depth: usize, keys: &Keys, dead
 }
 
 /// Every item of the app's menu bar, with their submenus, from the menu named for the app on. Items macOS adds to an
-/// app's menus (in Edit and Window) are listed too, in the system's language. Separators, hidden items, and the
-/// Apple menu are not.
+/// app's menus (in Edit and Window) are listed too, in the system's language. Items with no title (a separator, an
+/// icon-only item), hidden items, and the Apple menu are not.
 pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
     read_items(&menu_bar(pid)?, true, 0, &Keys::read(), deadline)
 }
