@@ -30,6 +30,8 @@ interface Held {
   readonly tools: readonly ServedTool[];
   /** The tools the session lists beside the action tools: the extension's, and the `agent.act` tools of its steps so far. */
   readonly offered: ExtraTools;
+  /** The attempt whose steps offered them: the members of a serial group share `attempt.memory`. */
+  readonly attemptId: string;
   /** The turn in flight, settled or not: one the runner gave up on may still be running. */
   turn: Promise<unknown> | undefined;
 }
@@ -184,8 +186,9 @@ function hold(ctx: StepExecutorContext, agent: Agent, memoryKey: string): Held {
   const existing = memory.get(memoryKey) as Held | undefined;
   if (existing !== undefined && !existing.agent.closed) return existing;
   const slot: StepSlot = { active: undefined, halt: () => session.cancel() };
-  // A session that replaces a closed one keeps listing its tools, so steps that alternate tools do not restart the agent each time; this step's own win a name they share.
-  const offered = { ...existing?.offered, ...offeredBy(ctx, agent.extra) };
+  // A session that replaces a closed one of the same attempt keeps listing its tools, so steps that alternate tools do not restart the agent each time; this step's own win a name they share.
+  const kept = existing?.attemptId === ctx.attempt.attemptId ? existing.offered : {};
+  const offered = { ...kept, ...offeredBy(ctx, agent.extra) };
   const tools = stepTools(slot, ctx, offered);
   const session = holdSession({
     launch: agent.launch,
@@ -200,7 +203,7 @@ function hold(ctx: StepExecutorContext, agent: Agent, memoryKey: string): Held {
       session.cancel();
     },
   });
-  const held: Held = { agent: session, slot, tools, offered, turn: undefined };
+  const held: Held = { agent: session, slot, tools, offered, attemptId: ctx.attempt.attemptId, turn: undefined };
   memory.set(memoryKey, held);
   return held;
 }

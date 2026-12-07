@@ -610,6 +610,23 @@ describe('acp', () => {
     expect(String(entries.filter((entry) => 'prompt' in entry)[1]?.['prompt'])).toContain('end-to-end testing agent');
   });
 
+  it("lists none of an earlier serial member's agent.act tools in the next member's session", async () => {
+    const seed = defineTool({ description: 'Seeds', inputSchema: z.object({}), execute: async () => 'seeded' }, { mutates: false });
+    const { executor, log } = scripted([[pass], [pass]]);
+    const first = context();
+    await executor.runStep(withTools(first.ctx, { seed }));
+    first.end();
+    // The next member of the group: its own attempt, over the group's memory.
+    const controller = new AbortController();
+    const member = { attempt: { ...first.ctx.attempt, attemptId: 'b', signal: controller.signal }, end: () => controller.abort() };
+    cleanups.push(member.end);
+    await expect(executor.runStep(context({ attempt: member }).ctx)).resolves.toMatchObject({ status: 'passed' });
+    const sessions = log().filter((entry) => 'session' in entry).map((entry) => (entry['session'] as { tools: string[] }).tools);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toContain('seed');
+    expect(sessions[1]).not.toContain('seed');
+  });
+
   it("starts a fresh session listing the extension's tool for a step after one whose agent.act tool of the same name replaced it", async () => {
     const ran: string[] = [];
     const tool = (name: string) => defineTool({ description: name, inputSchema: z.object({}), execute: async () => (ran.push(name), name) }, { mutates: false });
