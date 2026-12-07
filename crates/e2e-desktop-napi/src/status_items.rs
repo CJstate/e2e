@@ -33,8 +33,7 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
     let mut nodes = Vec::new();
     for item in &items {
         // Each read of an item waits on the app: past the deadline the rest are left unread, and the read says so.
-        if walk.expired() {
-            walk.lose();
+        if walk.out_of_time() {
             break;
         }
         let open = match item_menu(item, menus_open) {

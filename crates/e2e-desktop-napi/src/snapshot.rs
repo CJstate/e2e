@@ -438,8 +438,12 @@ impl Walk {
         self.drawn.get_or_insert_with(|| windows::drawn_over_title_bar(pid, window)).clone()
     }
 
-    pub(crate) fn expired(&self) -> bool {
-        Instant::now() >= self.deadline
+    /// Whether the deadline passed: the snapshot is then incomplete, and says it ran out of time.
+    pub(crate) fn out_of_time(&mut self) -> bool {
+        let late = Instant::now() >= self.deadline;
+        self.timed_out |= late;
+        self.complete &= !late;
+        late
     }
 
     /// Keeps the walk out of `element`: its parent reads as if it did not list it.
@@ -756,9 +760,7 @@ impl Walk {
             if count > 0 {
                 node.children_count = Some(count);
             }
-        } else if self.expired() {
-            self.complete = false;
-            self.timed_out = true;
+        } else if self.out_of_time() {
             node.subtree_truncated = element.count("AXChildren").unwrap_or(0) > 0;
         } else {
             let lost = self.lost;
@@ -772,9 +774,7 @@ impl Walk {
                 node.subtree_truncated = true;
             }
             for child in &children {
-                if self.expired() {
-                    self.complete = false;
-                    self.timed_out = true;
+                if self.out_of_time() {
                     node.subtree_truncated = true;
                     break;
                 }
