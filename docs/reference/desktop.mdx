@@ -557,7 +557,9 @@ more than the accessibility tree.
   with a `size` above 1, is a `list`, which `selectOption` doesn't support
   yet. A number input is a `spinbutton`: use `fill()`.
 - Password fields are painted black in screenshots, also in a closed shadow
-  root or a frame. A password field the page hides from accessibility, for
+  root or a frame. A frame whose page Chromium hasn't added to the tree yet,
+  as while the frame's renderer is busy, is painted black whole, and its
+  content is missing from reads until then. A password field the page hides from accessibility, for
   example under `aria-hidden`, isn't in the tree and isn't masked; the
   browser shows only dots for it. See
   [where redaction stops](/reference/security#where-redaction-stops).

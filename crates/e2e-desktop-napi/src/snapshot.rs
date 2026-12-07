@@ -818,6 +818,9 @@ impl Walk {
             if self.lost > lost {
                 node.subtree_truncated = true;
             }
+            if at.web && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
+                node.states.push("unread");
+            }
             // Chromium builds a page's tree a moment after it was switched on: a page with nothing in it yet is not one
             // with nothing on it.
             if role == "webarea" && node.children.is_empty() && building(self.building_until, Instant::now()) {
@@ -846,6 +849,13 @@ impl Walk {
         }
         Some(node)
     }
+}
+
+/// Whether a node of a web page may be a frame whose page Chromium has not connected yet, as while the frame's renderer is
+/// busy: a group with no children and no subrole, where an empty element is an `AXEmptyGroup`. What it shows is in no
+/// read, so a screenshot paints it over. A focusable empty element reads the same, and is painted over too.
+fn unconnected_frame(ax_role: &str, subrole: Option<&str>, children: usize) -> bool {
+    ax_role == "AXGroup" && subrole.is_none() && children == 0
 }
 
 /// The level a node's children are read at. A page nests its controls in unnamed wrappers (a `<div>` with no role) far
@@ -1012,7 +1022,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
 mod tests {
     use super::{
         MAX_TREE_DEPTH, RawNode, building, content_name, expanded, inner_clip, level_below, level_of, missed, native_id, outside, page_missing, pages_wait,
-        past_reach, selected, shown_value, wrapper,
+        past_reach, selected, shown_value, unconnected_frame, wrapper,
     };
     use crate::ax;
     use crate::renderer::Readiness;
@@ -1162,6 +1172,17 @@ mod tests {
         assert_eq!(pages_wait(Readiness::Settling { until: soon }, deadline), (Some(soon), false, false));
         assert_eq!(pages_wait(Readiness::Settling { until: deadline + Duration::from_secs(1) }, deadline), (None, true, true));
         assert_eq!(pages_wait(Readiness::Unreadable, deadline), (None, true, false));
+    }
+
+    #[test]
+    fn tells_a_frame_whose_page_is_not_connected_from_an_empty_element() {
+        // Chromium's frame while its renderer is busy, and once its page is in.
+        assert!(unconnected_frame("AXGroup", None, 0));
+        assert!(!unconnected_frame("AXGroup", None, 1));
+        // An empty `<div>` or `<section>`, an empty `<fieldset>`, and an image.
+        assert!(!unconnected_frame("AXGroup", Some("AXEmptyGroup"), 0));
+        assert!(!unconnected_frame("AXGroup", Some("AXFieldset"), 0));
+        assert!(!unconnected_frame("AXImage", None, 0));
     }
 
     #[test]
