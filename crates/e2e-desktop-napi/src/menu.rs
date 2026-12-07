@@ -243,6 +243,42 @@ pub fn read(pid: i32, deadline: Instant) -> Outcome<Vec<MenuItem>> {
     read_items(&menu_bar(pid)?, true, 0, &Keys::read(), deadline)
 }
 
+/// One item of one menu, as `menu.click` matches a path against it: no shortcut and no submenu read.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelItem {
+    pub title: String,
+    pub enabled: bool,
+    pub has_submenu: bool,
+}
+
+/// The items of the menu `path` opens, one exact title per level from the menu bar down (an empty path: the menu bar's
+/// own). Only the menus on the path are read, however large the others are. A title that is missing, that two items
+/// share, or whose item opens no submenu is refused.
+pub fn level(pid: i32, path: &[String], deadline: Instant) -> Outcome<Vec<LevelItem>> {
+    let mut current = menu_bar(pid)?;
+    let mut in_menu_bar = true;
+    let mut walked: Vec<&str> = Vec::new();
+    for title in path {
+        if Instant::now() >= deadline {
+            return Err(Failure::timeout("read a menu"));
+        }
+        walked.push(title);
+        let Some((element, facts)) = find(level_items(&current, in_menu_bar)?, title, &walked)? else {
+            return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("the menu has no item {}", quoted(&walked))));
+        };
+        if !facts.has_submenu {
+            return Err(Failure::refused(codes::ELEMENT_NOT_FOUND, format!("{} opens no submenu", quoted(&walked))));
+        }
+        current = element;
+        in_menu_bar = false;
+    }
+    Ok(level_items(&current, in_menu_bar)?
+        .into_iter()
+        .map(|(_, facts)| LevelItem { title: facts.title, enabled: facts.enabled, has_submenu: facts.has_submenu })
+        .collect())
+}
+
 /// Presses the menu item `path` names, one title per level from the menu bar down, each the one item with exactly
 /// that title. `titles` holds, per level, the titles of every item the caller read there: the caller chose the path on
 /// that read (by a pattern, say), so a level that now reads otherwise is refused and the caller reads again. It must
@@ -261,7 +297,7 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
         let mut walked: Vec<&str> = Vec::new();
         for (index, (title, read)) in path.iter().zip(titles).enumerate() {
             walked.push(title);
-            let items = level(&current, in_menu_bar)?;
+            let items = level_items(&current, in_menu_bar)?;
             if !items.iter().map(|(_, facts)| facts.title.as_str()).eq(read.iter().map(String::as_str)) {
                 let at = if index == 0 { "the menu bar".to_owned() } else { quoted(&walked[..index]) };
                 return Err(Failure::refused(codes::ACTION_FAILED, format!("{at} changed since it was read")));
@@ -290,7 +326,7 @@ pub fn click(pid: i32, path: &[String], titles: &[Vec<String>], input_id: Option
 }
 
 /// The items of one menu with their facts, separators left out.
-fn level(parent: &Element, menu_bar: bool) -> Outcome<Vec<(Element, ItemFacts)>> {
+fn level_items(parent: &Element, menu_bar: bool) -> Outcome<Vec<(Element, ItemFacts)>> {
     let mut out = Vec::new();
     for item in items_of(parent, menu_bar)? {
         if let Some(facts) = facts(&item, menu_bar, None)? {

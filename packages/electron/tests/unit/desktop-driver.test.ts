@@ -17,6 +17,7 @@ function fakeDriver(accessibility = true): DesktopDriver & { readonly cancelled:
     inputId: () => (next += 1),
     cancelInput: (id) => cancelled.push(id),
     menuBar: () => Promise.resolve({ ok: true, data: [] }),
+    menuLevel: () => Promise.resolve({ ok: true, data: [] }),
     menuClick: () => Promise.resolve({ ok: true, data: {} }),
     press: () => Promise.resolve({ ok: true, data: {} }),
   };

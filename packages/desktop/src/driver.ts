@@ -65,6 +65,13 @@ export interface RawMenuItem {
   readonly submenu?: readonly RawMenuItem[];
 }
 
+/** One item of one menu, as `menuLevel` answers: what a path is matched against, with no shortcut and no submenu read. */
+export interface RawMenuLevelItem {
+  readonly title: string;
+  readonly enabled: boolean;
+  readonly hasSubmenu: boolean;
+}
+
 /** One window of a process, as `listWindows` answers. */
 export interface RawWindow {
   readonly id: string;

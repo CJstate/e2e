@@ -394,6 +394,22 @@ pub async fn menu_bar(pid: i32, timeout_ms: f64) -> Value {
 }
 
 #[napi(object)]
+pub struct MenuLevelOptions {
+    pub pid: i32,
+    /// One title per level from the menu bar down, each matched exactly; empty for the menu bar's own items.
+    pub path: Vec<String>,
+    pub timeout_ms: f64,
+}
+
+/// The items of one menu of an app's menu bar, the one a path of titles opens, read with the menus closed and without
+/// reading any other menu.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawMenuLevelItem[]>>")]
+pub async fn menu_level(options: MenuLevelOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    blocking(move || data(menu::level(options.pid, &options.path, deadline)?)).await
+}
+
+#[napi(object)]
 pub struct MenuClickOptions {
     pub pid: i32,
     /// One title per level from the menu bar down, each matched exactly: `["File", "Save"]`.

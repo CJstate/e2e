@@ -1,5 +1,5 @@
 // Written by `node scripts/native/build-native.ts desktop --types` from crates/e2e-desktop-napi. Do not edit.
-import type { Envelope, Launched, RawMenuItem, RawWindow, RunningCopy } from './driver.ts';
+import type { Envelope, Launched, RawMenuItem, RawMenuLevelItem, RawWindow, RunningCopy } from './driver.ts';
 import type { RawSnapshot } from './nodes.ts';
 
 /** One action on the element a ref names. */
@@ -79,6 +79,19 @@ export interface MenuClickOptions {
   titles: Array<Array<string>>
   /** Names this press, so `cancelInput` can stop it before the item is pressed. */
   inputId?: number
+  timeoutMs: number
+}
+
+/**
+ * The items of one menu of an app's menu bar, the one a path of titles opens, read with the menus closed and without
+ * reading any other menu.
+ */
+export declare function menuLevel(options: MenuLevelOptions): Promise<Envelope<readonly RawMenuLevelItem[]>>
+
+export interface MenuLevelOptions {
+  pid: number
+  /** One title per level from the menu bar down, each matched exactly; empty for the menu bar's own items. */
+  path: Array<string>
   timeoutMs: number
 }
 

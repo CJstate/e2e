@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawMenuItem, RawWindow, RunningCopy } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawMenuItem, RawMenuLevelItem, RawWindow, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -208,6 +208,10 @@ export class FakeDriver implements DesktopDriver {
   /** The desktop engine never reads the menu bar (`@e2e-dev/electron` does): a call fails the test. */
   menuBar(): Promise<Envelope<readonly RawMenuItem[]>> {
     return Promise.reject(new Error('the desktop engine read the menu bar'));
+  }
+
+  menuLevel(): Promise<Envelope<readonly RawMenuLevelItem[]>> {
+    return Promise.reject(new Error('the desktop engine read a menu'));
   }
 
   menuClick(): Promise<Envelope<unknown>> {

@@ -6,7 +6,7 @@
 
 import { EngineError, pollCondition, TestError } from '@e2e-dev/core/engine';
 import type { Budget } from './budget.ts';
-import { driverCall, type DesktopDriver, type RawMenuItem } from './desktop-driver.ts';
+import { driverCall, type DesktopDriver, type RawMenuItem, type RawMenuLevelItem } from './desktop-driver.ts';
 import { notActionable } from './errors.ts';
 import type { ElectronMenuItem } from './fixtures.ts';
 import { nativeCombo } from './native-keys.ts';
@@ -34,7 +34,7 @@ export function menuItems(raw: readonly RawMenuItem[]): ElectronMenuItem[] {
 
 /**
  * What a path matched: the exact labels to press, with the labels of every
- * item at each level of the read they were chosen on, or why it matched no
+ * item at each level of the reads they were chosen on, or why it matched no
  * single item that runs something.
  */
 export type MenuMatch =
@@ -56,14 +56,15 @@ function quoted(path: readonly string[]): string {
 
 /**
  * Matches a path, one string (exact) or RegExp per level from the menu bar
- * down, against the menu bar. The item it ends on must be enabled and run
- * something rather than open a submenu.
+ * down, reading only the menus on it: `readLevel` answers the items of the
+ * menu the labels matched so far open. The item it ends on must be enabled
+ * and run something rather than open a submenu.
  */
-export function matchMenuPath(items: readonly RawMenuItem[], path: readonly (string | RegExp)[]): MenuMatch {
+export async function matchMenuPath(readLevel: (labels: readonly string[]) => Promise<readonly RawMenuLevelItem[]>, path: readonly (string | RegExp)[]): Promise<MenuMatch> {
   const labels: string[] = [];
   const titles: string[][] = [];
-  let level: readonly RawMenuItem[] = items;
   for (const [index, pattern] of path.entries()) {
+    const level = await readLevel([...labels]);
     titles.push(level.map((item) => item.title));
     const found = level.filter((item) => matches(item.title, pattern));
     const shown = quoted([...labels, String(pattern)]);
@@ -72,17 +73,16 @@ export function matchMenuPath(items: readonly RawMenuItem[], path: readonly (str
     if (item === undefined) return { kind: 'none', reason: `the menu has no item ${shown}` };
     labels.push(item.title);
     const last = index === path.length - 1;
-    if (!last && item.submenu === undefined) return { kind: 'none', reason: `${quoted(labels)} opens no submenu` };
-    if (last && item.submenu !== undefined) return { kind: 'none', reason: `${quoted(labels)} opens a submenu: name an item in it` };
+    if (!last && !item.hasSubmenu) return { kind: 'none', reason: `${quoted(labels)} opens no submenu` };
+    if (last && item.hasSubmenu) return { kind: 'none', reason: `${quoted(labels)} opens a submenu: name an item in it` };
     if (last && !item.enabled) return { kind: 'none', reason: `${quoted(labels)} is disabled` };
-    level = item.submenu ?? [];
   }
   return { kind: 'item', labels, titles };
 }
 
 /**
- * `electron.menu.click(path)` within its budget: reads the menu bar until the
- * path names an enabled item that runs something, then presses it. The driver
+ * `electron.menu.click(path)` within its budget: reads the menus on the path
+ * until it names an enabled item that runs something, then presses it. The driver
  * checks each level against the read the path was matched on as it presses:
  * when the menu changed in between, it presses nothing, and the path is
  * matched again on a new read. A path one read matches twice is
@@ -96,16 +96,15 @@ export async function pressMenuPath(driver: DesktopDriver, budget: Budget, pid: 
     signal: budget.operation.signal,
     negated: false,
     evaluate: async () => {
-      let items: readonly RawMenuItem[];
+      let match: MenuMatch;
       try {
-        items = await driverCall(driver, budget, false, ({ timeoutMs }) => driver.menuBar(pid, timeoutMs));
+        match = await matchMenuPath((labels) => driverCall(driver, budget, false, ({ timeoutMs }) => driver.menuLevel({ pid, path: [...labels], timeoutMs })), path);
       } catch (cause) {
-        // An app still starting has no menu bar yet, and a busy one may not answer: read again.
+        // An app still starting has no menu bar yet, a busy one may not answer, and a menu may change between two reads: read again.
         if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
         reason = cause.message;
         return false;
       }
-      const match = matchMenuPath(items, path);
       if (match.kind === 'ambiguous') throw new TestError('INVALID_ARGUMENT', `electron.menu.click: ${match.reason}`);
       if (match.kind === 'none') {
         reason = match.reason;

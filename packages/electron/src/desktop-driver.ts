@@ -36,6 +36,13 @@ export interface RawMenuItem {
   readonly submenu?: readonly RawMenuItem[];
 }
 
+/** One item of one menu, as the driver reads it to match a path: no shortcut and no submenu read. */
+export interface RawMenuLevelItem {
+  readonly title: string;
+  readonly enabled: boolean;
+  readonly hasSubmenu: boolean;
+}
+
 /**
  * The calls this engine makes, each as the crate declares it. The desktop
  * engine's `src/native.ts`, which the build writes from the crate, must
@@ -50,6 +57,7 @@ export interface DesktopDriver {
   readonly inputId: () => number;
   readonly cancelInput: (inputId: number) => void;
   readonly menuBar: (pid: number, timeoutMs: number) => Promise<Envelope<readonly RawMenuItem[]>>;
+  readonly menuLevel: (options: { pid: number; path: string[]; timeoutMs: number }) => Promise<Envelope<readonly RawMenuLevelItem[]>>;
   readonly menuClick: (options: { pid: number; path: string[]; titles: string[][]; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
   readonly press: (options: { pid: number; windowId: string; combo: string; physical: boolean; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
 }

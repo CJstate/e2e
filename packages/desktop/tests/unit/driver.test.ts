@@ -118,6 +118,7 @@ const NATIVE_FUNCTIONS = [
   'closeWindow',
   'pointer',
   'menuBar',
+  'menuLevel',
   'menuClick',
   'screenshot',
 ] as const satisfies readonly Exclude<keyof DesktopDriver, 'version'>[];
