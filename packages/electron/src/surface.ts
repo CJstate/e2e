@@ -27,6 +27,7 @@ import type {
   EngineDoctorInfo,
   EngineInitInfo,
   EngineObserveOptions,
+  EngineScreenshotOptions,
   EnginePrepareInfo,
   EngineSnapshot,
   LocatorAction,
@@ -79,7 +80,6 @@ export class ElectronSurface {
   private userDataDir: string | undefined;
   /** What `electron.launch()` added to this attempt's launches. */
   private launchExtra: LaunchExtra = NO_EXTRA;
-  private uploadsDir: string | undefined;
   private artifactCounter = 0;
   private recorder: Recorder | undefined;
   /** Recordings started this attempt, for their file names. */
@@ -136,19 +136,13 @@ export class ElectronSurface {
     this.recorder = undefined;
     await uncollected?.abandon().catch(() => undefined);
     await this.app.serialized(() => this.app.quit(context, DISCARD_CLOSE_MS));
-    const { userDataDir, uploadsDir } = this;
+    const { userDataDir } = this;
     this.userDataDir = undefined;
-    this.uploadsDir = undefined;
     this.attempt = undefined;
     // settleAttempt reported what the attempt's dialogs left; its handlers go with it.
     this.dialogs.reset();
-    try {
-      // Retried: Chromium's helper processes can still be closing their files in it.
-      if (userDataDir !== undefined) rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } finally {
-      // Removed even when the user-data directory could not be, so the next attempt never finds this one's files.
-      if (uploadsDir !== undefined) rmSync(uploadsDir, { recursive: true, force: true });
-    }
+    // Retried: Chromium's helper processes can still be closing their files in it.
+    if (userDataDir !== undefined) rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   /** A dialog the test's last step opened has no next step to fail: the attempt fails with it, as a step would. */
@@ -293,7 +287,7 @@ export class ElectronSurface {
       const left = this.leftApp(raw.window);
       if (left !== undefined) throw new ConfigurationError('POLICY_DENIED', left);
       const snapshot = projectRead(raw, 'tree', this.projection());
-      return options?.pixels === true ? await withPixels(this.devtools, raw, snapshot) : snapshot;
+      return options?.pixels === true ? await withPixels(this.devtools, raw, snapshot, { fullPage: options.fullPage === true }) : snapshot;
     });
   }
 
@@ -348,10 +342,6 @@ export class ElectronSurface {
       devtools: this.devtools,
       windows: this.windowList,
       projectRoot: this.projectRoot,
-      uploads: () => {
-        this.uploadsDir ??= mkdtempSync(path.join(tmpdir(), 'e2e-electron-uploads-'));
-        return this.uploadsDir;
-      },
     };
   }
 
@@ -719,13 +709,14 @@ export class ElectronSurface {
 
   // --- pixels ---
 
-  async screenshot(label: string | undefined, operation: OperationContext): Promise<string> {
+  /** The window's viewport, or with `options` its whole page, cut to their clip. */
+  async screenshot(label: string | undefined, operation: OperationContext, options?: EngineScreenshotOptions): Promise<string> {
     const window = this.requireWindow();
     const attempt = this.attempt;
     if (attempt === undefined) throw invalidState('a screenshot is taken inside a test');
     return await withBudget(operation, 'screenshot', async () => {
       this.artifactCounter += 1;
-      return await screenshotFile(this.devtools, window, attempt.artifactsDir, screenshotName(this.artifactCounter, label), () => this.leftApp(window));
+      return await screenshotFile(this.devtools, window, attempt.artifactsDir, screenshotName(this.artifactCounter, label), () => this.leftApp(window), options);
     });
   }
 

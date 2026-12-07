@@ -477,13 +477,14 @@ function interactiveSnapshots(snapshot: MobileOptions['snapshot']): boolean {
 
 /**
  * Resolves the `videoTouches` option to whether recordings hide the touch
- * overlay; `'false'` used to draw the touches as if unset.
+ * overlay, which they do unless it is `true`. Anything but a boolean is
+ * refused: `'true'` would otherwise read as unset.
  */
 function hideTouches(videoTouches: MobileOptions['videoTouches']): boolean {
   if (videoTouches !== undefined && typeof videoTouches !== 'boolean') {
     throw new ConfigurationError('INVALID_CONFIG', `mobile: \`videoTouches\` must be true or false, got ${JSON.stringify(videoTouches)}`);
   }
-  return videoTouches === false;
+  return videoTouches !== true;
 }
 
 /** Calls one of the harness's trace hooks; a hook that throws, or one an older harness lacks, never fails the device's work. */
@@ -745,11 +746,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   // --- video ---
 
   /**
-   * Asks the device to record its screen into the attempt directory. Taps stay
-   * visible in the recording (agent-device's touch indicator), which is the
-   * closest a phone comes to a cursor, unless `videoTouches` is `false`. A
-   * device provider that records its devices records the attempt instead,
-   * when the slot rides one of its leases.
+   * Asks the device to record its screen into the attempt directory. The
+   * recording is the plain screen unless `videoTouches` is `true`: agent-device
+   * draws its touch indicator while the recording stops, a pass that counts
+   * against the attempt's cleanup budget and is wasted on a video the run
+   * then discards. A device provider that records its devices records the
+   * attempt instead, when the slot rides one of its leases.
    */
   async startVideo(operation: OperationContext): Promise<void> {
     const attempt = this.attempt;
@@ -1815,7 +1817,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const label = `${action.kind} at point`;
     await this.command(label, (client) => pointerInteraction(client, point, action, settle, gestureStabilization(operation), input).catch(async (cause: unknown) => {
       if (action.kind !== 'swipeTo') throw cause;
-      throw await refusedSwipePath(cause, label, action.durationMs !== undefined, () => this.viewport(operation, input));
+      throw await refusedSwipePath(cause, label, { timed: action.durationMs !== undefined, origin: operation.origin }, () => this.viewport(operation, input));
     }), operation.signal);
     if (action.kind === 'swipeTo') this.noteGesture(operation);
     this.markAction(before);
@@ -2057,6 +2059,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const attempt = this.attempt;
     if (attempt === undefined) throw invalidState('screenshot outside an attempt');
     const masked = await this.maskedScreenshot(operation, budget);
+    // Masking runs off the event loop; a step cancelled meanwhile keeps no file.
+    if (operation.signal.aborted) throw new EngineError('CANCELLED', 'screenshot cancelled', { retryable: false });
     attempt.screenshots += 1;
     const name = `${String(attempt.screenshots).padStart(3, '0')}-${sanitizeFilename(label ?? 'screenshot')}.png`;
     const relative = path.join('screenshots', name);
@@ -2106,7 +2110,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
     }
     const data = await this.rawScreenshot(operation.signal, {}, budget);
-    const masked = redactSecure(data, secure, this.knownViewport);
+    const masked = await redactSecure(data, secure, this.knownViewport);
     if (masked === undefined) {
       throw new EngineError('ENGINE_FAILURE', 'the screenshot could not be read to mask the secure fields on screen; screenshot withheld', {
         retryable: false,
@@ -2138,7 +2142,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') throw cause;
       return undefined;
     }
-    const redacted = redactSecure(raw, secure, viewport);
+    const redacted = await redactSecure(raw, secure, viewport);
+    // Masking runs off the event loop; a capture cancelled meanwhile is not returned.
+    if (operation.signal.aborted) throw new EngineError('CANCELLED', 'screenshot cancelled', { retryable: false });
     if (redacted === undefined) return undefined;
     const size = readPngSize(redacted.data);
     if (size === undefined) return undefined;
@@ -2172,18 +2178,18 @@ function secureBounds(projected: ProjectedSnapshot): readonly Rect[] | undefined
  * logical points; the image may be at device scale, so they are scaled by
  * the image-to-viewport ratio.
  */
-function redactSecure(
+async function redactSecure(
   data: Uint8Array,
   secure: readonly Rect[],
   viewport: ViewportSize | undefined,
-): { data: Uint8Array; masked: number } | undefined {
+): Promise<{ data: Uint8Array; masked: number } | undefined> {
   if (secure.length === 0) return { data, masked: 0 };
   const size = readPngSize(data);
   if (size === undefined) return undefined;
   const scale = viewport !== undefined && viewport.width > 0 ? size.width / viewport.width : 1;
   const rects = secure.map((rect) => ({ x: rect.x * scale, y: rect.y * scale, width: rect.width * scale, height: rect.height * scale }));
   try {
-    return { data: maskPng(data, rects), masked: rects.length };
+    return { data: await maskPng(data, rects), masked: rects.length };
   } catch {
     return undefined;
   }

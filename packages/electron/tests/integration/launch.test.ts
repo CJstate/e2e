@@ -4,15 +4,16 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { Transformer } from '@napi-rs/image';
+import { decodeSync } from '@swc/anyformat-image';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
+import { pressKey } from '../../src/actions.ts';
 import { AppProcess, type LaunchSetup } from '../../src/app-process.ts';
-import { Budget } from '../../src/budget.ts';
+import { Budget, withBudget } from '../../src/budget.ts';
 import type { Connection } from '../../src/cdp/connection.ts';
 import { screenshotFile, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
@@ -47,6 +48,9 @@ interface Launched {
   /** Launches; with `spentMs`, after the operation spent that much of its time, as a restart's quit does. */
   launch(timeoutMs?: number, signal?: AbortSignal, spentMs?: number): Promise<void>;
 }
+
+/** A main-script expression for a `data:` URL of `html`. Percent-encoding leaves nothing a double-quoted literal has to escape. */
+const dataUrl = (html: string): string => `"data:text/html,${encodeURIComponent(html)}"`;
 
 /** An app whose main script runs `body` once Electron is ready, with `electron`'s exports in scope. */
 function appWith(body: string, launchArguments: readonly string[] = []): Launched {
@@ -107,7 +111,7 @@ describe('launch', () => {
 
   it('lists a <webview> guest as a window of its own', async () => {
     const page = `<title>Host</title><webview src="data:text/html,<title>Guest</title>"></webview>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL(${dataUrl(page)}));`);
     await launch();
     // A window is listed once it starts loading, before its document has a title.
     await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
@@ -267,7 +271,9 @@ describe('quit', () => {
     const { app, windows, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
     await app.evaluate(({ app: main }) => void setTimeout(() => main.exit(4), 20), undefined);
-    await expect.poll(() => app.running).toBe(false);
+    // The engine reports the app gone once its process has ended, and on Windows a process that called `app.exit()`
+    // takes its time to: half a second on a CI runner, and over a second on a busy one. The default second is under that.
+    await expect.poll(() => app.running, { timeout: 10_000 }).toBe(false);
     expect(windows.open()).toEqual([]);
     expect(app.notRunning().message).toMatch(/quit on its own with exit code 4/);
   });
@@ -285,6 +291,19 @@ describe('quit', () => {
     await app.closeWindow(guarded.page);
     expect(guarded.page.isClosed()).toBe(true);
     expect(windows.open()).toHaveLength(1);
+  });
+
+  it('does not reload past a beforeunload guard, and keeps the document', async () => {
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Guarded</title><script>onbeforeunload = (event) => event.preventDefault()</script>'));`);
+    await launch();
+    await expect.poll(() => windows.open().length).toBe(1);
+    const [guarded] = windows.open();
+    // Electron cancels the unload with no JavaScript dialog unless the app handles will-prevent-unload, so nothing accepts it.
+    await guarded!.page.mouse.click(10, 10);
+    await guarded!.page.evaluateInPage('() => { globalThis.marker = 1; }', undefined);
+    const reloaded = guarded!.page.reload().then(() => 'reloaded', () => 'closed');
+    expect(await Promise.race([reloaded, new Promise((resolve) => setTimeout(() => resolve('held'), 1500))])).toBe('held');
+    expect(await guarded!.page.evaluateInPage('() => globalThis.marker ?? null', undefined)).toBe(1);
   });
 });
 
@@ -590,7 +609,7 @@ describe('app.back()', () => {
       document.getElementById('step').textContent = 'two';
       addEventListener('popstate', (event) => { document.getElementById('step').textContent = event.state?.step ?? 'one'; });
     </script>`;
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const surface = new ElectronSurface(resolveOptions({}));
     Object.assign(surface, { app, windowList: windows, dialogs });
@@ -906,7 +925,7 @@ describe('an app with no inspector', () => {
 describe('values and states read from the DOM', () => {
   it('reads an editing host\'s text, an option\'s value, and a hidden switch\'s checked state', async () => {
     const page = `<body><div contenteditable data-testid="editor">Hello</div><div contenteditable hidden data-testid="hidden-editor">Hidden <b>text</b></div><select data-testid="country"><option data-testid="us" value="us">United States</option><option data-testid="plain">Plain text</option></select><div role="switch" aria-checked="true" data-testid="switch" hidden>Wi-Fi</div></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -927,7 +946,7 @@ describe('values and states read from the DOM', () => {
     const page = `<body><fieldset disabled><div id="host"></div><input type="checkbox" data-testid="light" style="display:none"></fieldset><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" data-testid="shadowed" style="display:none">';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -950,7 +969,7 @@ describe('values and states read from the DOM', () => {
       <table><tr><th data-testid="lone" ${hidden}>Name</th></tr></table>
       <table><tr><th data-testid="header" ${hidden}>Name</th></tr><tr><td>1</td></tr></table>
     </div></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -972,7 +991,7 @@ describe('values and states read from the DOM', () => {
     const page = `<body><fieldset disabled><div id="host"><input type="checkbox" data-testid="slotted" style="display:none"></div></fieldset><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div><slot></slot></div>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -993,7 +1012,7 @@ describe('values and states read from the DOM', () => {
       customElements.define('x-group', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<fieldset disabled><slot></slot></fieldset>'; } });
       document.getElementById('outer').attachShadow({ mode: 'open' }).innerHTML = '<x-group><input type="checkbox" data-testid="nested" style="display:none"></x-group>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     expect(await window.page.evaluate(() => document.getElementById('outer')?.shadowRoot?.querySelector('input')?.matches(':disabled'))).toBe(false);
@@ -1015,7 +1034,7 @@ describe('a checkbox its label draws', () => {
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" id="inner" data-testid="inner" style="display:none">';
       document.getElementById('paired').attachShadow({ mode: 'open' }).innerHTML = '<div><label for="pair">Box</label></div><div><input type="checkbox" id="pair" data-testid="pair" style="display:none"></div>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1034,7 +1053,7 @@ describe('a checkbox its label draws', () => {
     const page = `<body><label>Wrapped <span id="host"><input type="checkbox" data-testid="wrapped" style="display:none"></span></label><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<b><slot></slot></b>';
     </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1053,7 +1072,7 @@ describe('a modal dialog', () => {
   it('leaves the page behind it to a text query, with no role, as inert content is', async () => {
     // The field's wrapper is one Chromium's tree leaves out; the script's source is text only the DOM holds.
     const page = `<body><button>Behind modal</button><dialog id="modal"><p>In modal</p><div class="field"><input aria-label="Name"><span style="display:none">Required</span></div><button>Submit</button></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const raw = await readWindow(new DevTools(), window);
@@ -1079,7 +1098,7 @@ describe('a modal dialog', () => {
     // showModal() still blocks the page, but the dialog's node carries no `modal: true`, so no dialog is found to
     // exempt the elements that hold it: blocking everything would place <body> with the script's source.
     const page = `<body><button>Behind modal</button><dialog id="modal" ${attributes}><p>In modal</p></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1095,7 +1114,7 @@ describe('a modal dialog', () => {
 describe('node boxes', () => {
   it('are where the page draws them under a page zoom, far down the document', async () => {
     const page = `<body style="margin:0"><div style="height:30000px"></div><button id="far" style="height:12px">Far</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const drawn = (await window.page.evaluateInPage(`() => { const far = document.getElementById('far'); far.scrollIntoView(); return far.getBoundingClientRect().y; }`, undefined)) as number;
@@ -1113,7 +1132,7 @@ describe('node boxes', () => {
 describe('a link', () => {
   it('reads as the page resolves it, against its <base href>', async () => {
     const page = `<head><base href="https://example.com/help/"></head><body><a href="faq">FAQ</a></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const tree = JSON.stringify(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
@@ -1125,7 +1144,7 @@ describe('a display: contents wrapper', () => {
   it('holds the controls in it for a query scoped to it', async () => {
     // With no id or other attribute of note, Chromium's tree leaves the wrapper out.
     const page = `<body><span style="display:contents"><button>Inside</button></span><button>Outside</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
@@ -1135,7 +1154,7 @@ describe('a display: contents wrapper', () => {
 
   it('takes the controls it holds from beside it, so each is read once', async () => {
     const page = `<body><span style="display:contents" data-testid="wrapper"><button>Inside</button></span><button>Outside</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1150,7 +1169,7 @@ describe('a display: contents wrapper', () => {
 
   it('keeps the text of hidden content in it beside the controls it holds', async () => {
     const page = `<body><span style="display:contents" data-testid="wrapper"><button>Go</button><span aria-hidden="true">Note</span></span></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const nodes: SemanticNode[] = [];
@@ -1165,10 +1184,179 @@ describe('a display: contents wrapper', () => {
   });
 });
 
+/**
+ * An app whose one window shows `page`, at `scale` device pixels per CSS pixel. The page is a file beside the main
+ * script, so none of its text becomes part of the script's code.
+ */
+function pageApp(page: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }): Launched {
+  const launched = appWith(
+    `app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: ${width}, height: ${height} }).loadFile(require('node:path').join(__dirname, 'page.html')));`,
+    [`--force-device-scale-factor=${scale}`],
+  );
+  writeFileSync(path.join(launched.directory, 'page.html'), page);
+  return launched;
+}
+
+/** A surface on an app whose one hidden window shows `page`, with a way to find a node by role and name. */
+async function surfaceOn(page: string): Promise<{ surface: ElectronSurface; windows: Windows; operation: OperationContext; named(role: string, name: string): Promise<SemanticNode> }> {
+  const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
+  await launch();
+  const surface = new ElectronSurface(resolveOptions({}));
+  Object.assign(surface, { app, windowList: windows, dialogs });
+  const operation = { signal: new AbortController().signal, timeoutMs: 3000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+  const named = async (role: string, name: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: role, exact: true }, name: { kind: 'string', value: name, exact: true } } }, operation))[0]!;
+  return { surface, windows, operation, named };
+}
+
+describe('check()', () => {
+  it('reads a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
+    const page = `<body>
+      <x-switch tabindex="0" style="display:block;width:40px;height:20px">Internal</x-switch>
+      <div role="switch checkbox" aria-checked="false" tabindex="0" style="width:40px;height:20px" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))">Listed</div>
+      <div role="checkbox" aria-checked="TRUE" tabindex="0" style="width:40px;height:20px" onclick="document.title = 'clicked'">Upper</div>
+      <script>
+        customElements.define('x-switch', class extends HTMLElement {
+          constructor() {
+            super();
+            this.internals = this.attachInternals();
+            this.internals.role = 'switch';
+            this.internals.ariaChecked = 'false';
+            this.addEventListener('click', () => { this.internals.ariaChecked = String(this.internals.ariaChecked !== 'true'); });
+          }
+        });
+      </script></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    await surface.perform((await named('switch', 'Internal')).ref, { kind: 'check' }, operation);
+    expect((await named('switch', 'Internal')).states?.checked).toBe(true);
+    await surface.perform((await named('switch', 'Listed')).ref, { kind: 'check' }, operation);
+    expect((await named('switch', 'Listed')).states?.checked).toBe(true);
+    // Already checked: nothing is clicked.
+    await surface.perform((await named('checkbox', 'Upper')).ref, { kind: 'check' }, operation);
+    expect(await windows.require().page.title()).not.toBe('clicked');
+  });
+
+  it('checks the control a label\'s text names, waits on that control to be enabled, and reads it after the click', async () => {
+    const page = `<body>
+      <label><input type="checkbox">Plain</label>
+      <label><input type="checkbox" aria-disabled="true">Locked</label>
+      <input type="checkbox" id="kept"><label for="kept" onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))">Kept</label>
+      <label onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))"><input type="checkbox">Wrapped</label>
+      <ul><li><label><input type="checkbox" onchange="document.title = 'done ' + this.checked; this.closest('li').remove()">Buy milk</label></li>
+      <li><input type="checkbox" id="eggs" onchange="this.closest('li').remove()"><label for="eggs">Buy eggs</label></li></ul>
+      <input type="checkbox" id="swap" onclick="event.preventDefault(); this.replaceWith(Object.assign(document.createElement('input'), { type: 'checkbox', id: 'swap' }))"><label for="swap">Swap</label>
+      <input type="checkbox" id="taken" onchange="this.replaceWith(Object.assign(document.createElement('input'), { type: 'checkbox', id: 'taken' }))"><label for="taken">Taken</label>
+      <label><input type="checkbox" onclick="event.preventDefault(); this.replaceWith(Object.assign(document.createElement('input'), { type: 'checkbox', checked: true }))">Clone</label>
+      <input type="checkbox" id="saved" onchange="this.replaceWith(Object.assign(document.createElement('span'), { textContent: 'Saved' }))"><label for="saved">Save</label>
+      <input type="checkbox" aria-label="Reset" onclick="event.preventDefault(); this.replaceWith(Object.assign(document.createElement('input'), { type: 'checkbox', ariaLabel: 'Reset again' }))"></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    const text = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
+    await surface.perform((await text('Plain')).ref, { kind: 'check' }, operation);
+    expect((await named('checkbox', 'Plain')).states?.checked).toBe(true);
+    // The label is enabled; the checkbox it names is not, and a click on the label would toggle it.
+    await expect(surface.perform((await text('Locked')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/the control its label names is disabled/) });
+    expect((await named('checkbox', 'Locked')).states?.checked).not.toBe(true);
+    // The label cancels the click and puts a copy of itself in its place: the checkbox it names is still unchecked.
+    await expect(surface.perform((await text('Kept')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
+    expect((await named('checkbox', 'Kept')).states?.checked).not.toBe(true);
+    // The same with a label that wraps its checkbox: the checkbox leaves the page with the label, and its copy is unchecked.
+    await expect(surface.perform((await text('Wrapped')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
+    expect((await named('checkbox', 'Wrapped')).states?.checked).not.toBe(true);
+    // A todo list removes the row, label and box, once the box is checked: the click took.
+    await surface.perform((await text('Buy milk')).ref, { kind: 'check' }, operation);
+    expect(await windows.require().page.title()).toBe('done true');
+    await surface.perform((await text('Buy eggs')).ref, { kind: 'check' }, operation);
+    // The label stays and names a new box: that box is read, as the page shows it, whatever the one that left was.
+    await expect(surface.perform((await text('Swap')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/the control its label names now is unchecked/) });
+    await expect(surface.perform((await text('Taken')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/the control its label names now is unchecked/) });
+    await surface.perform((await text('Clone')).ref, { kind: 'check' }, operation);
+    expect((await named('checkbox', 'Clone')).states?.checked).toBe(true);
+    // The label stays and its box, checked, gives way to a "Saved": the click took.
+    await surface.perform((await text('Save')).ref, { kind: 'check' }, operation);
+    // The box itself, clicked and replaced by an unchecked one.
+    await expect(surface.perform((await named('checkbox', 'Reset')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it: it left the page unchecked/) });
+  });
+});
+
+describe('fill()', () => {
+  it('clears an empty element in an editing host without deleting the text after it', async () => {
+    const page = `<body><div id="editor" contenteditable>Before <span data-testid="part"></span> after</div></body>`;
+    const { surface, windows, operation } = await surfaceOn(page);
+    const [part] = await surface.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'part', exact: true } } }, operation);
+    await surface.perform(part!.ref, { kind: 'clear' }, operation);
+    expect(await windows.require().page.evaluate(() => document.getElementById('editor')?.textContent)).toBe('Before  after');
+    // A comment inside the element leaves the same caret.
+    await windows.require().page.evaluate(() => document.querySelector('[data-testid="part"]')?.append(document.createComment('note')));
+    await surface.perform(part!.ref, { kind: 'clear' }, operation);
+    expect(await windows.require().page.evaluate(() => document.getElementById('editor')?.textContent)).toBe('Before  after');
+  });
+
+  it('refuses the text of a label inside an open modal dialog when the control it names is behind the modal', async () => {
+    const page = `<body><input id="due" type="date" value="2026-01-02" oninput="document.title = 'written'"><dialog id="modal"><label for="due">Due</label></dialog>
+      <script>document.getElementById('modal').showModal()</script></body>`;
+    const { surface, windows, operation } = await surfaceOn(page);
+    const [label] = await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Due', exact: true } } }, operation);
+    await expect(surface.perform(label!.ref, { kind: 'fill', value: '2026-03-04', sensitive: false }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/inert/) });
+    expect(await windows.require().page.evaluate(() => [(document.getElementById('due') as HTMLInputElement).value, document.title])).toEqual(['2026-01-02', '']);
+  });
+});
+
+describe('setInputFiles', () => {
+  const note = { kind: 'setInputFilePayloads', files: [{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') }] } as const;
+
+  it('fails through a file chooser whose click handler made its input a text one, and fires no change', async () => {
+    const page = `<body>
+      <input id="picker" type="file" style="display:none" onchange="document.title = 'changed'">
+      <button onclick="const picker = document.getElementById('picker'); picker.click(); picker.type = 'text'">Pick</button></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    await expect(surface.perform((await named('button', 'Pick')).ref, note, operation)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/no longer takes files/) });
+    expect(await windows.require().page.title()).not.toBe('changed');
+  });
+
+  it('gives a directory, the files under it, to an input with webkitdirectory, and refuses it to one without, and files to one with it', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'e2e-electron-folder-'));
+    directories.push(folder);
+    mkdirSync(path.join(folder, 'sub'));
+    writeFileSync(path.join(folder, 'a.txt'), 'a');
+    writeFileSync(path.join(folder, 'sub', 'b.txt'), 'b');
+    const listed = "document.title = [...this.files].map((file) => file.webkitRelativePath).sort().join(',')";
+    const page = `<body>
+      <input type="file" webkitdirectory data-testid="folder" onchange="${listed}">
+      <input type="file" data-testid="plain" onchange="document.title = 'plain'">
+      <button onclick="const picker = document.createElement('input'); picker.type = 'file'; picker.webkitdirectory = true; picker.onchange = function () { ${listed} }; picker.click()">Pick folder</button>
+      <button onclick="const picker = document.createElement('input'); picker.type = 'file'; picker.onchange = () => { document.title = 'picked'; }; picker.click()">Pick files</button></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    const byTestId = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
+    const base = path.basename(folder);
+    const uploaded = `${base}/a.txt,${base}/sub/b.txt`;
+    // Chromium lists the directory in a later task, and the input's change event fires after it.
+    await surface.perform((await byTestId('folder')).ref, { kind: 'setInputFiles', paths: [folder] }, operation);
+    await expect.poll(() => windows.require().page.title()).toBe(uploaded);
+    await windows.require().page.evaluate(() => (document.title = ''));
+    await surface.perform((await named('button', 'Pick folder')).ref, { kind: 'setInputFiles', paths: [folder] }, operation);
+    await expect.poll(() => windows.require().page.title()).toBe(uploaded);
+    await expect(surface.perform((await byTestId('plain')).ref, { kind: 'setInputFiles', paths: [folder] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/takes no directory/) });
+    await expect(surface.perform((await named('button', 'Pick files')).ref, { kind: 'setInputFiles', paths: [folder] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/takes no directory/) });
+    // A directory beside another path is no folder upload.
+    await expect(surface.perform((await byTestId('folder')).ref, { kind: 'setInputFiles', paths: [folder, path.join(folder, 'a.txt')] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/one directory alone/) });
+    // An input with webkitdirectory lets the user pick a folder only: a file, from disk or from memory, is refused.
+    await expect(surface.perform((await byTestId('folder')).ref, { kind: 'setInputFiles', paths: [path.join(folder, 'a.txt')] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/takes a directory/) });
+    await expect(surface.perform((await byTestId('folder')).ref, note, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/takes a directory/) });
+    await expect(surface.perform((await named('button', 'Pick folder')).ref, { kind: 'setInputFiles', paths: [path.join(folder, 'a.txt')] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/takes a directory/) });
+    expect(await windows.require().page.title()).toBe(uploaded);
+  });
+
+  it('gives the files to a file chooser\'s input the app never put in the document', async () => {
+    const page = `<body><button onclick="const picker = document.createElement('input'); picker.type = 'file'; picker.onchange = () => { document.title = picker.files[0].name + ' ' + picker.files[0].type; }; picker.click()">Pick</button></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    await surface.perform((await named('button', 'Pick')).ref, note, operation);
+    expect(await windows.require().page.title()).toBe('note.txt text/plain');
+  });
+});
+
 describe('pixels', () => {
   it('withholds the pixels when the page takes the masks away', async () => {
     const page = `<body style="margin:0"><iframe style="border:0;width:300px;height:200px" srcdoc="<body style=margin:0;background:red>"></iframe><script>new MutationObserver((records) => { for (const record of records) for (const node of record.addedNodes) if (node.popover) node.remove(); }).observe(document.documentElement, { childList: true });</script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
@@ -1179,12 +1367,12 @@ describe('pixels', () => {
 
   it('masks a nested document in a page its root zooms', async () => {
     const page = `<html style="zoom:2"><body style="margin:0"><div style="height:20px"></div><iframe style="border:0;margin-left:30px;width:100px;height:50px" srcdoc="<body style=margin:0;background:red>"></iframe></body></html>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
     const { pixels } = await withPixels(devtools, await readWindow(devtools, window), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
-    const rgba = new Transformer(pixels!.data).rawPixelsSync();
+    const rgba = decodeSync(pixels!.data).data;
     let red = 0;
     for (let at = 0; at < rgba.length; at += rgba.length / (pixels!.width * pixels!.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
     expect(red).toBe(0);
@@ -1192,13 +1380,13 @@ describe('pixels', () => {
 
   /** An observation with pixels of a window showing `page`, and how many of its pixels are red. */
   async function observed(page: string): Promise<{ readonly pixels: boolean; readonly red: number; readonly masked: number | undefined }> {
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
     const { pixels, maskedRegionCount } = await withPixels(devtools, await readWindow(devtools, window), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     if (pixels === undefined) return { pixels: false, red: 0, masked: maskedRegionCount };
-    const rgba = new Transformer(pixels.data).rawPixelsSync();
+    const rgba = decodeSync(pixels.data).data;
     let red = 0;
     for (let at = 0; at < rgba.length; at += rgba.length / (pixels.width * pixels.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
     return { pixels: true, red, masked: maskedRegionCount };
@@ -1216,7 +1404,7 @@ describe('pixels', () => {
 
   it('refuses a screenshot when a password field appears, or a masked element moves, after the masks are placed', async () => {
     const refusal = async (reaction: string): Promise<string> => {
-      const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(`<body style="margin:0">${RED_FRAME}${onMasks(reaction)}</body>`))}));`);
+      const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(`<body style="margin:0">${RED_FRAME}${onMasks(reaction)}</body>`)}));`);
       await launch();
       return String(await screenshotFile(new DevTools(), windows.require(), directory, 'shot.png', () => undefined).then(() => 'taken', (error: unknown) => error));
     };
@@ -1256,7 +1444,7 @@ describe('pixels', () => {
     const snapshot = { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } };
     const captures = await Promise.all([1, 2, 3].map(() => withPixels(devtools, raw, snapshot)));
     for (const { pixels } of captures) {
-      const rgba = new Transformer(pixels!.data).rawPixelsSync();
+      const rgba = decodeSync(pixels!.data).data;
       expect([rgba[0], rgba[1], rgba[2]]).toEqual([0, 0, 0]);
     }
   });
@@ -1274,7 +1462,7 @@ describe('pixels', () => {
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     const size = await window.page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     expect(pixels).toMatchObject({ width: size.width, height: size.height, scale: 1 });
-    const rgba = new Transformer(pixels!.data).rawPixelsSync();
+    const rgba = decodeSync(pixels!.data).data;
     const channels = rgba.length / (size.width * size.height);
     const middle = (Math.floor(size.height / 2) * size.width + Math.floor(size.width / 2)) * channels;
     // Scrolled into the green half: the document's top, which a clip that ignored the scroll would show, is red.
@@ -1291,7 +1479,7 @@ describe('pixels', () => {
     const corner = async (window: AppWindow): Promise<number[]> => {
       const raw = await readWindow(new DevTools(), window);
       const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
-      return [...new Transformer(pixels!.data).rawPixelsSync().subarray(0, 3)];
+      return [...decodeSync(pixels!.data).data.subarray(0, 3)];
     };
     const first = windows.require();
     await expect.poll(hidden, { timeout: 10_000 }).toEqual([false]);
@@ -1301,10 +1489,109 @@ describe('pixels', () => {
     await expect.poll(hidden, { timeout: 10_000 }).toEqual([false, false]);
     expect(await corner(windows.open().find((window) => window !== first)!)).toEqual([0, 0, 255]);
   });
+
+  it('captures the whole page, one image pixel per CSS pixel, on a dense display, and says how far it is scrolled', async () => {
+    const page = `<body style="margin:0;overflow-x:hidden"><div style="height:2000px;background:rgb(255,0,0)"></div><div style="height:2000px;background:rgb(0,128,0)"></div></body>`;
+    const { windows, launch } = pageApp(page, { width: 400, height: 300, scale: 2 });
+    await launch();
+    const window = windows.require();
+    await window.page.evaluate(() => scrollTo(0, 2500));
+    const raw = await readWindow(new DevTools(), window);
+    const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
+    expect(pixels).toMatchObject({ height: 4000, scale: 1, scroll: { x: 0, y: 2500 } });
+    const rgba = decodeSync(pixels!.data).data;
+    const channels = rgba.length / (pixels!.width * pixels!.height);
+    const at = (y: number): number[] => [...rgba.subarray(y * pixels!.width * channels, y * pixels!.width * channels + 3)];
+    expect(at(10)).toEqual([255, 0, 0]);
+    expect(at(3990)).toEqual([0, 128, 0]);
+    // The capture paints past the viewport without moving it.
+    expect(await window.page.evaluate(() => scrollY)).toBe(2500);
+  });
+
+  /** How many red pixels a PNG holds, and the RGB at one point of it. */
+  function inspect(png: Buffer): { readonly width: number; readonly height: number; readonly red: number; at(x: number, y: number): number[] } {
+    const { width, height, data: rgba } = decodeSync(png);
+    const channels = rgba.length / (width * height);
+    let red = 0;
+    for (let offset = 0; offset < rgba.length; offset += channels) if (rgba[offset]! > 200 && rgba[offset + 1]! < 50) red += 1;
+    return { width, height, red, at: (x, y) => [...rgba.subarray((y * width + x) * channels, (y * width + x) * channels + 3)] };
+  }
+
+  const PASSWORD = '<input type="password" value="hunter2" style="display:block;border:0;width:200px;height:40px;background:red">';
+
+  it('masks a password field and a nested document below the viewport in a whole-page screenshot', async () => {
+    const page = `<body style="margin:0;background:white"><div style="height:900px"></div>${PASSWORD}<div style="height:200px"></div>${RED_FRAME}<div style="height:200px"></div></body>`;
+    // One image pixel per CSS pixel, so the field's place in the page is its place in the file.
+    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    await launch();
+    const relative = await screenshotFile(new DevTools(), windows.require(), directory, 'page.png', () => undefined, { fullPage: true });
+    const image = inspect(readFileSync(path.join(directory, relative)));
+    expect(image.height).toBeGreaterThan(1300);
+    expect(image.red).toBe(0);
+    expect(image.at(100, 920)).toEqual([0, 0, 0]);
+  });
+
+  // The masks are fixed boxes measured at the current scroll: this holds only while the capture paints them where they show.
+  it('masks fields above, below, and fixed to the bottom of a scrolled window in a whole-page screenshot', async () => {
+    const fixed = '<input type="password" value="pinned" style="position:fixed;bottom:0;left:0;border:0;width:200px;height:30px;background:red">';
+    const page = `<body style="margin:0;background:white"><div style="height:100px"></div>${PASSWORD}<div style="height:900px"></div>${PASSWORD}<div style="height:300px"></div>${fixed}</body>`;
+    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    await launch();
+    const window = windows.require();
+    await window.page.evaluate(() => scrollTo(0, 500));
+    const relative = await screenshotFile(new DevTools(), window, directory, 'scrolled.png', () => undefined, { fullPage: true });
+    const image = inspect(readFileSync(path.join(directory, relative)));
+    expect(image.red).toBe(0);
+    expect(image.at(100, 120)).toEqual([0, 0, 0]);
+    expect(image.at(100, 1060)).toEqual([0, 0, 0]);
+    expect(await window.page.evaluate(() => scrollY)).toBe(500);
+  });
+
+  it('captures the whole page and its clip at the window\'s zoom, and reads the pixels back at one per CSS pixel', async () => {
+    const page = `<body style="margin:0;background:white"><div style="height:900px"></div>${PASSWORD}<div style="height:640px"></div></body>`;
+    const { app, windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    await launch();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1.5), undefined);
+    const window = windows.require();
+    await expect.poll(() => window.page.evaluate(() => devicePixelRatio)).toBe(1.5);
+    const whole = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'zoomed.png', () => undefined, { fullPage: true }))));
+    // 200 CSS pixels wide and 1580 tall, at 1.5 image pixels each.
+    expect([whole.width, whole.height, whole.red]).toEqual([300, 2370, 0]);
+    const clipped = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'zoomed-clip.png', () => undefined, { fullPage: true, clip: { x: 0, y: 900, width: 100, height: 40 } }))));
+    expect([clipped.width, clipped.height, clipped.at(10, 10)]).toEqual([150, 60, [0, 0, 0]]);
+    const raw = await readWindow(new DevTools(), window);
+    const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
+    expect(pixels).toMatchObject({ width: 200, height: 1580, scale: 1 });
+  });
+
+  it('refuses a whole-page capture past the pixels Electron paints in one screenshot, and takes a clip of it', async () => {
+    const page = `<body style="margin:0;background:white"><div style="height:20000px"></div></body>`;
+    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    await launch();
+    const window = windows.require();
+    const refused = await screenshotFile(new DevTools(), window, directory, 'tall.png', () => undefined, { fullPage: true }).then(() => undefined, (error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('past the 16384 pixels') });
+    const clipped = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'tall-clip.png', () => undefined, { fullPage: true, clip: { x: 0, y: 18000, width: 100, height: 100 } }))));
+    expect([clipped.width, clipped.height]).toEqual([100, 100]);
+  });
+
+  it('cuts a whole-page screenshot to a clip in the page, and refuses one with nothing of the page inside it', async () => {
+    const page = `<body style="margin:0;overflow-x:hidden"><div style="height:1000px;background:rgb(255,0,0)"></div><div style="height:1000px;background:rgb(0,128,0)"></div></body>`;
+    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    await launch();
+    const window = windows.require();
+    const relative = await screenshotFile(new DevTools(), window, directory, 'clip.png', () => undefined, { fullPage: true, clip: { x: 10, y: 1500, width: 50, height: 40 } });
+    const image = decodeSync(readFileSync(path.join(directory, relative)));
+    expect(image).toMatchObject({ width: 50, height: 40 });
+    const rgba = image.data;
+    expect([rgba[0], rgba[1], rgba[2]]).toEqual([0, 128, 0]);
+    const outside = await screenshotFile(new DevTools(), window, directory, 'far.png', () => undefined, { fullPage: true, clip: { x: 0, y: 5000, width: 10, height: 10 } }).then(() => undefined, (error: unknown) => error);
+    expect(outside).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('is outside the') });
+  });
 });
 
 describe('video', () => {
-  const page = (title: string, colour: string): string => `'data:text/html,' + ${JSON.stringify(encodeURIComponent(`<title>${title}</title><body style="margin:0;background:${colour}">`))}`;
+  const page = (title: string, colour: string): string => dataUrl(`<title>${title}</title><body style="margin:0;background:${colour}">`);
   const TWO_WINDOWS = `app.whenReady().then(async () => {
     await new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${page('One', 'rgb(255,0,0)')});
     await new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${page('Two', 'rgb(0,0,255)')});
@@ -1439,5 +1726,76 @@ describe('video', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await none.stop()).toEqual([]);
     expect(existsSync(path.join(directory, 'video', 'none.webm'))).toBe(false);
+  });
+});
+
+describe('held input across windows', () => {
+  it('applies a held modifier and mouse button in another window, releases them on up or close, and isolates a hung chord', async () => {
+    const html = `<input id="field" value="abc" /><script>globalThis.moves = []; globalThis.wheels = []; addEventListener('mousemove', (event) => globalThis.moves.push([event.buttons, event.shiftKey])); addEventListener('wheel', (event) => globalThis.wheels.push([event.buttons, event.shiftKey]));</script>`;
+    const { app, windows, launch } = appWith(`app.whenReady().then(async () => {
+      await new BrowserWindow({ show: false }).loadURL(${dataUrl(`<title>First</title>${html}`)});
+      await new BrowserWindow({ show: false }).loadURL(${dataUrl(`<title>Second</title>${html}`)});
+      await new BrowserWindow({ show: false }).loadURL(${dataUrl(`<title>Third</title>${html}`)});
+    });`);
+    await launch();
+    await expect.poll(() => windows.open().length, { timeout: 10_000 }).toBe(3);
+    const [first, second, third] = windows.open();
+
+    await first!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(3, 3); }', undefined);
+    await second!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(3, 3); }', undefined);
+
+    await first!.page.keyboard.down('Shift');
+    await first!.page.mouse.move(220, 120);
+    await first!.page.mouse.down('left');
+    await first!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(3, 3); }', undefined);
+
+    // The wheel goes before the edit: on Linux, Chromium can drop a wheel event sent right after a text edit in a hidden window, held input or not.
+    await second!.page.mouse.move(30, 30);
+    await second!.page.mouse.wheel(0, 40);
+    await second!.page.keyboard.press('ArrowLeft');
+    await second!.page.keyboard.press('Backspace');
+    await expect.poll(() => second!.page.evaluateInPage('() => [document.getElementById("field").value, globalThis.moves.at(-1), globalThis.wheels.at(-1)]', undefined)).toEqual(['ab', [1, true], [1, true]]);
+
+    await second!.page.keyboard.up('Shift');
+    await second!.page.mouse.up('left');
+
+    await first!.page.keyboard.press('ArrowLeft');
+    await first!.page.keyboard.press('Backspace');
+    await first!.page.mouse.move(40, 40);
+    expect(await first!.page.evaluateInPage('() => [document.getElementById("field").value, globalThis.moves.at(-1)]', undefined)).toEqual(['ac', [0, false]]);
+
+    // Input held only on `third` is released on close, while keys and buttons also held on `first` stay held.
+    await first!.page.keyboard.down('Shift');
+    await first!.page.mouse.down('left');
+    await third!.page.keyboard.down('Shift');
+    await third!.page.keyboard.down('Meta');
+    await third!.page.mouse.move(20, 20);
+    await third!.page.mouse.down('left');
+    await third!.page.mouse.down('right');
+    await app.closeWindow(third!.page);
+    await first!.page.mouse.move(50, 50);
+    expect(await first!.page.evaluateInPage('() => globalThis.moves.at(-1)', undefined)).toEqual([1, true]);
+    await first!.page.keyboard.up('Shift');
+    await first!.page.mouse.up('left');
+    await first!.page.mouse.move(60, 50);
+    expect(await first!.page.evaluateInPage('() => globalThis.moves.at(-1)', undefined)).toEqual([0, false]);
+
+    // A chord timed out on a blocked window fails with ACTION_MAY_HAVE_COMMITTED and never leaks its modifier into another window.
+    // The page announces the loop from inside the same script, so the chord starts only once the renderer is busy.
+    const busy = new Promise<void>((resolve) => {
+      const off = second!.page.session.on('Runtime.consoleAPICalled', ({ args }) => {
+        if (args[0]?.value !== 'e2e-busy-loop') return;
+        off();
+        resolve();
+      });
+    });
+    void second!.page.session.send('Runtime.evaluate', { expression: 'console.log("e2e-busy-loop"); const end = Date.now() + 5000; while (Date.now() < end) {}' }).catch(() => undefined);
+    await busy;
+    const shortOperation = { signal: new AbortController().signal, timeoutMs: 120, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const hungOutcome = await withBudget(shortOperation, 'press', (budget) => pressKey(second!, 'Control+A', budget)).then(() => 'resolved', (error: unknown) => error);
+    expect(hungOutcome).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/press timed out/) });
+    await first!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(2, 2); }', undefined);
+    await first!.page.keyboard.type('x');
+    expect(await first!.page.evaluateInPage('() => document.getElementById("field").value', undefined)).toBe('acx');
   });
 });

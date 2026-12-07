@@ -33,6 +33,7 @@ const KNOWN_KEYS = [
   'grantsAllPermissions',
   'launchArgumentValues',
   'fileApps',
+  'fullPageScreenshots',
   'keyboard',
   'fixtures',
   'isolation',
@@ -193,13 +194,8 @@ type EngineSpec<Fixtures extends object> = Fixtures extends object
     }
   : never;
 
-/**
- * The spec fields a literal `Platform` or a `'worker'` `Isolation` needs,
- * since an omitted `platform` is `undefined` at runtime and an omitted
- * `isolation` is `'attempt'`.
- */
-type DeclaredLiterals<Platform extends string, Isolation extends EngineIsolation> = (string extends Platform ? {} : { readonly platform: Platform }) &
-  ([Isolation] extends ['worker'] ? { readonly isolation: 'worker' } : {});
+/** The spec field a `'worker'` `Isolation` needs, since an omitted `isolation` is `'attempt'`. */
+type DeclaredIsolation<Isolation extends EngineIsolation> = [Isolation] extends ['worker'] ? { readonly isolation: 'worker' } : {};
 
 /**
  * Validates an engine and computes its capability set.
@@ -215,7 +211,7 @@ export function defineEngine<
   Fixtures extends object = {},
   Platform extends string = string,
   Isolation extends EngineIsolation = EngineIsolation,
->(declared: EngineSpec<Fixtures> & { readonly platform?: Platform; readonly isolation?: Isolation } & DeclaredLiterals<Platform, Isolation>): EngineHandle<Fixtures, Platform, Isolation> {
+>(declared: EngineSpec<Fixtures> & { readonly platform: Platform; readonly isolation?: Isolation } & DeclaredIsolation<Isolation>): EngineHandle<Fixtures, Platform, Isolation> {
   const spec = declared as Engine;
   if (typeof spec !== 'object' || spec === null) {
     throw new ConfigurationError('INVALID_CONFIG', 'defineEngine requires an engine object');
@@ -233,8 +229,8 @@ export function defineEngine<
       `declares spiVersion ${String(spec.spiVersion)}; this runner supports ${ENGINE_SPI_VERSION}`,
     );
   }
-  if (spec.platform !== undefined && (typeof spec.platform !== 'string' || spec.platform.trim() === '')) {
-    throw invalid(name, 'platform must be a non-empty string when declared');
+  if (typeof spec.platform !== 'string' || spec.platform.trim() === '') {
+    throw invalid(name, 'platform must be a non-empty string: the platform label the engine drives, such as web, ios, or android');
   }
   // A literal's unknown key is a misspelling or a misplaced tool; a class
   // instance's own fields are its state, so only literals are checked.
@@ -310,6 +306,12 @@ export function defineEngine<
   }
   if (spec.launchArgumentValues !== undefined && typeof spec.launchArgumentValues !== 'boolean') throw invalid(name, 'launchArgumentValues must be a boolean');
   if (spec.fileApps !== undefined && typeof spec.fileApps !== 'boolean') throw invalid(name, 'fileApps must be a boolean');
+  if (spec.fullPageScreenshots !== undefined) {
+    if (typeof spec.fullPageScreenshots !== 'boolean') throw invalid(name, 'fullPageScreenshots must be a boolean');
+    if (spec.fullPageScreenshots && spec.artifacts === undefined) {
+      throw invalid(name, 'declares fullPageScreenshots without artifacts: the full page is an artifacts.screenshot option');
+    }
+  }
   if (spec.isolation !== undefined && spec.isolation !== 'attempt' && spec.isolation !== 'worker') {
     throw invalid(name, `isolation must be 'attempt' or 'worker', got ${JSON.stringify(spec.isolation)}`);
   }
@@ -334,6 +336,7 @@ export function defineEngine<
   if (spec.grantsAllPermissions === true) handle['grantsAllPermissions'] = true;
   if (spec.launchArgumentValues === true) handle['launchArgumentValues'] = true;
   if (spec.fileApps === true) handle['fileApps'] = true;
+  if (spec.fullPageScreenshots === true) handle['fullPageScreenshots'] = true;
   if (spec.isolation === 'worker') handle['isolation'] = 'worker';
   if (spec.pointerActions !== undefined) {
     handle['pointerActions'] = declaredKinds(name, 'pointerActions', spec.pointerActions, POINTER_ACTION_KINDS);

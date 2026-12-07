@@ -16,6 +16,7 @@ import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import { defineTool, getToolContext } from '@e2e-dev/core/lib/agent/tool';
 import { z } from 'zod';
 import { fakeExecutorContext } from '../helpers/fake-executor-context.ts';
+import { stubEngine } from '../helpers/fake-engine.ts';
 
 function node(id: string, extra: Partial<SemanticNode> = {}): SemanticNode {
   return { ref: { id, revision: 'r1' }, ...extra };
@@ -38,7 +39,7 @@ function observation(tree: SemanticNode, pixels?: Observation['pixels']): Extrac
 const NO_REDACT = (text: string): string => text;
 
 /** An app log route with nothing in it, for a fake engine session. */
-const appLog = () => createEngineSession({ engine: undefined, targetName: 'web' }).appLog;
+const appLog = () => createEngineSession({ engine: stubEngine('web'), targetName: 'web' }).appLog;
 
 /** An observation feed for one step over a fake engine session whose screens come from `capture`. */
 function feedOver(
@@ -199,16 +200,16 @@ describe('prepareObservation', () => {
     expect(unavailable.pixels?.maskedRegionCount).toBe(3);
   });
 
-  it('passes on pixels the session withheld for masking and keeps the tree', () => {
+  it('passes on pixels the session withheld for masking and keeps the tree', async () => {
     const withheld: Observation = { ...observation(node('root')), pixelsWithheld: 'MASKING_UNPROVEN' };
     const prepared = prepareObservation(withheld, { redact: NO_REDACT, redactCut: NO_REDACT, maxBytes: 4_096 });
     assert(prepared.kind === 'semantic');
     expect(prepared.pixels).toBeUndefined();
     expect(prepared.pixelsWithheld).toBe('MASKING_UNPROVEN');
     expect(prepared.text).toBe('#root');
-    expect(pixelsForModel(prepared)).toEqual({ withheld: 'MASKING_UNPROVEN' });
+    expect(await pixelsForModel(prepared)).toEqual({ withheld: 'MASKING_UNPROVEN' });
     const untaken = prepareObservation(observation(node('root')), { redact: NO_REDACT, redactCut: NO_REDACT, maxBytes: 4_096 });
-    expect(pixelsForModel(untaken)).toEqual({ withheld: 'UNSUPPORTED_CAPABILITY' });
+    expect(await pixelsForModel(untaken)).toEqual({ withheld: 'UNSUPPORTED_CAPABILITY' });
   });
 
   it('serializes the tree with node references and indentation', () => {

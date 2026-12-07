@@ -24,7 +24,7 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { AppLogEntry, EngineObserveOptions, EngineSnapshot, EngineState, EngineTabs, VideoSegment } from './index.ts';
+import type { AppLogEntry, EngineObserveOptions, EngineScreenshotOptions, EngineSnapshot, EngineState, EngineTabs, VideoSegment } from './index.ts';
 import type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
 
 export type * from './contract.ts';
@@ -70,6 +70,8 @@ export type GrammarVerb =
   | 'hoverAt'
   /** A drag from one viewport point to another (`dragTo` in `pointerActions`), for a drag the tree does not list. */
   | 'dragAt'
+  /** A swipe between two bare viewport points, through the `swipeTo` pointer kind. */
+  | 'swipeAt'
   /** Keyboard input to whatever holds focus: `type` and `press` without a target. */
   | 'typeText'
   | 'pressKey'
@@ -142,8 +144,12 @@ export interface SessionApp {
 }
 
 export interface SessionArtifacts {
-  /** Captures a redacted screenshot and returns an artifact-relative path. */
-  screenshot(label: string | undefined, operation: OperationContext): Promise<string>;
+  /**
+   * Captures a redacted screenshot and returns an artifact-relative path;
+   * `options` fails with `UNSUPPORTED_CAPABILITY` on an engine that does not
+   * declare `fullPageScreenshots`.
+   */
+  screenshot(label: string | undefined, operation: OperationContext, options?: EngineScreenshotOptions): Promise<string>;
   /** Starts video recording. */
   startVideo?(operation: OperationContext): Promise<void>;
   /** Stops video recording and returns the segments written, in order. */

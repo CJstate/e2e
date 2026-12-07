@@ -251,7 +251,7 @@ function valueOf(node: AXNode | undefined, facts: DomFacts | undefined, role: st
  * tokens), and a scheme with no origin (`data:`, `javascript:`), whose path
  * is a whole file or script, as `scheme:…`. A relative link resolves against
  * the document's `<base href>`, else its URL. The web engine's own copy is
- * `originAndPath` in `packages/web/src/in-page/read-semantics.ts`: a change to
+ * `originAndPath` in `packages/dom/src/in-page/read-semantics.ts`: a change to
  * what either hides belongs in both. They differ in one place on purpose: this one shows a
  * `file:` path, since an Electron app's own pages are local files.
  */
@@ -306,7 +306,7 @@ const NATIVE_CONTROLS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'OPTIO
 /**
  * The roles an `aria-disabled` above an element reaches, as WAI-ARIA 1.2 and
  * Playwright's `toBeDisabled` list them. The web engine's in-page copy is
- * `ARIA_DISABLED_ROLES` in `packages/web/src/in-page/read-semantics.ts`.
+ * `ARIA_DISABLED_ROLES` in `packages/dom/src/in-page/read-semantics.ts`.
  */
 const ARIA_DISABLED_ROLES = new Set([
   'application', 'button', 'composite', 'gridcell', 'group', 'input', 'link', 'menuitem', 'scrollbar',

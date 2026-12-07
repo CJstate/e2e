@@ -83,7 +83,7 @@ export interface AgentSelection {
 export interface AgentContext {
   readonly engine: LocatorEngine;
   /**
-   * What the target's engine declares; empty for an agent-tools-only target.
+   * What the target's engine declares.
    * `artifacts` is the nearest declaration of pixel capture the SPI has: an
    * engine says whether it produces pixels only once `observe` asks.
    */
@@ -266,13 +266,13 @@ export class Invocation {
     if (observation.kind === 'semantic' && observation.truncated) {
       this.observationTruncated = true;
     }
-    if (this.pixelTier || observation.kind === 'pixels') this.recordPixels(observation);
+    if (this.pixelTier || observation.kind === 'pixels') await this.recordPixels(observation);
     return observation;
   }
 
   /** Records whether requested pixels actually became model input. */
-  private recordPixels(observation: AgentObservation): void {
-    const outcome = pixelsForModel(observation);
+  private async recordPixels(observation: AgentObservation): Promise<void> {
+    const outcome = await pixelsForModel(observation);
     if ('withheld' in outcome) {
       this.loseVision(outcome.withheld);
       return;

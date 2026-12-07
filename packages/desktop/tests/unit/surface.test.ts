@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDesktopFixture } from '../../src/desktop.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
-import { alive, failure, fakeDriver, killSpawned, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario } from '../helpers/fake-driver.ts';
+import { alive, failure, fakeDriver, killSpawned, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 
 const signal = new AbortController().signal;
 const surfaces: DesktopSurface[] = [];
@@ -42,6 +42,13 @@ function operation(origin: 'test' | 'agent' = 'test'): OperationContext {
 }
 
 const ok = (data: unknown): Answer => ({ ok: true, data });
+
+/** The worker's state directory the surface's app process keeps; fails when it has none, so a test names the cause. */
+function workerHome(surface: DesktopSurface): string {
+  const home = (surface as unknown as { appProcess: { home: string | undefined } }).appProcess.home;
+  if (home === undefined) throw new Error('the surface has no worker directory: it was not initialized');
+  return home;
+}
 
 /** A window list answer of the newest launched process. */
 function windows(list: (pid: number) => readonly Record<string, unknown>[], sleepMs?: number) {
@@ -344,7 +351,7 @@ describe('DesktopSurface: launching', () => {
   it('keeps the launch record of a launch whose process was never found, so the next run can quit it', async () => {
     const fake = fakeDriver({ launch: [failure('TIMEOUT', 'delivered_unverified')] });
     const { surface } = await initialized(fake);
-    const home = (surface as unknown as { home: string }).home;
+    const home = workerHome(surface);
     try {
       await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
       fake.lookupFails = true;
@@ -751,6 +758,9 @@ describe('DesktopSurface: reading', () => {
     await expect(surface.locate(placeholder, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     const textbox = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } } as const;
     await expect(surface.locate({ kind: 'filter', source: textbox, has: placeholder }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    // Under a selector too, before the selector itself is refused for want of a selector language.
+    const underSelector = { kind: 'selector', selector: 'input', scope: placeholder } as const;
+    await expect(surface.locate(underSelector, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('placeholder') });
     const named = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true }, name: { kind: 'string', value: 'Username', exact: true } } } as const;
     await expect(surface.locate(named, operation())).resolves.toHaveLength(1);
   });
@@ -1786,7 +1796,7 @@ describe('DesktopSurface: pixels', () => {
     // The unmasked capture goes to the worker's private directory, and is removed.
     const file = last<{ path: string; windowId: string }>(fake, 'screenshot')!;
     expect(file.windowId).toBe('w-mine');
-    expect(file.path.startsWith((surface as unknown as { home: string }).home)).toBe(true);
+    expect(file.path.startsWith(workerHome(surface))).toBe(true);
     expect(existsSync(file.path)).toBe(false);
     const observed = await surface.observe(operation(), { pixels: true });
     expect(observed.pixels).toMatchObject({ mediaType: 'image/png', width: 420, height: 352, scale: 1 });
@@ -1841,6 +1851,23 @@ describe('DesktopSurface: pixels', () => {
     while (fake.of('screenshot').length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
     controller.abort();
     expect(await observed).toMatchObject({ code: 'CANCELLED' });
+  });
+
+  it('keeps no screenshot, and returns no pixels, for a step cancelled while its capture is masked', async () => {
+    const shot = form();
+    for (const take of ['screenshot', 'observe'] as const) {
+      const controller = new AbortController();
+      // The read after the capture answers, then the step is cancelled: the masking and encoding that follow find it so.
+      const cancelAfterRead: Scripted = (fake) => {
+        if (fake.of('screenshot').length > 0) controller.abort();
+        return shot;
+      };
+      const { surface, fake } = await launched({ snapshot: [shot, cancelAfterRead], screenshot: [capture(shot)] }, { observe: false });
+      await startAttempt(surface);
+      const taken = take === 'screenshot' ? surface.screenshot('cancelled', { ...operation(), signal: controller.signal }) : surface.observe({ ...operation(), signal: controller.signal }, { pixels: true });
+      await expect(taken).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(fake.of('screenshot')).toHaveLength(1);
+    }
   });
 
   it('refuses a screenshot as a policy when a password field has no bounds to mask', async () => {
@@ -2021,7 +2048,7 @@ describe('DesktopSurface: quitting', () => {
 
   it('removes the launch record once the app quit, and the state directory at dispose', async () => {
     const { surface } = await launched({}, { observe: false });
-    const home = (surface as unknown as { home: string }).home;
+    const home = workerHome(surface);
     const record = JSON.parse(readFileSync(path.join(home, 'app.json'), 'utf8')) as { token: string; pid: number; started: number };
     expect(record).toMatchObject({ token: expect.any(String), pid: expect.any(Number), started: expect.any(Number) });
     await surface.endAttempt({ signal, timeoutMs: 5_000 });
@@ -2139,7 +2166,7 @@ describe('DesktopSurface: sweeping what killed workers left', () => {
     fake.startsUnreadable = true;
     const { surface } = await launched(fake, { observe: false });
     const pid = fake.pid;
-    const home = (surface as unknown as { home: string }).home;
+    const home = workerHome(surface);
     try {
       fake.lookupFails = true;
       await expect(surface.dispose({ signal, timeoutMs: 5_000 })).rejects.toThrow(/could not tell whether process/);
@@ -2184,7 +2211,7 @@ describe('DesktopSurface: sweeping what killed workers left', () => {
     try {
       const { surface, fake } = await initialized({});
       expect(existsSync(left)).toBe(false);
-      const home = (surface as unknown as { home: string }).home;
+      const home = workerHome(surface);
       expect(readFileSync(path.join(home, 'owner'), 'utf8')).toBe(`${process.pid}\n${fake.processStarted(process.pid)}`);
     } finally {
       rmSync(left, { recursive: true, force: true });

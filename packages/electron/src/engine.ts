@@ -59,6 +59,8 @@ export function electron(options: ElectronOptions = {}): ElectronEngine {
     perform: (ref, action, operation) => surface.perform(ref, action, operation),
     actions: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'setInputFilePayloads'],
     tapModifiers: true,
+    // Chromium paints the whole page past the viewport, and the masks with it.
+    fullPageScreenshots: true,
     performAt: (point, action, operation) => surface.performAt(point, action, operation),
     pointerActions: POINTER_ACTION_KINDS,
     keyboard: {
@@ -75,7 +77,7 @@ export function electron(options: ElectronOptions = {}): ElectronEngine {
       closeTab: (index, operation) => surface.closeTab(index, operation),
     },
     artifacts: {
-      screenshot: (label, operation) => surface.screenshot(label, operation),
+      screenshot: (label, operation, screenshotOptions) => surface.screenshot(label, operation, screenshotOptions),
       startVideo: (operation) => surface.startVideo(operation),
       stopVideo: () => surface.stopVideo(),
     },
@@ -100,7 +102,7 @@ function validateApp(app: EngineAppDeclaration, { targetName }: EngineAppCheckIn
   }
   if (app.bundleId !== undefined) throw new ConfigurationError('INVALID_CONFIG', `${where} declares app.bundleId, which an electron() target cannot launch; name the app with app.appPath`);
   if (app.permissions !== undefined) throw new ConfigurationError('INVALID_CONFIG', `${where} declares app.permissions, which an electron() target cannot set`);
-  const owned = app.launchArguments?.map(ownedArgument).find((reason) => reason !== undefined);
+  const owned = app.launchArguments?.map((argument) => ownedArgument(argument)).find((reason) => reason !== undefined);
   if (owned !== undefined) throw new ConfigurationError('INVALID_CONFIG', `${where} app.launchArguments ${owned}`);
   if (app.appPath === undefined && executablePath === undefined) {
     throw new ConfigurationError(

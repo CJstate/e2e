@@ -73,7 +73,7 @@ export function defineEngine<
   Fixtures extends object = {},
   Platform extends string = string,
   Isolation extends EngineIsolation = EngineIsolation,
->(spec: Engine & { readonly platform?: Platform; readonly isolation?: Isolation }): EngineHandle<Fixtures, Platform, Isolation>;
+>(spec: Engine & { readonly platform: Platform; readonly isolation?: Isolation }): EngineHandle<Fixtures, Platform, Isolation>;
 export function isEngineHandle(value: unknown): value is EngineHandle;
 
 export interface EngineHandle<
@@ -82,7 +82,7 @@ export interface EngineHandle<
   Isolation extends EngineIsolation = EngineIsolation,
 > extends Engine {
   readonly capabilities: ReadonlySet<EngineCapability>;
-  readonly platform?: Platform;
+  readonly platform: Platform;
   readonly isolation?: Isolation;
 }
 ```
@@ -122,7 +122,7 @@ rules:
 | `name` | Missing or empty. |
 | `version` | Missing or empty. |
 | `spiVersion` | Anything but `1`. |
-| `platform` | Empty. |
+| `platform` | Missing or empty. |
 | `workers` | Not a positive safe integer. |
 | `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Not a function. |
 | any other top-level key | On an object literal, `app` included: declare the app on the target and check it in `validateApp`. A class instance's own fields are not checked. |
@@ -135,6 +135,7 @@ rules:
 | `grantsAllPermissions` | Not a boolean. |
 | `launchArgumentValues` | Not a boolean. |
 | `fileApps` | Not a boolean. |
+| `fullPageScreenshots` | Not a boolean, or `true` without `artifacts`. |
 | `isolation` | Anything but `'attempt'` or `'worker'`. |
 | `keyboard`, `state`, `artifacts`, `session` | An unknown key or a non-function member. `keyboard` without `type` and `press`; `state` without both `capture` and `restore`; `artifacts` without `screenshot`; `startVideo` without `stopVideo`, or the reverse. |
 | `secrets` | Not an array of `secrets.get()` handles. |
@@ -147,8 +148,8 @@ An engine that declares them passes validation; the runner never calls them.
 
 ### Engine
 
-The body of one target. Every member but `name`, `version`, and
-`spiVersion` is optional; the members an engine implements decide its
+The body of one target. Every member but `name`, `version`, `spiVersion`,
+and `platform` is optional; the members an engine implements decide its
 [capabilities](#capabilities).
 
 | Member | Type |
@@ -169,6 +170,7 @@ The body of one target. Every member but `name`, `version`, and
 | [`grantsAllPermissions`](#capabilities) | `boolean` |
 | [`launchArgumentValues`](#engineappinfo) | `boolean` |
 | [`fileApps`](#capabilities) | `boolean` |
+| [`fullPageScreenshots`](#capabilities) | `boolean` |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
 | [`fixtures`](#contributed-fixtures) | factories |
 | [`isolation`](#fixture-isolation) | `'attempt' \| 'worker'` |
@@ -184,7 +186,7 @@ export interface Engine {
   readonly name: string;
   readonly version: string;
   readonly spiVersion: EngineSpiVersion;
-  readonly platform?: string;
+  readonly platform: string;
   readonly workers?: number;
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
   readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
@@ -202,6 +204,7 @@ export interface Engine {
   readonly grantsAllPermissions?: boolean;
   readonly launchArgumentValues?: boolean;
   readonly fileApps?: boolean;
+  readonly fullPageScreenshots?: boolean;
   readonly keyboard?: EngineKeyboard;
   readonly fixtures?: Readonly<Record<string, EngineFixtureFactory>>;
   readonly isolation?: EngineIsolation;
@@ -228,7 +231,7 @@ The members with no section of their own:
 | `name` | Shown in diagnostics. |
 | `version` | Recorded in reports and sessions. A saved session never restores across engine versions; a cached trace replays across them and re-finds its nodes. |
 | `spiVersion` | The contract version. Additive optional members never bump it; changed required semantics do. |
-| `platform` | The platform label: `web`, `ios`, `android`, or one of the engine's own. Tests filter on it through `platforms`, and tool packs are scoped by it; the harness attaches no meaning to any value. A target inherits it, and a target that names a platform of its own must agree with it. |
+| `platform` | The platform label: `web`, `ios`, `android`, or one of the engine's own. Tests filter on it through `platforms`, and tool packs are scoped by it; the harness attaches no meaning to any value. A target inherits it. |
 | `workers` | The most workers the target gets, such as the number of devices in a pool. The cap applies even when `config.workers` is higher. Omit it when the engine has no concurrency limit. |
 | `locate` | Resolves one expression to the nodes it matches right now, once. The harness owns polling, strictness, and staleness. |
 
@@ -277,6 +280,7 @@ member. Two gaps end differently:
 | `grantsAllPermissions: true` | - | - | `app.permissions: 'all'`, which the engine receives as `EngineAppInfo.allPermissions`. Without it, config load refuses `'all'`. |
 | `launchArgumentValues: true` | - | - | The object form of `app.launchArguments`, in `EngineAppInfo.launchArgumentValues`. |
 | `fileApps: true` | - | - | A target whose `app.url` is a `file:` URL, read from the disk of the machine the harness runs on. `validateApp` is told with `fileApp: true`. Without it, config load refuses a file `app.url`. |
+| `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` and `expect(screen).toHaveScreenshot({ fullPage })`, with every secure field on the page masked. A `clip` of the viewport needs no flag: the harness cuts it. Available from `e2e` 0.27.0. |
 | `performAt` + `pointerActions` | `pointer` | `observe` | One pointer action at a viewport point, with no node behind it. |
 | `keyboard.{type,press,dismiss?}` | `keyboard` | `observe` | Input to whatever holds focus. |
 | `fixtures.<name>` | `<name>` | - | A contributed fixture. |
@@ -361,6 +365,7 @@ An undeclared verb is absent from the toolset.
 | `close_tab` | `session.closeTab` |
 | `tap_at`, `hover_at` | the `tap` or `hover` kind, in `actions` or in `pointerActions` |
 | `drag_at` | the `dragTo` kind, in `actions` or in `pointerActions` |
+| `swipe_at` | the `swipeTo` kind in `pointerActions`, with no `dragTo` there. Available from `e2e` 0.27.0 |
 | `type_at` | `fill` or `keyboard` |
 | `press_at` | `press` or `keyboard` |
 | `select_at` | `selectOption` |
@@ -373,6 +378,9 @@ An undeclared verb is absent from the toolset.
 - `drag_at` goes through `performAt` with the `dragTo` pointer kind and the
   second point as its `target`. Without that kind it goes through `perform`
   when its two points land on two different listed nodes.
+- `swipe_at` goes through `performAt` with the `swipeTo` pointer kind and
+  the second point as its `target`. An engine that also declares the
+  `dragTo` pointer kind gets `drag_at` alone.
 - `type_at`, `press_at`, and `select_at` go through `perform` when the point
   lands on a node the tree lists. Elsewhere `type_at` and `press_at` fall
   back to `keyboard`.
@@ -397,6 +405,8 @@ engine.
 | `test.setup` sessions, the `session:` option | `state` |
 | `app.screenshot()`, assertion evidence, the failure screenshot | `artifacts` |
 | `locator.screenshot()` | `artifacts`, with `observe` and `locate`; the `scrollIntoView` action when declared |
+| `app.screenshot({ clip })` | `artifacts`, with `observe`. Available from `e2e` 0.27.0 |
+| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true`. Available from `e2e` 0.27.0 |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
 | `app.open()` | `session.open`; on a target with no app URL, `session.restart`, or `session.openLink` for a path on a target with `app.linkBase` |
 | `app.back()` | `session.back` |
@@ -842,6 +852,7 @@ export interface EngineObserveOptions {
   readonly pixels?: boolean;
   readonly pixelFallback?: boolean;
   readonly comparable?: boolean;
+  readonly fullPage?: boolean;
 }
 ```
 
@@ -852,9 +863,15 @@ export interface EngineObserveOptions {
 | `viewport` | The viewport `SemanticNode.rect` and `ViewportPoint` are measured in, in CSS pixels. |
 | `keyboardVisible` | Whether an on-screen keyboard is showing, as the engine measured it apart from `root`. Set `false` when it measured none; omit it only when the engine did not measure it. |
 | `pixels` | Masked pixels, when requested and producible; omitted otherwise. |
-| `options.pixels` | Requests masked viewport pixels for the same revision as the tree. |
+| `options.pixels` | Requests masked pixels of the viewport, or of the whole page with `fullPage`, for the same revision as the tree. |
 | `options.pixelFallback` | Permits the [pixel fallback](#pixel-fallback). |
 | `options.comparable` | The pixels are compared against a stored screenshot: hold system chrome, such as a status bar's clock and battery, in a fixed state where the platform can. |
+| `options.fullPage` | With `pixels`, the whole scrollable page rather than the viewport. Mask every secure field on the page and count them all in `maskedRegionCount`: the harness checks the count against the tree's secure nodes, so a tree read only to the viewport proves nothing below it. Only an engine that declares `fullPageScreenshots` receives it. Available from `e2e` 0.27.0. |
+
+Full-page pixels set `ObservationPixels.scroll` to how far the page is
+scrolled, in CSS pixels, and `scale` to image pixels per CSS pixel of the
+page. The harness moves every node rect by `scroll` to place masks on the
+page.
 
 #### Truncated trees
 
@@ -1516,10 +1533,11 @@ async locate(expression) {
   it. A browser engine answers with its own query engine, where `text` reads
   text content and never an accessible name.
 - A `selector` expression needs the `selector` option, which answers
-  synchronously. An engine whose selector language is asynchronous (a
-  DevTools query, a device daemon) queries every selector
-  `expressionSelectors(expression)` returns first, then answers from those
-  results.
+  synchronously. With a `scope`, the option gets the descendants of the
+  scope's matches, in one call. An engine whose selector language is
+  asynchronous (a DevTools query, a device daemon) queries every selector
+  `expressionSelectors(expression)` returns first, a scope's included, then
+  answers from those results.
 - A `frame` expression is `FRAME_NOT_FOUND`.
 - A `union` expression matches either branch in document order, without duplicate nodes.
 
@@ -1858,7 +1876,7 @@ or at a provider.
 
 | Member | Returns |
 | --- | --- |
-| `screenshot(label, context)` | `Promise<string>` |
+| `screenshot(label, context, options?)` | `Promise<string>` |
 | [`startVideo(context)`](#videos) | `Promise<void>` |
 | [`stopVideo(context)`](#videos) | `Promise<readonly VideoSegment[]>` |
 
@@ -1866,6 +1884,11 @@ or at a provider.
 screenshot is redacted: mask secure fields at the source. Every path is
 relative to the attempt artifact directory the engine received in
 `startAttempt`.
+Only an engine that declares `fullPageScreenshots` receives `options`, from
+`e2e` 0.27.0: the whole page, at the density a viewport screenshot has, and a
+`clip` in the page's CSS pixels to cut it to. Mask every secure field on the page, not only
+those in the viewport, and throw `TestError('INVALID_ARGUMENT')` when none of
+the clip is on the page.
 
 ```ts
 artifacts: {
@@ -1881,9 +1904,14 @@ artifacts: {
 
 ```ts
 export interface EngineArtifacts {
-  screenshot(label: string | undefined, context: OperationContext): Promise<string>;
+  screenshot(label: string | undefined, context: OperationContext, options?: EngineScreenshotOptions): Promise<string>;
   startVideo?(context: OperationContext): Promise<void>;
   stopVideo?(context: OperationContext): Promise<readonly VideoSegment[]>;
+}
+
+export interface EngineScreenshotOptions {
+  readonly fullPage: true;
+  readonly clip?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 }
 
 export type VideoSegment = VideoFile | VideoLink;
@@ -2057,6 +2085,7 @@ The factory runs once per attempt with an `EngineFixtureContext`:
 | `attachArtifact(kind, relativePath)` | Registers a file the current step produced under the attempt artifact directory. |
 | `attachViewport(viewport)` | Records the viewport the current step established. |
 | `locator(expression)` | Mints a public locator from a raw expression, such as a platform selector. |
+| `expressionOf(api, locator)` | Reads the expression behind a test's locator. Available from `e2e` 0.27.0. |
 | `screen(scope)` | Mints a screen scope whose every query is wrapped by `scope`, such as a nested document. |
 | [`expectable(target, factory)`](#expectations) | Makes `expect(fixture)` return matchers. |
 
@@ -2065,6 +2094,7 @@ The factory runs once per attempt with an `EngineFixtureContext`:
 | `INVALID_CONFIG` | The factory returns a plain surface, not one declared through `context.fixture`, the first time a test reaches for it. |
 | `APP_URL_REQUIRED` | `app.resolveUrl` on a target that declares no URL. |
 | `POLICY_DENIED` | `app.resolveUrl` with any scheme but `http:` and `https:` (`about:blank` aside). |
+| `INVALID_LOCATOR` | `expressionOf` with a value that is not an e2e locator, or one from another target's screen or another engine session. The message names `api`. |
 
 ```ts
 export type EngineFixtureFactory = (context: EngineFixtureContext) => object;
@@ -2088,6 +2118,7 @@ export interface EngineFixtureContext {
   ): void;
   attachViewport(viewport: { width: number; height: number; scale: number }): void;
   locator(expression: LocatorExpression): Locator;
+  expressionOf(api: string, locator: Locator): LocatorExpression;
   screen(scope: (expression: LocatorExpression) => LocatorExpression): Screen;
   expectable<T extends object, E extends object>(target: T, factory: () => E): T & Expectable<E>;
 }
@@ -2274,6 +2305,15 @@ export interface SemanticNode {
 
 The `selector` expression kind carries a platform-native selector string;
 `frame` scopes a query into a nested document.
+
+A `selector` with a `scope` runs from each node the scope matches, the way
+the platform chains one selector after another. `scope` is available from
+`e2e` 0.27.0. The web engine uses
+Playwright's `scope.locator(selector)`, and `resolveExpression` searches the
+scope's descendants. `browser.locator(selector, { within })` builds one
+through [`expressionOf`](#contributed-fixtures). An engine that resolves
+expressions itself must honor `scope`: one that ignores it matches the whole
+screen.
 
 ```ts
 export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValue' | 'testId';

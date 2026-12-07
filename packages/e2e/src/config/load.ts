@@ -7,7 +7,7 @@ import { onBun } from '../internal/runtime.ts';
 import { withConfigSecretReferences } from '@e2e-dev/core/lib/secrets';
 import type { E2EConfig } from '../run-types.ts';
 import { explainModuleError } from './diagnose.ts';
-import { freshModuleURL, registerLoader, runInLoad } from './esm-hooks.ts';
+import { importFreshModule, nextFreshLoadSequence, registerLoader } from './esm-hooks.ts';
 import { CONFIG_NAMES, JS_CONFIG_NAMES, TS_CONFIG_NAMES } from './names.ts';
 
 /** Spellings a config author might reach for that the loader does not read. */
@@ -131,16 +131,30 @@ export interface FreshLoad {
   readonly module: Promise<unknown>;
 }
 
-/** Process-unique sequence that keeps every fresh import's URL distinct. */
-let imports = 0;
+/** How many fresh imports this copy of e2e made on Bun, where no loader counts them for every copy. */
+let bunImports = 0;
 
 function importFresh(absolutePath: string, cacheKey: string, graph: boolean | string): FreshLoad {
-  imports += 1;
   registerLoader();
-  const key = `${cacheKey}-${imports}`;
+  // An older copy of e2e in the process keys its own loads `<cacheKey>-<n>`, and its cache keys can
+  // start with a target's name, so it can write any key that ends in a number; this copy's never do.
+  const key = onBun ? `${cacheKey}-${++bunImports}` : `${cacheKey}-${nextFreshLoadSequence()}-fresh`;
   const graphName = graph === true ? key : graph === false ? undefined : graph;
   if (onBun) return { key: undefined, module: import('./bun-loader.ts').then((loader) => loader.importFreshOnBun(absolutePath, graphName)) };
-  return { key, module: runInLoad(key, () => import(freshModuleURL(absolutePath, key, graphName))) };
+  return { key, module: importFreshModule(absolutePath, key, graphName) };
+}
+
+/** Every listener `onConfigLoaded` registered, told each config this process loads. */
+const loadedListeners = new Set<(config: E2EConfig, configPath: string) => void>();
+
+/**
+ * Tells `listener` the raw export and path of every config this process
+ * loads from now on, whichever command loads it: the CLI turns telemetry off this way
+ * for a config that says `telemetry: false`. Returns the unsubscribe.
+ */
+export function onConfigLoaded(listener: (config: E2EConfig, configPath: string) => void): () => void {
+  loadedListeners.add(listener);
+  return () => void loadedListeners.delete(listener);
 }
 
 /** Loads and returns the raw default export of a config module. */
@@ -179,5 +193,7 @@ export async function loadConfigModule(configPath: string, options: ConfigLoadOp
       `config ${configPath} ${found}; write export default { targets: [...] }${/\.m?js$/u.test(configPath) ? '' : ' satisfies E2EConfig'}`,
     );
   }
-  return defaultExport as E2EConfig;
+  const config = defaultExport as E2EConfig;
+  for (const listener of loadedListeners) listener(config, configPath);
+  return config;
 }

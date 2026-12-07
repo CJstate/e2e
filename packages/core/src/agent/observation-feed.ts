@@ -18,6 +18,7 @@ import { takesText } from '../internal/roles.ts';
 import { bound } from '../internal/text.ts';
 import { MAX_EVENT_DETAIL_CHARS, type StepAgentDetails, type VisionDegradation } from '../run/steps.ts';
 import { describeTarget } from './actions.ts';
+import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import { KEEP_SYSTEM_LOG, type ExecutorObservation, type ExecutorObserveOptions, type ExecutorReadOptions, type ExecutorReadResult, type ExecutorTarget } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
@@ -40,6 +41,7 @@ import type { OperationQueue } from './operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent, retryingObserve } from './phases.ts';
 import { HELD_STILL_MS, type SettleMode } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';
+import { toolOutputTexts } from './tool-output.ts';
 
 /**
  * Observations kept for resolving an id the newest one no longer carries.
@@ -55,6 +57,14 @@ const MAX_RECENT_OBSERVATIONS = 8;
  * the oldest dropped first past this many.
  */
 const MAX_SHOWN_TEXTS = 4_096;
+
+
+/**
+ * Strings the tools of a step returned, kept apart from the screens' so
+ * neither pushes the other out. Past this many the step's tool evidence is
+ * incomplete, and every typed value that is not literal counts as derived.
+ */
+const MAX_TOOL_OUTPUT_TEXTS = 1_024;
 
 /** A target resolved to a node of the observation it was found in. */
 export interface Resolved {
@@ -87,6 +97,10 @@ export class ObservationFeed {
   private semanticHistory = true;
   /** What the step's screens have shown, one string per node, oldest first; see MAX_SHOWN_TEXTS. */
   private readonly shown = new Set<string>();
+  /** What the step's tools returned; see MAX_TOOL_OUTPUT_TEXTS. */
+  private readonly toolTexts = new Set<string>();
+  /** True once `toolTexts` is known to miss part of what a tool returned. */
+  private toolTextsCut = false;
   /** The newest observations of the step, oldest first; see MAX_RECENT_OBSERVATIONS. */
   private readonly recent: SemanticAgentObservation[] = [];
   /**
@@ -134,6 +148,11 @@ export class ObservationFeed {
   /** What the step's screens have shown so far, one string per node; what a typed value is checked against. */
   shownText(): ReadonlySet<string> {
     return this.shown;
+  }
+
+  /** What a typed value is judged against (`derived.ts`): the step's screens, its tools' results, and whether pixels were shown. */
+  evidence(): Pick<StepEvidence, 'shown' | 'pixels' | 'toolOutput' | 'toolOutputTruncated'> {
+    return { shown: this.shown, pixels: this.pixelsSent, toolOutput: this.toolTexts, toolOutputTruncated: this.toolTextsCut };
   }
 
   /** True once a screenshot went to the model in this step; text drawn in it is not in `shownText`. */
@@ -195,7 +214,7 @@ export class ObservationFeed {
       const reusable = opening !== undefined && opening === this.newest && this.accounting.metrics.actionSteps === 0 &&
         (!pixels || opening.pixels !== undefined);
       const keepSystemLog = (options as { readonly [KEEP_SYSTEM_LOG]?: unknown })[KEEP_SYSTEM_LOG] === true;
-      return this.view(reusable ? opening : await this.observeNow('held-still', pixels), options, !keepSystemLog);
+      return await this.view(reusable ? opening : await this.observeNow('held-still', pixels), options, !keepSystemLog);
     });
   }
 
@@ -256,7 +275,7 @@ export class ObservationFeed {
    * semantic evidence is unavailable, and the `system` lines since the
    * previous look unless `takeSystemLog` is false, which leaves them for the next.
    */
-  private view(observation: AgentObservation, options: ExecutorObserveOptions, takeSystemLog = true): ExecutorObservation {
+  private async view(observation: AgentObservation, options: ExecutorObserveOptions, takeSystemLog = true): Promise<ExecutorObservation> {
     const systemLog = takeSystemLog ? this.systemLog() : undefined;
     const metadata = {
       revision: observation.revision,
@@ -265,7 +284,7 @@ export class ObservationFeed {
       ...(observation.tabs === undefined ? {} : { tabs: observation.tabs }),
       ...(systemLog === undefined ? {} : { systemLog }),
     };
-    const pixels = this.options.pixelsAllowed && (options.pixels === true || observation.kind === 'pixels') ? this.pixelsFor(observation) : {};
+    const pixels = this.options.pixelsAllowed && (options.pixels === true || observation.kind === 'pixels') ? await this.pixelsFor(observation) : {};
     if (observation.kind === 'pixels') {
       return { ...metadata, text: observation.text, treeUnavailable: true, truncated: true, ...pixels };
     }
@@ -477,6 +496,25 @@ export class ObservationFeed {
     }
   }
 
+  /**
+   * Remembers what a tool returned to the model, or the message it failed
+   * with: a value read off a tool result is this run's data as much as one
+   * read off a node, so typing it must not replay.
+   */
+  noteToolOutput(output: unknown): void {
+    const { texts, truncated } = toolOutputTexts(output, MAX_TOOL_OUTPUT_TEXTS);
+    if (truncated) this.toolTextsCut = true;
+    // A result can be noted twice (by `budgets.runTool` and by the loop), so only a text not yet kept counts against the cap.
+    for (const text of texts) {
+      if (this.toolTexts.has(text)) continue;
+      if (this.toolTexts.size >= MAX_TOOL_OUTPUT_TEXTS) {
+        this.toolTextsCut = true;
+        break;
+      }
+      this.toolTexts.add(text);
+    }
+  }
+
   /** One raw observation capture: retried at the engine, then redacted and bounded. */
   private async capture(pixels: boolean): Promise<AgentObservation> {
     this.opening = undefined;
@@ -523,8 +561,10 @@ export class ObservationFeed {
    * the same decision the judgment tier makes, recorded as a policy event
    * whenever it changes within the step.
    */
-  private pixelsFor(observation: AgentObservation): Pick<ExecutorObservation, 'pixels' | 'pixelsWithheld'> {
-    const outcome = pixelsForModel(observation);
+  private async pixelsFor(observation: AgentObservation): Promise<Pick<ExecutorObservation, 'pixels' | 'pixelsWithheld'>> {
+    const outcome = await pixelsForModel(observation);
+    // The resize runs off the event loop; a step that stopped meanwhile records nothing.
+    this.accounting.checkpoint();
     if ('withheld' in outcome) {
       this.recordPixelDecision('denied', outcome.withheld);
       this.visionDegraded = outcome.withheld;

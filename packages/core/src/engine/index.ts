@@ -272,6 +272,13 @@ export interface EngineFixtureContext {
   attachViewport(viewport: { width: number; height: number; scale: number }): void;
   /** Mints a public locator from a raw expression (a platform selector, say). */
   locator(expression: LocatorExpression): Locator;
+  /**
+   * The expression behind a test's locator, to build a new one on (a
+   * platform selector scoped inside it, say). Throws `INVALID_LOCATOR`
+   * naming `api` for a value that is not an e2e locator, or one made by
+   * another target's screen or another engine session.
+   */
+  expressionOf(api: string, locator: Locator): LocatorExpression;
   /** Mints a screen scope whose every query is wrapped by `scope` (a nested document, say). */
   screen(scope: (expression: LocatorExpression) => LocatorExpression): Screen;
   /**
@@ -335,8 +342,11 @@ export interface EngineStateCapability {
  * engine received in `startAttempt`.
  */
 export interface EngineArtifacts {
-  /** Captures a redacted screenshot; secure fields are masked at the source. */
-  screenshot(label: string | undefined, context: OperationContext): Promise<string>;
+  /**
+   * Captures a redacted screenshot; secure fields are masked at the source.
+   * Only an engine that declares `fullPageScreenshots` receives `options`.
+   */
+  screenshot(label: string | undefined, context: OperationContext, options?: EngineScreenshotOptions): Promise<string>;
   /**
    * Starts recording the surface. Declared together with `stopVideo`. An
    * attempt may start and stop more than once, never overlapping. A surface that has nothing to show yet (no page open) may
@@ -351,6 +361,23 @@ export interface EngineArtifacts {
    * one). An attempt that never showed anything returns none.
    */
   stopVideo?(context: OperationContext): Promise<readonly VideoSegment[]>;
+}
+
+/** What `EngineArtifacts.screenshot` captures when it is not the viewport. */
+export interface EngineScreenshotOptions {
+  /**
+   * The whole scrollable page, at the density a viewport screenshot has,
+   * with every secure field on the page masked, not only those in the
+   * viewport.
+   */
+  readonly fullPage: true;
+  /**
+   * The part of the page to keep, in CSS pixels from the page's top-left
+   * corner: finite, with a width and height above 0, as the harness checked.
+   * Keep the part of it on the page; throw `TestError('INVALID_ARGUMENT')`
+   * when none of it is.
+   */
+  readonly clip?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 }
 
 /**
@@ -626,7 +653,7 @@ export interface EngineDisposeContext extends EngineCleanupContext {
 }
 
 export interface EngineObserveOptions {
-  /** Requests masked viewport pixels for the same revision as the tree. */
+  /** Requests masked pixels of the viewport, or of the whole page with `fullPage`, for the same revision as the tree. */
   readonly pixels?: boolean;
   /** Allows independently masked pixels to replace a failed semantic capture. */
   readonly pixelFallback?: boolean;
@@ -636,6 +663,15 @@ export interface EngineObserveOptions {
    * in a fixed state: a status bar's clock, battery, and signal.
    */
   readonly comparable?: boolean;
+  /**
+   * With `pixels`, the whole scrollable page rather than the viewport, with
+   * `ObservationPixels.scroll` set to where the viewport sits in it. Mask
+   * every secure field on the page and count them all in
+   * `maskedRegionCount`: the harness checks the count against the tree's
+   * secure nodes, so a tree read only to the viewport proves nothing below
+   * it. Only an engine that declares `fullPageScreenshots` receives it.
+   */
+  readonly fullPage?: boolean;
 }
 
 /** The tabs a surface has open, as `EngineSnapshot.tabs` reports them. */
@@ -736,9 +772,9 @@ export interface Engine {
    * Platform label this engine drives (`web`, `ios`, `android`, or a label of
    * the engine's own). Tests filter on it through `platforms` and tool packs
    * are scoped by it; the harness attaches no meaning to any value. A target
-   * inherits it; a target that names a platform of its own must agree with it.
+   * inherits it.
    */
-  readonly platform?: string;
+  readonly platform: string;
   /**
    * The most workers this engine can serve at once for one target: one per
    * surface it drives concurrently (a device pool's size; 1 for a single
@@ -809,7 +845,7 @@ export interface Engine {
   /**
    * capability: pointer - requires observation. Performs one pointer action
    * at a viewport point, in the CSS pixels of `SemanticNode.rect`, with no
-   * node behind it: the agent's `tap_at`, `hover_at`, and `drag_at` verbs land
+   * node behind it: the agent's `tap_at`, `hover_at`, `drag_at`, and `swipe_at` verbs land
    * here with the point the model named in a screenshot (a shape on a canvas, a pin on
    * a map, a control in a system sheet or one the tree lists), and so do a test's
    * `screen.tapAt`, `screen.swipe({ from, to })`, and `tap({ position })`.
@@ -863,6 +899,16 @@ export interface Engine {
    * harness refuses a file `app.url` at config load.
    */
   readonly fileApps?: boolean;
+  /**
+   * The engine captures the whole scrollable page: `artifacts.screenshot`
+   * honors `EngineScreenshotOptions`, and `observe` honors `fullPage` beside
+   * `pixels`, for `app.screenshot({ fullPage })` and
+   * `toHaveScreenshot({ fullPage })`. Requires `artifacts`. A full-page
+   * capture masks every secure field on the page, not only those in the
+   * viewport. Without it the harness fails a full-page capture with
+   * `UNSUPPORTED_CAPABILITY` before it reaches the engine.
+   */
+  readonly fullPageScreenshots?: boolean;
   /** capability: keyboard - requires observation. Input to whatever holds focus; see `EngineKeyboard`. */
   readonly keyboard?: EngineKeyboard;
   /**
@@ -984,7 +1030,7 @@ export interface EngineHandle<
   readonly [engineBrand]: true;
   readonly capabilities: ReadonlySet<EngineCapability>;
   readonly [engineFixtures]?: Fixtures;
-  readonly platform?: Platform;
+  readonly platform: Platform;
   readonly isolation?: Isolation;
 }
 
