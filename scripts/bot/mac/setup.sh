@@ -130,8 +130,10 @@ else
     bot mkdir -p "$runner"
     bot tar -xz -C "$runner" < "$archive"
     rm -f "$archive"
-    # The token is good for an hour and for one registration.
-    bot env -C "$runner" ./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
+    # The token is good for an hour and for one registration. The runner
+    # keeps the PATH it is configured with for every job, and a LaunchAgent
+    # reads no shell profile, so Homebrew has to be on it here.
+    bot env -C "$runner" "PATH=$PATH" ./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
       --name "$(scutil --get LocalHostName)" --labels "$RUNNER_LABELS" ${RUNNER_GROUP:+--runnergroup "$RUNNER_GROUP"}
   fi
   # A LaunchAgent, not a daemon: the runner has to live in the GUI session
