@@ -722,8 +722,9 @@ const items = await electron.menu.items();
   Items macOS adds to Edit and Window are listed too, in the system's
   language. Separators, hidden items, and the system's Apple menu are not,
   so `click()` can't reach Restart or Log Out. `shortcut` is absent for a
-  key a native press can't press: `+`, shifted punctuation such as `?`, and
-  a shortcut that needs the Fn key.
+  key a native press can't press: `+`, shifted punctuation such as `?`, a
+  shortcut that needs the Fn key, and one that quits, logs out, or
+  force-quits, such as `Meta+Q`.
 - Electron updates `checked` up to a second after a click changed it. Check
   it with [`expect.poll`](/reference/expect#polling-a-value).
 - `click(path)` names the item by its labels from the menu bar down: a

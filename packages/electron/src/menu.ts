@@ -9,14 +9,25 @@ import type { Budget } from './budget.ts';
 import { driverCall, type DesktopDriver, type RawMenuItem } from './desktop-driver.ts';
 import { notActionable } from './errors.ts';
 import type { ElectronMenuItem } from './fixtures.ts';
+import { nativeCombo } from './native-keys.ts';
 
-/** The menu bar as a test reads it. */
+/** Whether a native press takes the shortcut: not one that quits, logs out, or force-quits. */
+function pressable(shortcut: string): boolean {
+  try {
+    nativeCombo(shortcut);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The menu bar as a test reads it, with a `shortcut` only where a native press can press it. */
 export function menuItems(raw: readonly RawMenuItem[]): ElectronMenuItem[] {
   return raw.map((item) => ({
     label: item.title,
     enabled: item.enabled,
     checked: item.checked,
-    ...(item.shortcut === undefined ? {} : { shortcut: item.shortcut }),
+    ...(item.shortcut === undefined || !pressable(item.shortcut) ? {} : { shortcut: item.shortcut }),
     ...(item.submenu === undefined ? {} : { submenu: menuItems(item.submenu) }),
   }));
 }

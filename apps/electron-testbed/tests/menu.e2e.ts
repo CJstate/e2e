@@ -41,6 +41,8 @@ test.describe('electron.menu', () => {
     expect(itemAt(items, 'Testbed', 'Unavailable')).toMatchObject({ enabled: false });
     expect(itemAt(items, 'Testbed', 'Advanced', 'Count Twice')).toMatchObject({ shortcut: 'Alt+Meta+K' });
     expect(itemAt(items, 'Edit', 'Select All')).toMatchObject({ shortcut: 'Meta+A' });
+    // A native press refuses Meta+Q, so Quit lists no shortcut.
+    expect(items[0]?.submenu?.find((item) => item.label.startsWith('Quit'))).not.toHaveProperty('shortcut');
     // A separator is no item.
     expect(itemAt(items, 'Testbed')?.submenu?.map((item) => item.label)).toEqual(['Count', 'Open Settings…', 'Unavailable', 'Remember Me', 'Advanced']);
   });

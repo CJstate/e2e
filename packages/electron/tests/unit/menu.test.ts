@@ -25,6 +25,8 @@ describe('menuItems', () => {
       { label: 'Open…', enabled: true, checked: false, shortcut: 'Meta+O' },
       { label: 'Open Recent', enabled: true, checked: false, submenu: [{ label: 'notes.txt', enabled: true, checked: false }] },
     ]);
+    // A native press refuses Meta+Q, so Quit lists none.
+    expect(menuItems(BAR)[0]?.submenu?.[0]).toEqual({ label: 'Quit Electron', enabled: true, checked: false });
   });
 });
 
