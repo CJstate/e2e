@@ -642,6 +642,12 @@ test.describe('flow', { serial: true }, () => {
     expect(hint('api/login.e2e.ts', 'api/login.e2e.js')).toContain('set tests on target "api" to a glob such as "api/login.e2e.js"');
   });
 
+  it('names an example test file the target globs match when no file is found', () => {
+    const hint = (tests: string): string => cli(project({ 'e2e.config.ts': configSource([fakeTarget('api', `, tests: '${tests}'`)]) }).dir, ['list']).stderr;
+    expect(hint('api/**/*.e2e.ts')).toContain('create a test file such as api/example.e2e.ts, or set tests on target "api"');
+    expect(hint('api/login.e2e.ts')).toContain('create a test file such as api/login.e2e.ts, or set tests on target "api"');
+  });
+
   it("carries no failure for a target the test's targets option now keeps it off", async () => {
     const created = project({ 'tests/a.e2e.ts': failsUntil('a', 'never'), 'e2e.config.ts': configSource([fakeTarget('api'), fakeTarget('ui')]) });
     expect((await runIt(created)).results.map((result) => [result.target.name, result.status])).toEqual([['api', 'failed'], ['ui', 'failed']]);

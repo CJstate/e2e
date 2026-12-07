@@ -11,7 +11,7 @@ import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from
 import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
-import { describeOffTarget, describeTargetTests, grepText, javascriptGlobs, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
+import { describeOffTarget, describeTargetTests, exampleTestFile, grepText, javascriptGlobs, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
 import { groupChain } from './registry.ts';
 import { isOffTarget, type SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -512,7 +512,8 @@ function describeNoTests(
     if (nearMisses.length > 0) {
       return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: rename to *.e2e.ts, or set ${setting} to a glob that matches`;
     }
-    return `${where}; create a test file such as tests/example.e2e.ts, or set ${setting}`;
+    const example = exampleTestFile(lists.map((list) => list.tests));
+    return `${where}; create a test file ${example === undefined ? 'that matches' : `such as ${example}`}, or set ${setting}`;
   }
   if (!files.some((file) => file.selected) && unmatchedPositionals.length > 0) {
     // A positional may be a whole path or just a file name, so a near miss is looked for as either.

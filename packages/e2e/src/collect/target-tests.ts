@@ -6,7 +6,7 @@
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
-import { compileGlob, compileGlobList, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
+import { compileGlob, compileGlobList, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
 import { excludingEntry, nearMissPrefixes, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest } from './collect.ts';
 
 /** What of a test's resolved options says whether it can run on a target. */
@@ -189,6 +189,23 @@ export function javascriptGlobs(tests: readonly string[], nearMisses: readonly s
   const { include, exclude } = compileGlobList(swapped);
   const selects = (file: string): boolean => include.some((glob) => matchesGlob(glob, file)) && !exclude.some((glob) => matchesGlob(glob, file));
   return own.every(selects) ? swapped : scanned;
+}
+
+/**
+ * A test file the `NO_TESTS` hint can tell the user to create, one that the
+ * lists' globs select: the file a glob with no wildcard names, else
+ * `example.e2e.ts` in a directory the globs read. Undefined when neither fits.
+ */
+export function exampleTestFile(lists: readonly (readonly string[])[]): string | undefined {
+  for (const tests of lists) {
+    const { include, exclude } = compileGlobList(tests);
+    const selects = (file: string): boolean => include.some((glob) => matchesGlob(glob, file)) && !exclude.some((glob) => matchesGlob(glob, file));
+    const named = include.find((glob) => literalPrefix(glob).length === glob.segments.length);
+    const candidates = [...(named === undefined ? [] : [literalPrefix(named).join('/')]), ...nearMissPrefixes(tests).map((prefix) => `${prefix === '' ? '' : `${prefix}/`}example.e2e.ts`)];
+    const file = candidates.find(selects);
+    if (file !== undefined) return file;
+  }
+  return undefined;
 }
 
 /**
