@@ -43,7 +43,7 @@ import { performAtPoint, performOnNode, pressKey, swipeWindow, typeText, type Ac
 import { AppProcess, DISCARD_CLOSE_MS, RESTART_CLOSE_MS, type AppDownload, type LaunchExtra } from './app-process.ts';
 import { answerWithin, Budget, withBudget } from './budget.ts';
 import { screenshotFile, screenshotName, withPixels } from './capture.ts';
-import { desktopDriver, driverCall, requireAccessibility, type DesktopDriver, type RawMenuItem } from './desktop-driver.ts';
+import { desktopDriver, driverCall, requireAccessibility, type DesktopDriver } from './desktop-driver.ts';
 import { DevTools } from './devtools.ts';
 import { DialogRouter, type DialogHandler } from './dialogs.ts';
 import type { ElectronMainModule, ElectronMenuItem } from './fixtures.ts';
@@ -52,7 +52,7 @@ import { checkJsonArgument, EvaluateError, functionSource } from './evaluate.ts'
 import { ensureFfmpeg } from './ffmpeg.ts';
 import { outsideApp } from './file-bound.ts';
 import { appPathProblem, describeExecutable, ensureElectronBinary, resolveExecutable } from './executable.ts';
-import { matchMenuPath, menuItems } from './menu.ts';
+import { menuItems, pressMenuPath } from './menu.ts';
 import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
 import { checkCwd, checkLaunchArguments, type ResolvedElectronOptions } from './options.ts';
@@ -464,50 +464,13 @@ export class ElectronSurface {
   /**
    * `electron.menu.click(path)`: waits for the item the path names to be
    * there and enabled, then presses it as choosing it from the open menu
-   * does, with the menus closed and the app where it is. The driver checks
-   * each level against the read the path was matched on as it presses: when
-   * the menu changed in between, it presses nothing, and the path is matched
-   * again on a new read.
+   * does, with the menus closed and the app where it is (`pressMenuPath`).
    */
   async clickMenu(menuPath: readonly (string | RegExp)[], operation: OperationContext): Promise<void> {
     this.failOnDialog();
     const driver = nativeDriver('electron.menu');
     const pid = this.app.pid();
-    await withBudget(operation, 'electron.menu.click', async (budget) => {
-      let reason = 'the menu bar was not read in time';
-      await pollCondition({
-        deadline: budget.waits,
-        signal: operation.signal,
-        negated: false,
-        evaluate: async () => {
-          let items: readonly RawMenuItem[];
-          try {
-            items = await driverCall(driver, budget, false, ({ timeoutMs }) => driver.menuBar(pid, timeoutMs));
-          } catch (cause) {
-            // An app still starting has no menu bar yet, and a busy one may not answer: read again.
-            if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
-            reason = cause.message;
-            return false;
-          }
-          const match = matchMenuPath(items, menuPath);
-          if (match.kind === 'ambiguous') throw new TestError('INVALID_ARGUMENT', `electron.menu.click: ${match.reason}`);
-          if (match.kind === 'none') {
-            reason = match.reason;
-            return false;
-          }
-          try {
-            await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: match.labels, titles: match.titles, ...call }));
-          } catch (cause) {
-            // Refused with nothing pressed: a level of the path changed since the read, or the item went or was disabled.
-            if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
-            reason = cause.message;
-            return false;
-          }
-          return true;
-        },
-        onTimeout: () => notActionable(`electron.menu.click: ${reason}`),
-      });
-    });
+    await withBudget(operation, 'electron.menu.click', (budget) => pressMenuPath(driver, budget, pid, menuPath));
     await this.traceScreen();
   }
 

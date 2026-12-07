@@ -4,7 +4,10 @@
  * against it.
  */
 
-import type { RawMenuItem } from './desktop-driver.ts';
+import { EngineError, pollCondition, TestError } from '@e2e-dev/core/engine';
+import type { Budget } from './budget.ts';
+import { driverCall, type DesktopDriver, type RawMenuItem } from './desktop-driver.ts';
+import { notActionable } from './errors.ts';
 import type { ElectronMenuItem } from './fixtures.ts';
 
 /** The menu bar as a test reads it. */
@@ -64,4 +67,49 @@ export function matchMenuPath(items: readonly RawMenuItem[], path: readonly (str
     level = item.submenu ?? [];
   }
   return { kind: 'item', labels, titles };
+}
+
+/**
+ * `electron.menu.click(path)` within its budget: reads the menu bar until the
+ * path names an enabled item that runs something, then presses it. The driver
+ * checks each level against the read the path was matched on as it presses:
+ * when the menu changed in between, it presses nothing, and the path is
+ * matched again on a new read. A path one read matches twice is
+ * `INVALID_ARGUMENT`; one that never matches is `NOT_ACTIONABLE` at the wait's
+ * end, with the last reason.
+ */
+export async function pressMenuPath(driver: DesktopDriver, budget: Budget, pid: number, path: readonly (string | RegExp)[]): Promise<void> {
+  let reason = 'the menu bar was not read in time';
+  await pollCondition({
+    deadline: budget.waits,
+    signal: budget.operation.signal,
+    negated: false,
+    evaluate: async () => {
+      let items: readonly RawMenuItem[];
+      try {
+        items = await driverCall(driver, budget, false, ({ timeoutMs }) => driver.menuBar(pid, timeoutMs));
+      } catch (cause) {
+        // An app still starting has no menu bar yet, and a busy one may not answer: read again.
+        if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
+        reason = cause.message;
+        return false;
+      }
+      const match = matchMenuPath(items, path);
+      if (match.kind === 'ambiguous') throw new TestError('INVALID_ARGUMENT', `electron.menu.click: ${match.reason}`);
+      if (match.kind === 'none') {
+        reason = match.reason;
+        return false;
+      }
+      try {
+        await driverCall(driver, budget, true, (call) => driver.menuClick({ pid, path: match.labels, titles: match.titles, ...call }));
+      } catch (cause) {
+        // Refused with nothing pressed: a level of the path changed since the read, or the item went or was disabled.
+        if (!(cause instanceof EngineError) || cause.code !== 'NOT_ACTIONABLE') throw cause;
+        reason = cause.message;
+        return false;
+      }
+      return true;
+    },
+    onTimeout: () => notActionable(`electron.menu.click: ${reason}`),
+  });
 }
