@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countPostOpenPushes, headPushTimes, summarize } from './pr-status.ts';
+import { summarize } from './pr-status.ts';
 
 const reply = (text: string) => `_[model] responding on behalf of Owner_\n\n${text}`;
 
@@ -16,6 +16,7 @@ function pr(overrides: Partial<Input['pr']> = {}): Input['pr'] {
     url: 'https://github.com/e2e-inc/e2e/pull/7',
     state: 'OPEN',
     headRefOid: 'abc123',
+    headRefName: 'topic',
     baseRefName: 'main',
     isDraft: false,
     labels: [],
@@ -124,48 +125,17 @@ test('conflicts, failures, and standing change requests are ACTION even while ch
   assert.equal(changesReq.verdict, 'ACTION');
 });
 
-test('postOpenPushes counts push times, not commit dates, and clusters close ones', () => {
-  const opened = '2026-09-28T10:00:00Z';
-  assert.equal(
-    countPostOpenPushes(opened, [
-      '2026-09-28T09:50:00Z',
-      '2026-09-28T10:00:30Z',
-      '2026-09-28T10:15:00Z',
-      '2026-09-28T10:15:30Z',
-      '2026-09-28T10:40:00Z',
-      '2026-09-28T11:05:00Z',
-    ]),
-    3,
-  );
-  // Two commits made seven minutes apart and pushed once have one check suite time.
+test('postOpenPushes counts the heads CI ran on after the first, not reruns', () => {
   const status = summarize({
     now: later,
-    pr: pr({
-      createdAt: opened,
-      commits: [{ committedDate: '2026-09-28T10:20:00Z' }, { committedDate: '2026-09-28T10:27:00Z' }],
-    }),
+    pr: pr(),
     threads: [thread(true), thread(false)],
     comments: [],
-    headPushes: ['2026-09-28T10:28:00Z'],
-    forcePushes: ['2026-09-28T10:45:00Z'],
+    ciHeads: ['a1', 'a1', 'b2', 'b2', 'c3'],
   });
   assert.equal(status.postOpenPushes, 2);
   assert.equal(status.resolvedThreads, 1);
-});
-
-test('headPushTimes skips the head the PR opened with, even when its suite starts late', () => {
-  const suite = (createdAt: string) => ({ nodes: [{ createdAt }] });
-  assert.deepEqual(
-    headPushTimes('2026-09-28T10:00:00Z', [
-      { committedDate: '2026-09-28T09:40:00Z' },
-      { committedDate: '2026-09-28T09:55:00Z', checkSuites: suite('2026-09-28T10:03:00Z') },
-      {
-        committedDate: '2026-09-28T10:20:00Z',
-        checkSuites: { nodes: [{ createdAt: '2026-09-28T10:22:00Z' }, { createdAt: '2026-09-28T10:21:00Z' }] },
-      },
-    ]),
-    ['2026-09-28T10:21:00Z'],
-  );
+  assert.equal(summarize({ now: later, pr: pr(), threads: [], comments: [] }).postOpenPushes, 0);
 });
 
 test("a human's comment blocks until the agent replies after it; bot comments never block", () => {
