@@ -620,7 +620,7 @@ docs/reference/web.mdx.
 ## Habits
 
 - Prefer user-visible names (roles, labels, text) over `browser.locator` or `getByTestId` (last resort).
-- APIs live in the same suite: `request.get('/api/users')` (relative to `app.baseUrl`; `request` sends no browser cookies, so serialize `browser.cookies(url)` into `headers.cookie` as `name=value` pairs joined by `; `, as in the fixture above) plus value matchers on `response.status` and `await response.json()`. `{ params }` adds a query, `{ json }` sends JSON, and `{ body }` takes text, a form (`URLSearchParams`), a multipart form (`FormData`), a `Blob`, or bytes; `expect(response).toBeOK()` checks a 2xx status, and `{ failOnStatusCode: true }` fails a setup call on a 4xx or 5xx answer.
+- APIs live in the same suite: `request.get('/api/users')` (relative to `app.baseUrl`; `request` sends no browser cookies, so serialize `browser.cookies(url)` into `headers.cookie` as `name=value` pairs joined by `; `, as in the fixture above) plus value matchers on `response.status` and `await response.json()`. `{ params }` adds a query, `{ json }` sends JSON, and `{ body }` takes text, a form (`URLSearchParams`), a multipart form (`FormData`), a `Blob`, or bytes; `expect(response).toBeOK()` checks a 2xx status, also on a setup call.
 - No sleeps or polling loops: wait for state via locators, `expect` `{ timeout }`, or `agent.waitFor(...)`.
 - `await` every step, `expect.poll`, and `toPass`, else `STEP_NOT_AWAITED`.
 - Assert required literal fragments with `toContain`, and semantic outcomes (where negation or phrasing can flip meaning) with `agent.assert`.
