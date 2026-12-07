@@ -39,16 +39,19 @@ export interface RawMenuItem {
 /**
  * The calls this engine makes, each as the crate declares it. The desktop
  * engine's `src/native.ts`, which the build writes from the crate, must
- * satisfy this: `tests/types/desktop-driver.ts` checks it, so a call or an
- * option the crate no longer takes fails the typecheck here too.
+ * satisfy this: `tests/types/desktop-driver.ts` checks it, so a call the
+ * crate drops, or an argument it adds or now requires, fails the typecheck
+ * here too. An option it drops does not: an object with one more property
+ * still passes. The members are properties, not methods, so their
+ * parameters are compared strictly rather than both ways.
  */
 export interface DesktopDriver {
-  status(): { readonly accessibility: boolean };
-  inputId(): number;
-  cancelInput(inputId: number): void;
-  menuBar(pid: number, timeoutMs: number): Promise<Envelope<readonly RawMenuItem[]>>;
-  menuClick(options: { pid: number; path: string[]; inputId?: number; timeoutMs: number }): Promise<Envelope<unknown>>;
-  press(options: { pid: number; windowId: string; combo: string; physical: boolean; inputId?: number; timeoutMs: number }): Promise<Envelope<unknown>>;
+  readonly status: () => { readonly accessibility: boolean };
+  readonly inputId: () => number;
+  readonly cancelInput: (inputId: number) => void;
+  readonly menuBar: (pid: number, timeoutMs: number) => Promise<Envelope<readonly RawMenuItem[]>>;
+  readonly menuClick: (options: { pid: number; path: string[]; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
+  readonly press: (options: { pid: number; windowId: string; combo: string; physical: boolean; inputId?: number; timeoutMs: number }) => Promise<Envelope<unknown>>;
 }
 
 /** The platform package that ships the driver built for each platform. */
