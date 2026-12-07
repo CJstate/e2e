@@ -439,7 +439,7 @@ fn click_shown(entry: &Entry, deadline: Instant) -> Outcome<()> {
     }
     let in_status_items = entry.home == Home::StatusItems;
     if in_status_items && ax_role == "AXMenuBarItem" {
-        return menus::click_status_item(element, deadline);
+        return menus::click_status_item(element, entry.pid, deadline);
     }
     let names = action_names(element, "click")?;
     if let Some(action) = ["AXPress", "AXOpen", "AXConfirm"].into_iter().find(|name| names.iter().any(|candidate| candidate == name)) {

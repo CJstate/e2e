@@ -47,6 +47,10 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
         };
         // Nothing clips a status item: it sits in the menu bar, outside every window.
         let Some(mut node) = walk.node(item, ITEM_LEVEL, false, None) else { continue };
+        // At the depth limit an item's children are counted, not read: its closed menu is none of what was left unread.
+        if open == Some(false) {
+            node.children_count = node.children_count.map(|count| count - 1).filter(|count| *count > 0);
+        }
         node.states.extend(open.map(|open| if open { "expanded" } else { "collapsed" }));
         // An item that shows only an image, and gives it no description, has its tooltip for a name, as on the web a
         // `title` names a control with no other name.
@@ -64,7 +68,8 @@ pub fn snapshot(request: Request) -> Outcome<Option<RawSnapshot>> {
 /// of one the app did not answer in time.
 fn answered(error: AXError) -> Outcome<()> {
     if error != ax::AX_CANNOT_COMPLETE {
-        return Ok(());
+        // Without the Accessibility permission every read fails like an element that is not there.
+        return still_trusted("the status items");
     }
     Err(Failure::refused(codes::APP_UNRESPONSIVE, "the app did not answer in time").with_details(serde_json::json!({ "retryable": true })))
 }

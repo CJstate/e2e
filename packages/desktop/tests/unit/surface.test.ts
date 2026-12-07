@@ -628,6 +628,14 @@ describe('DesktopSurface: reading', () => {
     expect(fake.of('press')).toEqual([]);
   });
 
+  it('gives a status item a new id once the app showed none in between', async () => {
+    const { surface } = await launched({ statusItems: [ok(statusItems(false)), ok(statusItems(false)), ok(null), ok(statusItems(false))] }, { observe: false });
+    const [first] = await surface.locate(testId('focus'), operation());
+    expect(await surface.locate(testId('focus'), operation())).toEqual([]);
+    const [again] = await surface.locate(testId('focus'), operation());
+    expect(again?.ref.id).not.toBe(first?.ref.id);
+  });
+
   it('acts on a status item while a test holds another window active', async () => {
     const { surface, fake } = await launched({ statusItems: [ok(statusItems(false))], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }])] }, { observe: false });
     await surface.activateWindow('w-panel', { signal, timeoutMs: 5_000 });

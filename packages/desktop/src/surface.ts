@@ -554,6 +554,8 @@ export class DesktopSurface {
         const error = translate(cause, reading.label, false);
         throw screen === undefined && error instanceof EngineError && error.code === 'NODE_STALE' ? new EngineError('NODE_STALE', error.message, { retryable: true, cause: STATUS_ITEMS_UNREAD }) : error;
       });
+      // An app that shows none any more has none of their identities left to keep.
+      if (raw === null) for (const identity of this.ids.keys()) if (identity.startsWith(`${STATUS_ITEMS}|`)) this.ids.delete(identity);
       const items = raw === null ? undefined : this.project(raw, STATUS_ITEMS, { interactive, ...(screen === undefined ? {} : { origin: screen.window }) });
       screen = screen === undefined || items === undefined ? (screen ?? items) : withStatusItems(screen, items);
     }

@@ -74,11 +74,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleFocus(_ sender: Any) {
         focusing.toggle()
+        showFocus()
+    }
+
+    private func showFocus() {
         focusItem.button?.title = focusing ? "Focus \(minutes):00" : "Focus"
     }
 
     @objc private func pickDuration(_ sender: NSMenuItem) {
         minutes = sender.tag
+        showFocus()
     }
 
     @objc private func openSettings(_ sender: Any) {

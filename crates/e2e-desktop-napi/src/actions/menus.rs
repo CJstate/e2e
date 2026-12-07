@@ -1,7 +1,7 @@
 //! What a click does to the menus on screen, and the waits for it: a menu a press opened, a pick from a status
 //! item's menu, and the status item's own toggle.
 
-use super::{MENU_SHOW_WAIT, perform, unread, until};
+use super::{MENU_SHOW_WAIT, perform, select, unread, until};
 use crate::ax::Element;
 use crate::failure::{Failure, Outcome, codes};
 use crate::status_items;
@@ -25,9 +25,9 @@ pub(super) fn settled(pid: i32, before: usize, deadline: Instant) {
 }
 
 /// A click on a status item, as the pointer's: it opens the item's menu, and closes the menu when it is open. A press
-/// sent to an item whose menu is open leaves the menu on screen, so that menu is cancelled in its place. An item with
+/// sent to an item whose menu is open leaves the menu on screen, so that menu is closed in its place, as a pop-up's is. An item with
 /// no menu (one that shows a popover, or acts by itself) takes the press and nothing is waited for.
-pub(super) fn click_status_item(item: &Element, deadline: Instant) -> Outcome<()> {
+pub(super) fn click_status_item(item: &Element, pid: i32, deadline: Instant) -> Outcome<()> {
     let Some(menu) = status_items::menu(item).map_err(|error| unread(error, "click"))? else {
         return perform(item, "AXPress", "click");
     };
@@ -36,9 +36,7 @@ pub(super) fn click_status_item(item: &Element, deadline: Instant) -> Outcome<()
         until(deadline.min(Instant::now() + MENU_SHOW_WAIT), || matches!(status_items::showing(&menu), Ok(true)));
         return Ok(());
     }
-    perform(&menu, "AXCancel", "click")?;
-    // The menu fades out: closed is when nothing of it has a place on screen.
-    if until(deadline, || matches!(status_items::showing(&menu), Ok(false))) {
+    if select::close_menu(pid, &menu) {
         return Ok(());
     }
     Err(Failure::unconfirmed(codes::ACTION_FAILED, "the status item's menu stayed open"))
