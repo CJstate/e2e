@@ -1951,7 +1951,7 @@ for (const source of ['inbox', 'profile', 'note']) {
     const replayed = await runExisting(project, { config });
 
     expect(replayed.results.map((result) => result.status)).toEqual(['passed', 'passed', 'passed']);
-    expect(actStep(replayed, 'inbox')?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 3 });
+    expect(actStep(replayed, 'inbox')?.cache).toMatchObject({ reason: 'gap', replayedActions: 2, totalActions: 3 });
     expect(actStep(replayed, 'inbox')?.explanation).toBe('code 2');
     for (const source of ['profile', 'note']) {
       expect(actStep(replayed, source)?.cache, source).toMatchObject({ mode: 'self-finalized', replayedActions: 3, totalActions: 3 });
@@ -1961,7 +1961,7 @@ for (const source of ['inbox', 'profile', 'note']) {
     expect(reads).toEqual({ inbox: 3, profile: 2, note: 2 });
   });
 
-  it('keeps a sign-in entry byte for byte while the fresh code each run types stays on screen', async () => {
+  it('records a sign-in entry again each run the emailed code changes', async () => {
     let code = '481920';
     const submitted: string[] = [];
     const mail = defineService({
@@ -1976,7 +1976,8 @@ for (const source of ['inbox', 'profile', 'note']) {
       }, { mutates: false });
     const model = installFakeLoopModel((call) => {
       const screen = [call.prompt, ...call.toolResults].join('\n');
-      const turn = call.prompt.includes('Cached replay already performed') ? call.toolResults.length + 1 : call.toolResults.length;
+      // After the hand-off the replay has tapped "Send code" and run read_code already.
+      const turn = call.prompt.includes('Cached replay already performed') ? call.toolResults.length + 2 : call.toolResults.length;
       if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Send code"/) } }];
       if (turn === 1) return [{ toolName: 'read_code', input: { address: 'ada@test' } }];
       if (turn === 2) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: code } }];
@@ -2035,8 +2036,8 @@ test('signs in with the emailed code', async ({ app, agent, screen }) => {
       const replayed = await runExisting(project, { config });
 
       expect(resultByTitle(replayed, 'signs in with the emailed code').status).toBe('passed');
-      expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 4 });
-      expect(cached()).toEqual(first);
+      expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 4 });
+      expect(cached()).not.toEqual(first);
     }
     expect(submitted).toEqual(['481920', '773311', '550142']);
   });

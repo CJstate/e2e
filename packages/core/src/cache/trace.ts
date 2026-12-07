@@ -392,10 +392,10 @@ export interface DismissKeyboardAction extends ActionBase {
 /**
  * Why a typed value was this run's data rather than the flow's, by the rule
  * that flagged it (`agent/derived.ts`): read off a screenshot, the whole name
- * or text of a node, a token with a digit shown as a word of its own, a
- * value a tool of the step returned, or a date or time reckoned from today.
+ * or text of a node, a token with a digit shown as a word of its own, or a
+ * date or time reckoned from today.
  */
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
+export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'date';
 
 /**
  * A gap that ends any replay rather than silently skipping what the grammar
@@ -587,15 +587,17 @@ function mapPointEnd<E extends TracePointEnd>(end: E, map: TraceTextMap): E | un
  * shape; `undefined` from `map`, or two keys it maps to one, aborts the
  * whole value.
  */
-function mapJsonText(value: JsonValue, map: TraceTextMap): JsonValue | undefined {
+export function mapJsonText(value: JsonValue, map: TraceTextMap): JsonValue | undefined {
   if (typeof value === 'string') return map(value);
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return each(value as readonly JsonValue[], (item) => mapJsonText(item, map));
   const entries: [string, JsonValue][] = [];
+  const keys = new Set<string>();
   for (const [key, item] of Object.entries(value)) {
     const mappedKey = map(key);
     const mapped = mapJsonText(item, map);
-    if (mappedKey === undefined || mapped === undefined || entries.some(([other]) => other === mappedKey)) return undefined;
+    if (mappedKey === undefined || mapped === undefined || keys.has(mappedKey)) return undefined;
+    keys.add(mappedKey);
     entries.push([mappedKey, mapped]);
   }
   // `fromEntries` defines each key, so a `__proto__` key stays an own property.

@@ -845,7 +845,7 @@
                   "cache": {
                     "mode": "missed",
                     "reason": "gap",
-                    "derived": "tool-output",
+                    "derived": "minted-token",
                     "replayedActions": 0,
                     "totalActions": 2
                   },

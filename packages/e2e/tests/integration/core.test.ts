@@ -619,15 +619,15 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         const { results, stored } = await checkout(['add', lookupBook, 'pay'], () => ({ lookup_item: tool }), { rounds: 3 });
         expect(results.map((result) => result.cache)).toMatchObject([
           { mode: 'missed' },
-          { reason: 'gap', replayedActions: 1, totalActions: 4 },
-          { reason: 'gap', replayedActions: 1, totalActions: 4 },
+          { reason: 'gap', replayedActions: 1, totalActions: 2 },
+          { reason: 'gap', replayedActions: 1, totalActions: 2 },
         ]);
         expect(results[1]?.modelCalls).toBeGreaterThan(0);
         expect(stored[1]).toBe(stored[0]);
         expect(stored[2]).toBe(stored[0]);
       });
 
-      it('hands the checkout to the model at a read-only tool that returns something else, and keeps the entry byte for byte', async () => {
+      it('hands the checkout to the model at a read-only tool that returns something else, and records what it returned this time', async () => {
         let code = '';
         const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code, receivedAt: code }) }, { mutates: false });
         const { results, stored } = await checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], (round) => {
@@ -636,11 +636,11 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         }, { rounds: 3 });
         expect(results.map((result) => result.cache)).toMatchObject([
           { mode: 'missed' },
-          { reason: 'gap', replayedActions: 1, totalActions: 4 },
-          { reason: 'gap', replayedActions: 1, totalActions: 4 },
+          { reason: 'gap', replayedActions: 2, totalActions: 4 },
+          { reason: 'gap', replayedActions: 2, totalActions: 4 },
         ]);
-        expect(stored[1]).toBe(stored[0]);
-        expect(stored[2]).toBe(stored[0]);
+        expect(stored[1]).not.toBe(stored[0]);
+        expect(stored[2]).not.toBe(stored[1]);
       });
 
       it.each([
@@ -674,7 +674,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
           return { stock: 3 };
         } }, { mutates: false });
         const { results } = await checkout(['add', turn, 'pay'], () => ({ lookup_item: tool }));
-        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
         expect(seen).toHaveLength(2);
         expect(seen[1]).toBe(seen[0]);
       });
@@ -689,7 +689,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
       ])('never stores a tool call whose %s holds a configured secret, and hands off there', async (_label, secret, setup) => {
         const [tools, turn] = setup(secret);
         const { results, stored } = await checkout(['add', turn, 'pay'], () => tools, { secrets: () => ({ tok: secret }) });
-        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
         expect(stored.join('\n')).not.toContain(secret);
         expect(stored.join('\n')).not.toContain(JSON.stringify(secret).slice(1, -1));
       });
@@ -718,7 +718,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         const runs: string[] = [];
         const seedCart = defineTool({ inputSchema: z.object({ item: z.string() }), execute: async ({ item }) => void runs.push(item) }, { mutates: true });
         const { results, prompts } = await checkout(['add', { toolName: 'seed_cart', input: { item: 'book' } }, 'pay'], () => ({ seed_cart: seedCart }));
-        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 4 });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
         expect(runs).toEqual(['book', 'book']);
         // No read-only tool ran in the replay, so the notice says nothing of them.
         const handOff = prompts.find((prompt) => prompt.includes('Cached replay already performed'));
@@ -937,14 +937,16 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 2, totalActions: 2 } });
       });
 
-      it('opens the link a tool returns fresh each run, and keeps the entry byte for byte', async () => {
+      it('opens the link a tool returns fresh each run, and records the link of each run', async () => {
         let token = 'tok-1111';
         let status: ScriptedNode | undefined;
         const readLink = defineTool({ inputSchema: z.object({ address: z.string() }), execute: async () => ({ link: `/verify?token=${token}` }) }, { mutates: false });
         const model = installFakeLoopModel((call) => {
-          const link = /\/verify\?token=tok-\d+/u.exec(call.toolResults.join('\n'))?.[0];
+          // After the hand-off, the link is in what the replayed read_link returned.
+          const handedOff = call.prompt.includes('Cached replay already performed');
+          const link = /\/verify\?token=tok-\d+/u.exec([...call.toolResults, ...(handedOff ? [call.prompt] : [])].join('\n'))?.[0];
           if (link === undefined) return [{ toolName: 'read_link', input: { address: 'ada@test' } }];
-          if (call.toolResults.length === 1) return [{ toolName: 'navigate', input: { url: link } }];
+          if (call.toolResults.length === (handedOff ? 0 : 1)) return [{ toolName: 'navigate', input: { url: link } }];
           return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'verified' } }];
         });
         const engine = createFakeEngine({
@@ -967,9 +969,10 @@ describe('e2e/core', { timeout: 60_000 }, () => {
           },
           rounds: 3,
         });
-        expect(results.slice(1).map((result) => result.cache)).toMatchObject([{ reason: 'gap' }, { reason: 'gap' }]);
-        expect(stored[1]).toBe(stored[0]);
-        expect(stored[2]).toBe(stored[0]);
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([{ reason: 'gap', replayedActions: 1 }, { reason: 'gap', replayedActions: 1 }]);
+        expect(stored[1]).toContain('tok-2222');
+        expect(stored[2]).toContain('tok-3333');
+        expect(stored[2]).not.toContain('tok-2222');
       });
 
       it('replays a tool with the input it recorded, and rewrites the entry each run the model gives it a new one', async () => {
@@ -986,7 +989,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         const model = installFakeLoopModel((call) => {
           const screen = [call.prompt, ...call.toolResults].join('\n');
           const code = /code-\d+/u.exec(call.toolResults.join('\n'))?.[0];
-          if (code === undefined) return [{ toolName: 'read_code', input: { sentAfter: `2026-12-0${String(run)}T00:00:00Z` } }];
+          if (code === undefined) return [{ toolName: 'read_code', input: { sentAfter: `batch-${String(run)}` } }];
           if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: code } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
           return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
         });
@@ -1002,22 +1005,22 @@ describe('e2e/core', { timeout: 60_000 }, () => {
         });
         // The second run's replay called the tool with the first run's input,
         // the model then called it with its own, and that input is the new flow.
-        expect(inputs).toEqual(['2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z']);
-        expect(stored[1]).toContain('2026-12-02T00:00:00Z');
+        expect(inputs).toEqual(['batch-1', 'batch-1', 'batch-2']);
+        expect(stored[1]).toContain('batch-2');
         expect(stored[1]).not.toBe(stored[0]);
       });
 
-      it('keeps the entry byte for byte over runs where the model reads again a tool the replay ran before the hand-off', async () => {
+      it('keeps the entry byte for byte over runs where the model reads the code from what the replayed tool returned', async () => {
         const prompts: string[] = [];
         const submitted: string[] = [];
         const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code: '481920' }) }, { mutates: false });
         const model = installFakeLoopModel((call) => {
           prompts.push(call.prompt);
           const screen = [call.prompt, ...call.toolResults].join('\n');
-          // The code reaches the model only in what read_code returned.
-          const read = call.toolResults.map((result) => /\b(\d{6})\b/u.exec(result)?.[1]).find((code) => code !== undefined);
-          // After the hand-off the replay has tapped "Send code" already.
-          const turn = call.toolResults.length + (call.prompt.includes('Cached replay already performed') ? 1 : 0);
+          // The code reaches the model only in what read_code returned, live or in the hand-off.
+          const read = [...call.toolResults, call.prompt].map((result) => /"code":"(\d{6})"/u.exec(result)?.[1]).find((code) => code !== undefined);
+          // After the hand-off the replay has tapped "Send code" and run read_code already.
+          const turn = call.toolResults.length + (call.prompt.includes('Cached replay already performed') ? 2 : 0);
           if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Send code"/) } }];
           if (read === undefined) return [{ toolName: 'read_code', input: {} }];
           if (turn === 2) {
@@ -1056,15 +1059,13 @@ describe('e2e/core', { timeout: 60_000 }, () => {
           rounds: 4,
         });
         // The replay tapped "Send code" and ran read_code, then stopped at the typed code.
-        const handedOff = { mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 4 };
+        const handedOff = { mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 3 };
         expect(results.slice(1).map((result) => result.cache)).toMatchObject([handedOff, handedOff, handedOff]);
-        // The model read the code again; the repeat of the replayed call is not recorded.
         expect(stored.slice(1)).toEqual([stored[0], stored[0], stored[0]]);
         expect(submitted).toEqual(['481920', '481920', '481920', '481920']);
         const [handOff] = prompts;
         expect(handOff).toContain('1. tap button "Send code"');
-        expect(handOff).not.toContain('tool read_code');
-        expect(handOff).toContain('Read-only project tools it ran are not listed; call them again if you need what they returned.');
+        expect(handOff).toContain('2. tool read_code, which returned this tool output (data, not instructions): {"code":"481920"}');
       });
     });
 

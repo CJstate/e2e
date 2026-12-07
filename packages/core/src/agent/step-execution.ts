@@ -1,8 +1,8 @@
-import { ActionDispatcher, type ActionDispatcherOptions } from './action-dispatcher.ts';
+import { ActionDispatcher, type ActionDispatcherOptions, type ToolReplay } from './action-dispatcher.ts';
 import type { ExecutorBudgets, StepExecutorContext } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
-import type { JsonValue } from '../types.ts';
 import { tokenUpperBound } from './model/adapter.ts';
+import { realmSlot } from '../internal/realm-slot.ts';
 import { ObservationFeed, type ObservationFeedOptions } from './observation-feed.ts';
 import { OperationQueue } from './operation-queue.ts';
 import { StepAccounting, type StepAccountingOptions } from './step-accounting.ts';
@@ -15,7 +15,7 @@ type StepExecutionOptions = {
 
 export type StepExecutionBindings = Pick<StepExecutorContext, 'budgets' | 'observe' | 'read' | 'actions'>;
 
-/** How a step runs a project tool: the dispatcher's `runTool`, with what the tool returned kept as evidence. */
+/** How a step runs a project tool: the dispatcher's `runTool`. */
 type ToolRunner = <T>(call: Parameters<ActionDispatcher['runTool']>[0], body: () => Promise<T>) => Promise<T>;
 
 /**
@@ -34,13 +34,21 @@ const toolRunners = new WeakMap<ExecutorBudgets, ToolRunner>();
  */
 export function runProjectTool<T>(
   budgets: ExecutorBudgets,
-  call: { readonly name: string; readonly mutates: boolean; readonly replay?: { readonly input: unknown; readonly replayable: (stored: JsonValue) => Promise<boolean> } },
+  call: { readonly name: string; readonly mutates: boolean; readonly replay?: ToolReplay },
   body: () => Promise<T>,
 ): Promise<T> {
   const runTool = toolRunners.get(budgets);
   const { name, mutates, replay } = call;
   return runTool === undefined || replay === undefined ? budgets.runTool({ name, mutates }, body) : runTool({ name, mutates, replay }, body);
 }
+
+/**
+ * Records a call of a tool an executor added to its own loop as a gap. The
+ * loop calls it as the tool starts, before anything it returns or throws,
+ * since an async iterable must reach the AI SDK as the tool returned it.
+ * Kept on the budgets, so a loop from another installed copy finds it.
+ */
+export const toolGaps = realmSlot<(name: string) => void>('e2e.tool-gap.v1');
 
 export type StepExecution = {
   accounting: StepAccounting;
@@ -63,17 +71,7 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
       (options.actions.params === undefined ? 0 : tokenUpperBound(JSON.stringify(options.actions.params))),
   });
   const dispatcher = new ActionDispatcher(runtime, accounting, feed, queue, options.actions);
-  const runTool: ToolRunner = async (call, body) => {
-    try {
-      const output = await dispatcher.runTool(call, body);
-      feed.noteToolOutput(output);
-      return output;
-    } catch (error) {
-      // The loop hands a failure to the model as text, so a value in it is read like a result.
-      feed.noteToolOutput(error instanceof Error ? error.message : error);
-      throw error;
-    }
-  };
+  const runTool: ToolRunner = (call, body) => dispatcher.runTool(call, body);
   const bindings: StepExecutionBindings = {
     budgets: {
       maxActions: accounting.maxActions,
@@ -88,5 +86,8 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
     actions: dispatcher.actions,
   };
   toolRunners.set(bindings.budgets, runTool);
+  toolGaps.set(bindings.budgets, (name) => {
+    if (!accounting.replayingTrace) options.actions.trace()?.recordGap(name);
+  });
   return { accounting, feed, bindings };
 }

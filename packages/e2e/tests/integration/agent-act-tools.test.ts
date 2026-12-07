@@ -51,10 +51,10 @@ describe('agent.act tools', () => {
   // Structured results, read as the model reads them: a value spelled by toJSON, and an id that is a key.
   // A result no cache can store and a throw make the call a gap; a stored result is checked again, and has changed.
   it.each([
-    ['a value', '({ issued: { toJSON: () => ticket } })', 'at action 1 of 2, tool next_ticket'],
-    ['a key', "({ [ticket]: 'open' })", 'at action 1 of 2, tool next_ticket: tool output changed'],
-    ['an error', "{ throw new Error('quota reached after ' + ticket); }", 'at action 1 of 2, tool next_ticket'],
-  ])('never replays %s a tool returned: the next run types its own', async (_shape, result, detail) => {
+    ['a value', '({ issued: { toJSON: () => ticket } })', { mode: 'missed', detail: 'at action 1 of 1, tool next_ticket' }],
+    ['a key', "({ [ticket]: 'open' })", { mode: 'agent-concluded', detail: 'at action 1 of 2, tool next_ticket: tool output changed' }],
+    ['an error', "{ throw new Error('quota reached after ' + ticket); }", { mode: 'missed', detail: 'at action 1 of 1, tool next_ticket' }],
+  ])('never replays %s a tool returned: the next run types its own', async (_shape, result, expected) => {
     const model = installFakeLoopModel(({ prompt, toolResults }) => {
       const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
       if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
@@ -80,7 +80,7 @@ describe('agent.act tools', () => {
       const second = await runExisting(project, options);
       expect(second.exitCode).toBe(0);
       const step = resultByTitle(second, 'types the ticket a tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', detail });
+      expect(step.cache).toMatchObject({ reason: 'gap', ...expected });
     } finally { project.cleanup(); }
   }, 120_000);
 
@@ -125,7 +125,7 @@ describe('agent.act tools', () => {
       expect(second.exitCode).toBe(0);
       expect(issued).toBe(2);
       const step = resultByTitle(second, 'types the ticket a loop tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
+      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', detail: 'at action 1 of 1, tool next_ticket' });
     } finally { project.cleanup(); }
   }, 120_000);
 

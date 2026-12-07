@@ -73,6 +73,16 @@ export const HARNESS_TOOL_NAMES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * Marks a tool whose calls the harness records itself: a grammar tool, as
+ * the action it runs, and a project tool from `createProjectTools`, through
+ * `budgets.runTool`. The tool loop records any other tool's call as a gap.
+ * A symbol key, so it survives the `{ ...tool, execute }` copies that guard
+ * and order tools on their way to the loop, and a registered one, so an
+ * executor built on another installed copy of the package reads it.
+ */
+export const RECORDED_BY_HARNESS = Symbol.for('e2e.recorded-by-harness.v1');
+
+/**
  * Every name `createGrammarTools` may hand out. The grammar owns these in the
  * model's vocabulary whatever the engine declares, so a project tool cannot
  * take one: it would be silently shadowed on one engine and live on another.

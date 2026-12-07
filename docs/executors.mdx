@@ -249,13 +249,18 @@ when the executor's own history or memory is the source of truth.
 
 When a replay stops partway, the runner calls `runStep` with
 `ctx.replayedPrefix`: the replayed actions and why replay stopped. Continue
-from the current screen without repeating them.
+from the current screen without repeating them. Only the built-in agent replays
+read-only project tools, so `replayedActions` for a custom executor never
+includes tool outputs.
 
 The cache records what a step does through `ctx.actions`. From `e2e` 0.27.0,
-every `runTool` call leaves a gap that the executor fills on replay (earlier
-releases leave a gap only for `mutates: true` calls). Entries are keyed by the
-configured agent and its context, not the executor, so changing an agent's
-executor keeps its entries.
+every `runTool` call and every tool an executor runs in its own tool loop
+(read-only or not, including one named like a built-in tool such as `read` or
+`locate`) ends the recording as a gap at its first call, and executors can't
+mark a tool as safe. Earlier releases left a gap only for `mutates: true` calls
+and replayed steps with loop tools whole. Entries are keyed by the configured
+agent and its context, not the executor, so changing an agent's executor keeps
+its entries.
 
 ## Driving the page yourself
 

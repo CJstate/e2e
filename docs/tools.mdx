@@ -117,31 +117,40 @@ rest of the step to the agent, or fails the step with `REPLAY_MISSING` under
 [`cache.strict`](/cache#fail-on-a-stale-recording). A tool passed to one `agent.act` call
 replays the same way, since the cached run passes it again.
 
-The input replays exactly as recorded and is part of the recorded flow. Give
-a tool an input that is the same on every run, such as a
-[`unique()`](/reference/agent#unique) address, rather than a time or anything
-else the model works out afresh: a new input each run rewrites the cache
-entry each run, and the replay calls the tool with last run's input.
+The input replays as recorded and is part of the recorded flow. Give a tool an
+input that stays the same on every run, such as a value from the instruction or
+a [`unique()`](/reference/agent#unique) address. If a read-only tool's input
+holds a value read off the screen, worked out from the current date, or read
+from a screenshot, e2e records that call as a gap and stops recording there.
+Object keys are checked too, and whole numbers below 1000 are never treated as
+values from the screen. Under `--strict-cache`, that gap fails with
+`REPLAY_MISSING`.
 
 A read-only tool must depend only on its input. A cached run calls it with
 no conversation messages, so a tool that reads the `messages` its `execute`
 options carry gets none of them on that run.
 
-A value the agent typed, selected, opened, or scrolled to that the tool
-returned, such as a test account's name, replays as recorded: the cached run
-reaches it only once the tool returned what it returned before. When the
-tool returns another value, the cached run stops at the tool, and the agent's
-new value doesn't change the cache entry.
+A value the agent used from a read-only tool, such as a test account's name,
+replays as recorded because replay runs the tool again and stops if the output
+differs. When replay hands off, the agent gets the redacted output of each
+read-only tool replay already ran, including the new output of a tool whose
+result changed, as JSON labeled as tool output to be read as data, not
+instructions. All outputs in one hand-off share a 16 KB limit, and any output
+that doesn't fit is replaced by a note saying it was left out. If the agent
+calls a tool again after the hand-off, e2e records that call.
 
-A cached run can call a read-only tool twice: once during the replay, and
-once more when the agent takes over and needs what the tool returned. So a
-read-only tool must return the same data when called again: no cursor,
-"mark as read", or other state it moves forward. e2e doesn't record that
-second call, so the cache entry doesn't grow.
+When a tool's output changes and the step passes in `read-write` mode, e2e
+updates the cache entry with the new recording. When a tool throws and the step
+still passes, e2e records it as usual. When the step fails after a project tool
+threw, e2e keeps the stored entry so a short tool outage doesn't delete a
+working entry, unless a value learned to be a secret turns up in the entry or
+in what a tool returned. Keep read-only tools side-effect free: no cursor,
+"mark as read", or other state that moves forward when called.
 
 A tool that returns a new value on every run costs a model call on every
-run. For a one-time code, the cached run replays up to the tool that reads
-the code, and the agent finishes the step:
+run and rewrites the cache entry on every `read-write` run. For a one-time
+code, the cached run replays up to the tool that reads the code, and the agent
+finishes the step:
 
 ```ts
 const readCode = defineTool(
@@ -166,12 +175,17 @@ email it finds can return last run's email.
 
 - Leave out of the output what changes on every run and doesn't matter to
   the step, such as a timestamp or a generated ID. It stops the cached run
-  at the tool on every run.
-- e2e records a call as a gap when the cached run couldn't run it again: a
-  tool with `needsApproval` or `toModelOutput`, one with no `inputSchema`, a
-  `jsonSchema()` schema without a `validate` function, a schema that changes
-  its input, a call that ran at the same time as another action or tool
-  call, or a call a [custom executor](/executors) makes through `runTool`.
+  at the tool on every run. A [`unique()`](/reference/agent#unique) value in a
+  tool's output replays only when it fills a whole text value, not when it sits
+  inside a longer text like `order-<id>`.
+- e2e records a call as a gap and stops recording there when the cached run
+  couldn't run it again: a tool with `needsApproval` or `toModelOutput`, one
+  with no `inputSchema`, a `jsonSchema()` schema without a `validate`
+  function, a schema that changes its input, a call that ran at the same time
+  as another action or tool call (recorded as a gap where the call started, so
+  replay hands over before that action), or a call a
+  [custom executor](/executors#replay-cache) makes through `runTool` or in its
+  own tool loop.
 - The output must be plain JSON: objects, arrays, strings, finite numbers,
   booleans, and `null`. The input must be plain JSON of at most 16 KB.
   Otherwise the call is a gap.

@@ -195,7 +195,9 @@ async function stepMessage(active: ActiveStep, tools: readonly ServedTool[], int
   const prefix = ctx.replayedPrefix;
   if (prefix !== undefined) {
     parts.push(
-      `A cached replay already performed these actions for this step: ${prefix.replayedActions.join('; ')}. It stopped (${prefix.stopReason}). Continue from the current screen; do not redo them.`,
+      prefix.replayedActions.length === 0
+        ? `A cached replay started this step and stopped (${prefix.stopReason}) before any recorded action completed. Continue from the current screen.`
+        : `A cached replay already performed these actions for this step: ${prefix.replayedActions.join('; ')}. It stopped (${prefix.stopReason}). Continue from the current screen; do not redo them.`,
     );
     if (prefix.uncertainAction !== undefined) {
       parts.push(`This replayed action may have taken effect although it failed: ${prefix.uncertainAction}. Check the screen before doing anything like it again.`);

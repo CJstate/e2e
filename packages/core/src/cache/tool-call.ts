@@ -28,10 +28,11 @@ const OUTPUT_LIMITS: JsonLimits = { maxDepth: 32, maxStringChars: Number.POSITIV
  * `limits`. Rejects what `JSON.stringify` would bend instead of keep: a
  * non-finite number (it writes `null`), a class instance such as a `Map`,
  * `Error`, `Date`, or `Promise` (it writes `{}` or a string), a function,
- * symbol, or bigint, a cycle, and an array with a hole (it writes `null`)
- * or a named property (it leaves it out). An `undefined` object entry is
- * left out, as JSON leaves it out, or refused when `limits` is exact, and so
- * is `-0`.
+ * symbol, or bigint, a cycle, an array with a hole (it writes `null`) or
+ * a named property (it leaves it out), and an object with a `toJSON`
+ * method, enumerable or not (it writes what that returns). An `undefined`
+ * object entry is left out, as JSON leaves it out, or refused when `limits`
+ * is exact, and so is `-0`.
  */
 function normalizePlainJson(value: unknown, limits: JsonLimits): JsonValue | undefined {
   const ancestors = new Set<object>();
@@ -44,6 +45,8 @@ function normalizePlainJson(value: unknown, limits: JsonLimits): JsonValue | und
     const proto: unknown = Object.getPrototypeOf(current);
     const isArray = Array.isArray(current);
     if (!isArray && proto !== Object.prototype && proto !== null) return undefined;
+    // `JSON.stringify`, and so the model, reads what `toJSON` returns, which the walk below never sees.
+    if ('toJSON' in current && typeof current.toJSON === 'function') return undefined;
     ancestors.add(current);
     try {
       if (isArray) {
@@ -88,7 +91,8 @@ function normalizePlainJson(value: unknown, limits: JsonLimits): JsonValue | und
  */
 export function holdsSecret(value: unknown, redact: (text: string) => string): boolean {
   const pending: unknown[] = [value];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+  while (pending.length > 0) {
+    const next = pending.pop();
     if (typeof next === 'string' || typeof next === 'number') {
       const text = String(next);
       if (redact(text) !== text) return true;
@@ -107,7 +111,8 @@ export function holdsSecret(value: unknown, redact: (text: string) => string): b
  */
 function storable(json: JsonValue | undefined, redact: (text: string) => string, maxBytes = Number.POSITIVE_INFINITY): JsonValue | undefined {
   if (json === undefined) return undefined;
-  return Buffer.byteLength(canonicalJson(json), 'utf8') <= maxBytes && !holdsSecret(json, redact) ? json : undefined;
+  const fits = maxBytes === Number.POSITIVE_INFINITY || Buffer.byteLength(canonicalJson(json), 'utf8') <= maxBytes;
+  return fits && !holdsSecret(json, redact) ? json : undefined;
 }
 
 /** A tool's output as plain JSON, or undefined when it is not plain JSON or holds a configured secret. */

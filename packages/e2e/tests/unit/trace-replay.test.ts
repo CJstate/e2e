@@ -200,10 +200,10 @@ describe('replayTrace', () => {
     });
     const returning = (result: ReplayToolResult): ReplayHost => ({ ...makeHost({}), callTool: async () => result });
 
-    it('goes on past a tool call that returns what it recorded, which the hand-off does not list', async () => {
+    it('goes on past a tool call that returns what it recorded, which the hand-off lists', async () => {
       const outcome = await replayTrace(returning({ status: 'ok', output: { ready: true } }), trace([tapUpgrade, recordedCall('check_ready', { ready: true }), { name: 'tool', summary: 'tool seed_cart' }]));
       expect(outcome).toMatchObject({ completed: false, executed: 2, stopReason: 'gap', stoppedAt: { index: 3 } });
-      expect(outcome.summaries).toEqual(['tap button "Upgrade"']);
+      expect(outcome.summaries).toEqual(['tap button "Upgrade"', 'tool check_ready']);
     });
 
     it('hands off at a call whose output changed in any field, before acting on stale data', async () => {
@@ -211,7 +211,7 @@ describe('replayTrace', () => {
         returning({ status: 'ok', output: { code: '918273', subject: 'Your code' } }),
         trace([tapUpgrade, recordedCall('read_inbox', { code: '482910', subject: 'Your code' }), typeEmail]),
       );
-      expect(outcome).toMatchObject({ completed: false, executed: 1, stopReason: 'gap', stoppedAt: { index: 2, why: 'tool output changed' } });
+      expect(outcome).toMatchObject({ completed: false, executed: 2, stopReason: 'gap', stoppedAt: { index: 2, why: 'tool output changed' } });
     });
 
     it.each<[string, ReplayToolResult, string]>([

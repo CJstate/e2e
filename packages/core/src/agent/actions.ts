@@ -19,6 +19,7 @@ import {
   type NodeActionName,
   type PointActionName,
   type PointPathActionName,
+  type RecordedAction,
   type TraceTargetDescriptor,
   type TracePosition,
 } from '../cache/trace.ts';
@@ -279,72 +280,142 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
       : 'to' in action
         ? describePlaced(action.to.under, action.to, redaction)
         : undefined;
-  const where = describeForSummary(target);
-  const safe = (value: string) => quote(redaction.redact(sanitizeText(value)));
-  const prose = (() => {
-    if (isNodeAction(action)) {
-      const said = NODE_ACTION_PROSE[action.name](where);
-      const held = 'modifiers' in action ? action.modifiers : undefined;
-      return held === undefined || held.length === 0 ? said : `${said} with ${held.join('+')} held`;
-    }
-    switch (action.name) {
-      case 'type':
-        return `type ${safe(action.value)} into ${where}`;
-      case 'typeSecret':
-        return `fill secret ${quote(action.secret)} into ${where}`;
-      case 'press':
-        return `press ${safe(action.key)} on ${where}`;
-      case 'select':
-        return `select ${safe(action.value)} in ${where}`;
-      case 'check':
-        return `${action.checked ? 'check' : 'uncheck'} ${where}`;
-      case 'upload':
-        return `upload ${action.paths.map(safe).join(', ')} to ${where}`;
-      case 'drag':
-        return `drag ${where} to ${describeForSummary(destination)}`;
-      case 'scroll':
-        return target === undefined ? `scroll ${action.direction}` : `scroll ${action.direction} on ${where}`;
-      case 'scrollUntil': {
-        const pages = action.screens === 0 ? 'already there' : `${String(action.screens)} ${action.screens === 1 ? 'screen' : 'screens'}`;
-        return target === undefined
-          ? `scroll ${action.direction} until ${safe(action.text)} shows (${pages})`
-          : `scroll ${action.direction} on ${where} until ${safe(action.text)} shows (${pages})`;
-      }
-      case 'navigate':
-        return `navigate to ${safe(action.url)}`;
-      case 'back':
-        return 'navigate back';
-      case 'resize':
-        return `resize the viewport to ${String(action.size.width)}x${String(action.size.height)}`;
-      case 'switchTab':
-        return `switch to tab ${String(action.tab + 1)}`;
-      case 'closeTab':
-        return `close tab ${String(action.tab + 1)}`;
-      case 'typeText':
-        return `type ${safe(action.value)} into the focused field${action.replace ? ', replacing its value' : ''}`;
-      case 'pressKey':
-        return `press ${safe(action.key)} on the focused field`;
-      case 'dismissKeyboard':
-        return 'dismiss the keyboard';
-      case 'tapAt':
-      case 'hoverAt': {
-        const at = `${POINT_ACTION_PROSE[action.name]} the point (${String(action.point.x)}, ${String(action.point.y)})`;
-        return target === undefined ? at : `${at} on ${where}`;
-      }
-      case 'dragAt':
-      case 'swipeAt': {
-        const { point: start } = action.from;
-        const { point: end } = action.to;
-        const from = `${action.name === 'dragAt' ? 'drag' : 'swipe'} from the point (${String(start.x)}, ${String(start.y)})${target === undefined ? '' : ` on ${where}`}`;
-        const to = `the point (${String(end.x)}, ${String(end.y)})${destination === undefined ? '' : ` on ${describeForSummary(destination)}`}`;
-        return `${from} to ${to}`;
-      }
-    }
-  })();
   return {
     target,
-    summary: bound(prose, MAX_TRACE_SUMMARY_CHARS),
+    summary: bound(actionProse(action, target, destination, redaction.redact), MAX_TRACE_SUMMARY_CHARS),
     ...(destination === undefined ? {} : { destination }),
+  };
+}
+
+/**
+ * The fields of an action its prose reads: those of a committed action and
+ * of a recorded one alike, so a summary can be built again from a recording
+ * with the ledger as it is now (`recordedSummary`).
+ */
+type ProseAction =
+  | { readonly name: NodeActionName; readonly modifiers?: readonly KeyModifier[] }
+  | { readonly name: 'type' | 'select'; readonly value: string }
+  | { readonly name: 'typeSecret'; readonly secret: string }
+  | { readonly name: 'press' | 'pressKey'; readonly key: string }
+  | { readonly name: 'check'; readonly checked: boolean }
+  | { readonly name: 'upload'; readonly paths: readonly string[] }
+  | { readonly name: 'drag' | 'back' | 'dismissKeyboard' }
+  | { readonly name: 'scroll'; readonly direction: ScrollDirection }
+  | { readonly name: 'scrollUntil'; readonly direction: ScrollDirection; readonly text: string; readonly screens: number }
+  | { readonly name: 'navigate'; readonly url: string }
+  | { readonly name: 'resize'; readonly size: ViewportSize }
+  | { readonly name: 'switchTab' | 'closeTab'; readonly tab: number }
+  | { readonly name: 'typeText'; readonly value: string; readonly replace: boolean }
+  | { readonly name: PointActionName; readonly point: ViewportPoint }
+  | { readonly name: PointPathActionName; readonly from: { readonly point: ViewportPoint }; readonly to: { readonly point: ViewportPoint } };
+
+/** One action's summary before its cut: its prose around the nodes it acted on, each value redacted. */
+function actionProse(
+  action: ProseAction,
+  target: TraceTargetDescriptor | undefined,
+  destination: TraceTargetDescriptor | undefined,
+  redact: (text: string) => string,
+): string {
+  const where = describeForSummary(target);
+  const safe = (value: string) => quote(redact(sanitizeText(value)));
+  if (isNodeAction(action)) {
+    const said = NODE_ACTION_PROSE[action.name](where);
+    const held = 'modifiers' in action ? action.modifiers : undefined;
+    return held === undefined || held.length === 0 ? said : `${said} with ${held.join('+')} held`;
+  }
+  switch (action.name) {
+    case 'type':
+      return `type ${safe(action.value)} into ${where}`;
+    case 'typeSecret':
+      return `fill secret ${quote(action.secret)} into ${where}`;
+    case 'press':
+      return `press ${safe(action.key)} on ${where}`;
+    case 'select':
+      return `select ${safe(action.value)} in ${where}`;
+    case 'check':
+      return `${action.checked ? 'check' : 'uncheck'} ${where}`;
+    case 'upload':
+      return `upload ${action.paths.map(safe).join(', ')} to ${where}`;
+    case 'drag':
+      return `drag ${where} to ${describeForSummary(destination)}`;
+    case 'scroll':
+      return target === undefined ? `scroll ${action.direction}` : `scroll ${action.direction} on ${where}`;
+    case 'scrollUntil': {
+      const pages = action.screens === 0 ? 'already there' : `${String(action.screens)} ${action.screens === 1 ? 'screen' : 'screens'}`;
+      return target === undefined
+        ? `scroll ${action.direction} until ${safe(action.text)} shows (${pages})`
+        : `scroll ${action.direction} on ${where} until ${safe(action.text)} shows (${pages})`;
+    }
+    case 'navigate':
+      return `navigate to ${safe(action.url)}`;
+    case 'back':
+      return 'navigate back';
+    case 'resize':
+      return `resize the viewport to ${String(action.size.width)}x${String(action.size.height)}`;
+    case 'switchTab':
+      return `switch to tab ${String(action.tab + 1)}`;
+    case 'closeTab':
+      return `close tab ${String(action.tab + 1)}`;
+    case 'typeText':
+      return `type ${safe(action.value)} into the focused field${action.replace ? ', replacing its value' : ''}`;
+    case 'pressKey':
+      return `press ${safe(action.key)} on the focused field`;
+    case 'dismissKeyboard':
+      return 'dismiss the keyboard';
+    case 'tapAt':
+    case 'hoverAt': {
+      const at = `${POINT_ACTION_PROSE[action.name]} the point (${String(action.point.x)}, ${String(action.point.y)})`;
+      return target === undefined ? at : `${at} on ${where}`;
+    }
+    case 'dragAt':
+    case 'swipeAt': {
+      const { point: start } = action.from;
+      const { point: end } = action.to;
+      const from = `${action.name === 'dragAt' ? 'drag' : 'swipe'} from the point (${String(start.x)}, ${String(start.y)})${target === undefined ? '' : ` on ${where}`}`;
+      const to = `the point (${String(end.x)}, ${String(end.y)})${destination === undefined ? '' : ` on ${describeForSummary(destination)}`}`;
+      return `${from} to ${to}`;
+    }
+  }
+}
+
+/**
+ * A recorded action's summary built again from its fields with `redact` as
+ * the ledger is now, or undefined when the recording does not keep what the
+ * summary showed: the pages a `scrollUntil` took, the node a swipe ended
+ * on, and the node under a point that kept no place inside it. A stored
+ * summary was cut before a secret the run learned later could be
+ * redacted; this one redacts the whole value first.
+ */
+export function recordedSummary(action: RecordedAction, redact: (text: string) => string): string | undefined {
+  const label = (descriptor: TraceTargetDescriptor | undefined) => (descriptor === undefined ? undefined : redactLabels(descriptor, redact));
+  switch (action.name) {
+    case 'tool':
+    case 'callTool':
+    case 'scrollUntil':
+    case 'swipeAt':
+      return undefined;
+    case 'tapAt':
+    case 'hoverAt':
+      return action.within === undefined ? undefined : bound(actionProse(action, label(action.within.target), undefined, redact), MAX_TRACE_SUMMARY_CHARS);
+    case 'dragAt':
+      return action.from.within === undefined || action.to.within === undefined
+        ? undefined
+        : bound(actionProse(action, label(action.from.within.target), label(action.to.within.target), redact), MAX_TRACE_SUMMARY_CHARS);
+    default:
+      return bound(actionProse(action, label('target' in action ? action.target : undefined), label('destination' in action ? action.destination : undefined), redact), MAX_TRACE_SUMMARY_CHARS);
+  }
+}
+
+/** A descriptor with the fields a summary shows redacted again. */
+function redactLabels(descriptor: TraceTargetDescriptor, redact: (text: string) => string): TraceTargetDescriptor {
+  const { name, text, placeholder, testId, within } = descriptor;
+  return {
+    ...descriptor,
+    ...(name === undefined ? {} : { name: redact(name) }),
+    ...(text === undefined ? {} : { text: redact(text) }),
+    ...(placeholder === undefined ? {} : { placeholder: redact(placeholder) }),
+    ...(testId === undefined ? {} : { testId: redact(testId) }),
+    ...(within === undefined ? {} : { within: redact(within) }),
   };
 }
 

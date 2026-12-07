@@ -19,7 +19,7 @@ import { codedMessage, hasCause, TestError } from '../internal/errors.ts';
 import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { isPlainObject } from '../internal/options.ts';
 import type { AgentErrorCode } from '../types.ts';
-import { READ_ONLY_GRAMMAR } from './action-names.ts';
+import { READ_ONLY_GRAMMAR, RECORDED_BY_HARNESS } from './action-names.ts';
 import { isRuntimeHardStop, BLOCKABLE_CODES, type PointDragResult, type StepExecutorContext, type StepVerdict } from './executor.ts';
 import { cacheTokenFields, readCost } from './model/sdk.ts';
 import { markWaitingTool } from './loop-guards.ts';
@@ -685,6 +685,7 @@ export function grammarTools(
         ),
     });
   }
+  for (const tool of Object.values(tools)) Object.assign(tool, { [RECORDED_BY_HARNESS]: true });
   if (context.step.kind !== 'assert') return tools;
   // An assertion only looks: the read-only tools, and no screenshot when it asked for the tree alone.
   return Object.fromEntries(

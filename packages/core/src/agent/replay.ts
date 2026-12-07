@@ -14,6 +14,7 @@
 
 import { isRelocatableDescriptor, MAIN_LIST_SHARE, matchedTierRank, relocateDescriptor, relocationGroupCounter, type RelocationFailure, type RelocationResult } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
+import { toolOutputDigest, type ParamTemplate } from '../cache/template.ts';
 import {
   isNodeAction,
   isTapActionName,
@@ -27,7 +28,6 @@ import {
 import type { SemanticNode, ViewportPoint } from '../engine/surface.ts';
 import type { RedactedNode } from './observation.ts';
 import { hasCause } from '../internal/errors.ts';
-import { canonicalDigest } from '../internal/ids.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { sleep } from '../internal/time.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
@@ -103,8 +103,8 @@ export interface ReplayHost {
   readonly actions: ExecutorActions;
   /** Runs a recorded project tool again, when the agent exposes project tools. */
   readonly callTool?: (call: ReplayToolCall) => Promise<ReplayToolResult>;
-  /** Records a replayed project-tool call once replay decides to continue past it. */
-  readonly commitReplayedTool?: (call: CompletedToolCall) => void;
+  /** Records a project-tool call the replay ran and that returned plain JSON, with that output's digest, whether or not it matched the recording. */
+  readonly commitReplayedTool?: (call: CompletedToolCall, outputDigest: string) => void;
   readonly signal: AbortSignal;
   remainingMs(): number;
 }
@@ -114,20 +114,23 @@ export interface ReplayOutcome {
   readonly completed: boolean;
   readonly executed: number;
   readonly total: number;
-  /**
-   * Prose summaries of the executed actions, for the hand-off notice. A
-   * read-only tool call is counted in `executed` but not listed: the
-   * executor may call it again for what it returned.
-   */
+  /** Prose summaries of the executed actions, for the hand-off notice, one per recorded action from the first. */
   readonly summaries: readonly string[];
+  /** What each read-only tool call the replay ran returned this run, by its place in `summaries`. */
+  readonly toolOutputs: ReadonlyMap<number, JsonValue>;
   /** Present exactly when `completed` is false. */
   readonly stopReason?: ReplayHandOffReason;
   /** The action whose commit state is unknown, on `action-uncertain` only. */
   readonly uncertainAction?: string;
   /** On a `gap` at a typed value: the rule that made the value this run's data. */
   readonly derived?: DerivedReason;
-  /** On a `gap` at a read-only project-tool call: the tool, and whether it returned other output than recorded, or threw. */
-  readonly toolStop?: { readonly tool: string; readonly kind: 'changed' | 'threw' };
+  /**
+   * On a `gap` at a read-only project-tool call: the tool, and whether it
+   * returned other output than recorded, threw, or cannot replay, since its
+   * recorded input or its output holds a secret or its output cannot be
+   * cached.
+   */
+  readonly toolStop?: { readonly tool: string; readonly kind: 'changed' | 'threw' | 'uncacheable' };
   /** The recorded action the replay stopped at, one-based, and what went wrong there when more than the reason says. */
   readonly stoppedAt?: ReplayStop;
 }
@@ -316,6 +319,8 @@ export interface ReplayOptions {
    * action left goes unseen.
    */
   readonly looksBeforeFree?: () => boolean;
+  /** The step's `unique()` values, which a recorded tool output digest holds as placeholders (`toolOutputDigest`). */
+  readonly templates?: readonly ParamTemplate[];
 }
 
 /** Replays one trace until it completes or diverges. */
@@ -325,13 +330,13 @@ export async function replayTrace(
   options: ReplayOptions = {},
 ): Promise<ReplayOutcome> {
   const summaries: string[] = [];
+  const toolOutputs = new Map<number, JsonValue>();
   const total = trace.actions.length;
-  let toolCalls = 0;
   let current: ReplayStop | undefined;
   const stop = (stopReason: ReplayHandOffReason, partial?: string, why?: string): ReplayOutcome => {
     const stoppedAt = current === undefined ? undefined : { ...current, ...(why === undefined ? {} : { why }) };
     if (partial !== undefined) summaries.push(partial);
-    return { completed: false, executed: summaries.length + toolCalls, total, summaries, stopReason, ...(stoppedAt === undefined ? {} : { stoppedAt }) };
+    return { completed: false, executed: summaries.length, total, summaries, toolOutputs, stopReason, ...(stoppedAt === undefined ? {} : { stoppedAt }) };
   };
 
   let previous: RecordedAction | undefined;
@@ -366,11 +371,19 @@ export async function replayTrace(
         // a secret split over lines included, so no part of it is kept.
         return { ...stop('gap', undefined, 'tool threw'), toolStop: { tool: action.tool, kind: 'threw' } };
       }
-      if (result.status !== 'ok') return stop(result.status === 'gap' ? 'gap' : 'action-failed', undefined, result.why);
+      if (result.status !== 'ok') {
+        return result.status === 'gap'
+          ? { ...stop('gap', undefined, result.why), toolStop: { tool: action.tool, kind: 'uncacheable' } }
+          : stop('action-failed', undefined, result.why);
+      }
+      const outputDigest = toolOutputDigest(result.output, options.templates ?? []);
+      if (outputDigest === undefined) return { ...stop('gap', undefined, 'tool output cannot be cached'), toolStop: { tool: action.tool, kind: 'uncacheable' } };
+      // The call ran either way: it is recorded, and the executor is handed what it returned.
+      host.commitReplayedTool?.({ tool: action.tool, input: action.input, output: result.output }, outputDigest);
+      toolOutputs.set(position, result.output);
       // A changed output is this run's data, as a fresh code is: a gap.
-      if (canonicalDigest(result.output) !== action.outputDigest) return { ...stop('gap', undefined, 'tool output changed'), toolStop: { tool: action.tool, kind: 'changed' } };
-      host.commitReplayedTool?.({ tool: action.tool, input: action.input, output: result.output });
-      toolCalls += 1;
+      if (outputDigest !== action.outputDigest) return { ...stop('gap', action.summary, 'tool output changed'), toolStop: { tool: action.tool, kind: 'changed' } };
+      summaries.push(action.summary);
       continue;
     }
     // The look before this action: the start capture serves the first one;
@@ -476,7 +489,7 @@ export async function replayTrace(
     summaries.push(action.summary);
     previous = action;
   }
-  return { completed: true, executed: summaries.length + toolCalls, total, summaries };
+  return { completed: true, executed: summaries.length, total, summaries, toolOutputs };
 }
 
 /**

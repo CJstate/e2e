@@ -178,7 +178,7 @@ export function stepTools(slot: StepSlot, first: StepExecutorContext, extra: Ext
     if (!isStandardSchema(tool.inputSchema)) {
       throw new ConfigurationError('INVALID_CONFIG', `the ${name} tool has no schema an MCP server can list: give it a Zod inputSchema`);
     }
-    tools.push(serve(name, tool, !defined.annotations.mutates, async (active, args) => plain(await run(active.tools, name, args))));
+    tools.push(serve(name, tool, !defined.annotations.mutates, async (active, args) => plain(active.ctx, await run(active.tools, name, args))));
   }
   const conclusion = createVerdictTool().tool as SdkTool;
   tools.push({
@@ -224,9 +224,13 @@ function screen(output: ScreenOutput): ToolResult {
   return typeof output === 'string' ? { text: output } : { text: output.text, image: encodeImage(output.pixels) };
 }
 
-/** What an extra tool returned as an MCP result: text as it is, anything else as JSON. */
-function plain(output: unknown): ToolResult {
-  return { text: typeof output === 'string' ? output : (JSON.stringify(output) ?? '') };
+/**
+ * What an extra tool returned as an MCP result: text as it is, anything else
+ * as JSON, read through the step's redactor, which reaches a number that is
+ * a secret's value: `createProjectTools` leaves numbers to the request.
+ */
+function plain(ctx: StepExecutorContext, output: unknown): ToolResult {
+  return { text: typeof output === 'string' ? output : redactStepText(ctx, JSON.stringify(output) ?? '') };
 }
 
 function isStandardSchema(schema: unknown): boolean {

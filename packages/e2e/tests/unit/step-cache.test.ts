@@ -118,7 +118,6 @@ function makeSession(cache: AgentCacheContext, host: StepCacheHost, overrides: P
     redact: (text) => text,
     redactCut: (text) => text,
     maxActions: 25,
-    secretsRevision: () => 0,
     stepIndex: 1,
     ...overrides,
   });
@@ -245,7 +244,7 @@ describe('StepTraceSession', () => {
     });
     expect(await session.begin()).toBeUndefined();
     expect(visited).toEqual(['/first']);
-    expect(session.replayedPrefix?.replayedActions).toEqual(['opened first']);
+    expect(session.replayedPrefix?.replayedActions).toEqual(['navigate to "/first"']);
     await session.conclude('passed', 'finished from pixels');
     expect(cache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
   });
@@ -1026,7 +1025,7 @@ describe('StepTraceSession', () => {
     // A kept entry carries no payload, so the replay's expansion of it can
     // never be written: confirmed, the file stands as it is; unconfirmed, it
     // is evicted. The passing screen is never captured for it.
-    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), stepIndex: 1, recordedFor: exampleStep, returnedSecret: expect.any(Function) }]);
+    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), stepIndex: 1, recordedFor: exampleStep, holdsSecret: expect.any(Function) }]);
     expect(captures).toBe(2);
   });
 
@@ -1217,7 +1216,7 @@ describe('destination path settling', () => {
 });
 
 describe('settleStagedTraces and a re-recorded flow', () => {
-  it('keeps an entry whose re-recording first differs at what a tool returned, and replaces one that differs before it', async () => {
+  it('replaces an entry whose re-recording differs at what a tool returned, like any other changed flow', async () => {
     const directory = await tempDir('e2e-flush-');
     const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: true });
     const file = join(directory, `${'c'.repeat(64)}.json`);
@@ -1241,9 +1240,8 @@ describe('settleStagedTraces and a re-recorded flow', () => {
     };
     await flush(recording('481920'));
     const first = await readFile(file, 'utf8');
-    expect((await flush(recording('773311'))).get(0)).toBe('kept');
-    expect(await readFile(file, 'utf8')).toBe(first);
-    expect((await flush(recording('773311', 'Resend code'))).get(0)).toBe('saved');
+    expect((await flush(recording('773311'))).get(0)).toBe('saved');
+    expect(await readFile(file, 'utf8')).not.toBe(first);
   });
 
   it('leaves an entry the same flow re-recorded untouched, and replaces it when the actions change', async () => {
@@ -1600,7 +1598,7 @@ describe('a replay that stops at a tool', () => {
   };
 
   it.each<[string, ReplayToolResult, Record<string, unknown>]>([
-    ['as a gap at a tool whose output changed', { status: 'ok', output: { code: '773311' } }, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 3 }],
+    ['as a gap at a tool whose output changed', { status: 'ok', output: { code: '773311' } }, { mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 3 }],
     ['as action-failed at a tool that no longer runs as recorded', { status: 'failed', why: 'tool "read_code" is unavailable or changed' }, { reason: 'action-failed', detail: expect.stringContaining('unavailable or changed') }],
   ])('hands the step to the agent %s', async (_label, result, expected) => {
     const session = replayed(result);

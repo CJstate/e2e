@@ -28,7 +28,7 @@ import {
 } from './identity.ts';
 import type { StoredRecordings } from './rekeyed.ts';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES, type CacheStore } from './store.ts';
-import type { ActionTrace, RecordedAction, TraceKeyContext, TraceProvenance } from './trace.ts';
+import type { ActionTrace, TraceKeyContext, TraceProvenance } from './trace.ts';
 import type { JsonValue } from '../types.ts';
 
 /**
@@ -49,17 +49,15 @@ export type StagedTrace = {
    * `written` gives, when the attempt settles, the recording as it may be
    * written now that the run may know more secrets: cut short at one it
    * learned after the actions ran, or undefined when none of it may be
-   * written. Without it, `trace` is written as it is. `learnedSecret` says
-   * whether the run learned a secret after the step started.
+   * written. Without it, `trace` is written as it is.
    */
   | {
       readonly kind: 'write';
       readonly trace: ActionTrace;
       readonly written?: () => ActionTrace | undefined;
-      readonly learnedSecret?: () => boolean;
     }
-  /** `returnedSecret` says whether a call the replay ran returned a value the run learned is a secret since. */
-  | { readonly kind: 'keep'; readonly recordedFor: TraceProvenance; readonly returnedSecret?: () => boolean }
+  /** `holdsSecret` says whether the stored entry, its provenance, or what a call the replay ran returned, holds a value the run learned is a secret since. */
+  | { readonly kind: 'keep'; readonly recordedFor: TraceProvenance; readonly holdsSecret?: () => boolean }
   /** What the step decided itself when it concluded: it evicted its entry, or had nothing to record. */
   | { readonly kind: 'decided'; readonly outcome: 'evicted' | 'no-change' }
 );
@@ -134,54 +132,24 @@ export type CacheWrite = 'saved' | 'kept' | 'unconfirmed' | 'evicted' | 'no-chan
  * agent read the value this time) differ between live runs, so a step that
  * runs live each time (it types a value read off the screen) would otherwise
  * rewrite an entry a committed cache directory carries. A replay stops at a
- * gap whatever its rule, which only names the hand-off in the report. Two
- * recordings that differ first at what one project-tool call returned are the
- * same flow too (`forkAtToolOutput`), unless `forks` is false: the stored
- * call's output digest may then be of a value the run learned is a secret,
- * and the new recording is written over it.
+ * gap whatever its rule, which only names the hand-off in the report.
  */
-async function holdsSameFlow(store: CacheStore, keyHash: string, trace: ActionTrace, forks: boolean): Promise<boolean> {
+async function holdsSameFlow(store: CacheStore, keyHash: string, trace: ActionTrace): Promise<boolean> {
   const existing = await store.read(keyHash);
-  if (existing.status !== 'hit') return false;
-  const stored = existing.entry.payload;
-  return flowOf(stored) === flowOf(trace) || (forks && forkAtToolOutput(stored, trace));
+  return existing.status === 'hit' && flowOf(existing.entry.payload) === flowOf(trace);
 }
 
 /** The part of a trace that decides what a replay does, as canonical JSON. */
 function flowOf(trace: ActionTrace): string {
   const { summary: _summary, endWaitMs: _endWaitMs, keyedBy: _keyedBy, recordedBy: _recordedBy, actions, ...flow } = trace;
-  return canonicalJson({ ...flow, actions: actions.map(flowAction) });
-}
-
-/** An action as `flowOf` compares it: a gap without the rule that flagged it. */
-function flowAction(action: RecordedAction): RecordedAction {
-  if (action.name !== 'tool') return action;
-  const { derived: _derived, ...gap } = action;
-  return gap;
-}
-
-/**
- * Whether two recordings agree up to a `callTool` with the same tool and
- * input that returned something else. A replay of either stops at that call
- * unless the tool returns what that recording holds, so the stored one stays
- * valid however the two go on from there: a tool that returns a fresh code
- * on every run stops each replay at its call, and the re-recording, with the
- * new code typed after it, keeps the entry as it is. The cost: an output that
- * changed for good never rewrites the entry either.
- */
-function forkAtToolOutput(stored: ActionTrace, recorded: ActionTrace): boolean {
-  const start = ({ endPath: _endPath, endAnchors: _endAnchors, goneAnchors: _goneAnchors, ...trace }: ActionTrace) => flowOf({ ...trace, actions: [] });
-  if (start(stored) !== start(recorded)) return false;
-  for (const [index, action] of stored.actions.entries()) {
-    const other = recorded.actions[index];
-    if (other === undefined) return false;
-    if (action.name === 'callTool' && other.name === 'callTool' && action.tool === other.tool && canonicalJson(action.input) === canonicalJson(other.input)) {
-      if (action.outputDigest !== other.outputDigest) return true;
-    } else if (canonicalJson(flowAction(action)) !== canonicalJson(flowAction(other))) {
-      return false;
-    }
-  }
-  return false;
+  return canonicalJson({
+    ...flow,
+    actions: actions.map((action) => {
+      if (action.name !== 'tool') return action;
+      const { derived: _derived, ...gap } = action;
+      return gap;
+    }),
+  });
 }
 
 /**
@@ -264,6 +232,16 @@ export async function settleStagedTraces(context: AgentCacheContext, settlement:
     const failure = settlement.survived?.find((survived) => entry.stepIndex >= survived.from && entry.stepIndex <= survived.through);
     const confirmed = failure === undefined && entry.stepIndex < settlement.lastVerifiedStepIndex;
     try {
+      // The entry holds a value, or the digest of what a replayed call returned, that is now a known secret's: never keep it, confirmed or not.
+      if (entry.kind === 'keep' && entry.holdsSecret?.() === true) {
+        if (context.store.delete === undefined) {
+          outcomes.set(entry.stepIndex, confirmed ? 'kept' : 'unconfirmed');
+          continue;
+        }
+        await context.store.delete(entry.keyHash);
+        outcomes.set(entry.stepIndex, 'evicted');
+        continue;
+      }
       if (!confirmed) {
         // A kept entry existed for certain, so deleting it is an eviction; a
         // new recording's delete only clears what an earlier run may have left.
@@ -273,22 +251,23 @@ export async function settleStagedTraces(context: AgentCacheContext, settlement:
         continue;
       }
       if (entry.kind === 'keep') {
-        // The entry holds the digest of what the replayed call returned, which is now a known secret's.
-        if (entry.returnedSecret?.() === true && context.store.delete !== undefined) {
-          await context.store.delete(entry.keyHash);
-          outcomes.set(entry.stepIndex, 'evicted');
-          continue;
-        }
         outcomes.set(entry.stepIndex, 'kept');
         await completeProvenance(context.store, entry.keyHash, entry.recordedFor);
         continue;
       }
       const trace = entry.written === undefined ? entry.trace : entry.written();
       if (trace === undefined) {
-        outcomes.set(entry.stepIndex, 'not-written');
+        // Nothing of this run may be written, so an entry an earlier run left is stale here too.
+        const { store } = context;
+        if (store.delete !== undefined && (await store.read(entry.keyHash)).status !== 'miss') {
+          await store.delete(entry.keyHash);
+          outcomes.set(entry.stepIndex, 'evicted');
+        } else {
+          outcomes.set(entry.stepIndex, 'not-written');
+        }
         continue;
       }
-      if (await holdsSameFlow(context.store, entry.keyHash, trace, entry.learnedSecret?.() !== true)) {
+      if (await holdsSameFlow(context.store, entry.keyHash, trace)) {
         outcomes.set(entry.stepIndex, 'kept');
         continue;
       }

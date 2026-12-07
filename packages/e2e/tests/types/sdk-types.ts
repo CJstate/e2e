@@ -35,7 +35,6 @@ import {
   type PointTapResult,
   type PollExpectation,
   type RecordingMode,
-  type ReplayedPrefix,
   type Reporter,
   type Role,
   type RoleAlias,
@@ -557,10 +556,6 @@ declare const executorContext: StepExecutorContext;
 void executorContext.read({ id: 'n1' }, { style: ['color'] });
 executorContext.target.verbs satisfies ReadonlySet<ExecutorVerb>;
 executorContext.attempt.titlePath satisfies readonly string[];
-// A hand-off says when the replay also ran read-only tools, which its list of actions leaves out.
-executorContext.replayedPrefix?.replayedTools satisfies true | undefined;
-// @ts-expect-error replayedTools is present only when a tool ran
-({ replayedActions: [], totalActions: 1, stopReason: 'gap', replayedTools: false }) satisfies ReplayedPrefix;
 'tapAt' satisfies ExecutorVerb;
 'hover' satisfies ExecutorVerb;
 'drag' satisfies ExecutorVerb;

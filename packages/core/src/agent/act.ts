@@ -21,7 +21,6 @@ import type { ToolExecutionOptions } from 'ai';
 import { isFileApp } from '../config/app.ts';
 import { holdsSecret, plainToolOutput } from '../cache/tool-call.ts';
 import { executorRedactors } from './redaction.ts';
-import { toolOutputSinks } from './tool-output.ts';
 import { executeProjectTool, replayCheck, replayInputProblem, toolAppliesTo } from './tool.ts';
 import type { StepTurn } from '../run/steps.ts';
 import { randomUUID } from 'node:crypto';
@@ -304,7 +303,6 @@ class ActDispatch {
             redact: runtime.redact,
             redactCut: runtime.redactCut,
             maxActions: this.accounting.maxActions,
-            secretsRevision: runtime.secretsRevision,
             stepIndex,
           });
   }
@@ -369,7 +367,6 @@ class ActDispatch {
       actions,
     };
     executorRedactors.set(context, this.runtime.redact);
-    toolOutputSinks.set(context, (output) => this.feed.noteToolOutput(output));
     return context;
   }
 

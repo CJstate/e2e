@@ -118,8 +118,6 @@ export interface AgentContext {
   readonly redact: (text: string) => string;
   /** The same ledger's redaction for text an engine cut at a length limit. */
   readonly redactCut: (text: string) => string;
-  /** The same ledger's revision (`SecretLedger.revision`), which moves when it learns a secret. */
-  readonly secretsRevision: () => number;
   readonly artifacts: ArtifactSink;
   /** The attempt's trace cache, or undefined when caching is off. */
   readonly cache?: AgentCacheContext;

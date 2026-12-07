@@ -64,9 +64,9 @@ In the JSON report, `step.cache.write` records what happened to the entry:
 | `saved` | Recorded for future runs. |
 | `kept` | Existing entry left as is. |
 | `unconfirmed` | Not saved because no verification check passed after the step. |
-| `evicted` | Deleted because the replay failed, needed repair, or wasn't confirmed before a failure. |
+| `evicted` | Deleted because the replay failed, needed repair, wasn't confirmed before a failure, or from `e2e` 0.27.0 held a value learned to be a secret later in the attempt (or was replaced by a recording that couldn't be written for that reason). |
 | `no-change` | Not saved because no visible control or route changed (including steps that only touch a [cross-origin iframe](/reference/web#framelocator)). Such a step runs live on every run. |
-| `not-written` | Not saved because the cache store rejected it (for example, exceeding the size limit), or from `e2e` 0.27.0 because it held a value the run learned was a secret after the step ended. |
+| `not-written` | Not saved because the cache store rejected it or failed to write it (for example, exceeding the size limit), or from `e2e` 0.27.0 because it held a value the run learned was a secret after the step ended and no stored entry was deleted. |
 
 If a test fails partway through, e2e still saves any earlier steps that were
 already confirmed, and evicts the broken replay. To preserve setup steps
@@ -112,7 +112,10 @@ await expect(screen.getByRole('heading', { name })).toBeVisible();
 Use `unique()` for data the flow enters or displays, and plain params for
 values that change the branch of the flow (like a plan name). Don't reuse a
 `unique()` value inside another param's value, or e2e will skip recording
-that step.
+that step. In a read-only [project tool](/tools#cached-runs)'s output, a
+`unique()` value matches across runs only when it fills a whole text value,
+not when it sits inside a longer string like `order-<id>`. Available from
+`e2e` 0.27.0.
 
 For preview URLs that change on every deploy, set
 [`app.identity`](/reference/config#the-app-under-test) so recordings stay
@@ -240,54 +243,61 @@ A recording is marked `truncated` if a step took more than 50 actions, typed
 a string longer than 4,096 characters (or a registered secret directly), or
 interacted with a control that had no usable description.
 
-Some actions can't be replayed safely and are marked as a `gap`, so the live
-agent handles them instead:
+Some actions can't be replayed safely and are marked as a `gap`. Recording stops
+at the first gap: nothing after it is stored, replay hands the step to the live
+agent there, and reports count fewer recorded actions as a result. A gap is:
 
-- calling a mutating [project tool](/tools), or from `e2e` 0.27.0 a
-  read-only one that returns anything other than what it returned before
-  (earlier releases skip read-only tools on replay, see
-  [cached runs](/tools#cached-runs)),
+- a mutating [project tool](/tools), a tool call that can't replay (for
+  example, one whose output can't be cached or that ran at the same time as
+  another action, where the gap sits at the point the call started so replay
+  hands over before that action), or from `e2e` 0.27.0 a tool a
+  [custom executor](/executors#replay-cache) runs through `runTool` or in its
+  own tool loop,
+- a read-only [project tool](/tools#cached-runs) whose input holds a value read
+  off the screen, worked out from the current date, or read from a screenshot
+  (object keys are checked too, and whole numbers below 1000 are never treated
+  as values from the screen), available from `e2e` 0.27.0,
+- a read-only [project tool](/tools#cached-runs) that returns anything other
+  than what it returned before, throws, or can't be cached during replay,
+  available from `e2e` 0.27.0 (earlier releases skip read-only tools on
+  replay),
 - typing a value the agent read off the screen (like a freshly generated
   one-time code or token), worked out from the current date, or read from
-  a screenshot,
-- typing a value a [tool](/tools) returned or failed with in that step, or
-  navigating to, selecting, or scrolling to one, from `e2e` 0.27.0.
-  After a step's tools return more than 1,024 distinct values, a single string
-  over 16,384 characters, or a result that can't be serialized as JSON,
-  every such value the instruction and `params` don't spell out is a gap.
+  a screenshot.
 
-A value used from a read-only tool call the replay runs again replays as
-recorded, since the replay only reaches it once the tool returned what it
-returned before.
+Under `--strict-cache`, any of these gaps fails with `REPLAY_MISSING`.
 
-A step whose read-only tool returns a new value on every run, such as a
-one-time code, replays up to that tool on every run, and the agent finishes
-the step. e2e keeps the entry as it is when a run first differs from it at
-what a tool returned, whatever the agent did after that tool, since a replay
-of the entry stops at the tool anyway. When the run learned a secret after
-the step started, it writes the new recording instead, so the entry holds no
-digest of a value that may be that secret. It also doesn't record the agent's
-second call of a tool the replay already ran. A tool that was renamed,
-removed, made mutating, or given a schema that no longer takes the recorded
-input ends the replay like a control that is gone, and the entry is recorded
-again.
+When replay hands off, the agent gets the redacted output of each read-only
+tool replay already ran, including the new output of a tool whose result
+changed, as JSON labeled as tool output to be read as data, not instructions.
+All outputs in one hand-off share a 16 KB limit, and any output that doesn't
+fit is replaced by a note saying it was left out. A value a read-only tool
+returned replays as recorded because replay runs the tool again and stops if
+the output differs.
 
-A tool whose output changed for good, a new field for example, keeps its
-old output in the entry, so the replay stops at it on every run. To record
-it again, delete the entry's file (its name is the step's `cache.entry` in
-the report) or the cache directory, and run the test once in `read-write`
-mode.
+When a tool's output changes, a passing `read-write` run writes the new
+recording and updates the entry. A tool that returns a new value on every run,
+such as a one-time code, or a `unique()` value inside a longer string like
+`order-<id>`, replays up to that tool, hands off to the agent, and rewrites
+the entry on every `read-write` run. A tool that was renamed, removed, made
+mutating, or given a schema that no longer takes the recorded input ends the
+replay like a control that is gone, and the entry is recorded again.
+
+When a project tool throws and the step still passes, e2e records it as usual.
+When the step fails after a project tool threw, e2e keeps the stored entry so a
+short tool outage doesn't delete a working entry. The one exception is secrets:
+if a value the run learned to be a secret turns up in the stored entry or in
+what a tool returned, e2e deletes the entry.
 
 Entries recorded before e2e ran read-only tools again on replay hold no
 record of those calls, so they keep skipping the tool until they are
 recorded again. An older e2e reads an entry that holds a tool call as an
 invalid entry, which `--strict-cache` reports as stale.
 
-Values passed in the instruction or `params` replay normally. So do values
-composed by the agent, unless the step's tool results were too large to keep
-whole. In a one-time-code field, or the focused field
+Values passed in the instruction or `params` replay normally, and so do values
+composed by the agent. In a one-time-code field, or the focused field
 in a step that showed one, only a whole value of two or more characters
-spelled out in the instruction or `params` replays; codes typed across
+spelled out in the instruction or `params` replays. Codes typed across
 separate digit boxes are a gap from the first character.
 
 ## What a recording holds
@@ -351,8 +361,8 @@ your team and CI, remove that line and commit `.e2e/cache/`. CI defaults to
 `read-only`, so it replays committed entries without modifying them.
 
 Local runs keep your git diff clean: e2e only rewrites a cache file when a
-step is recorded for the first time, heals after a UI change, gets evicted,
-or an `e2e` upgrade changes the cache key format.
+step is recorded for the first time, heals after a UI or tool-output change,
+gets evicted, or an `e2e` upgrade changes the cache key format.
 
 ## Fail on a stale recording
 
@@ -382,7 +392,7 @@ CI=1 bunx e2e run --strict-cache
 | Stopped matching the app, or its cache key changed | Fails with `REPLAY_STALE`. |
 | Doesn't exist, or the store can't be read | Fails with `REPLAY_MISSING`. |
 | Has a `gap` or is `truncated` ([Limits and gaps](#limits-and-gaps)) | Fails with `REPLAY_MISSING`. |
-| Reaches a read-only [project tool](/tools#cached-runs) that returns something new or throws | Fails with `REPLAY_MISSING`. |
+| Reaches a read-only [project tool](/tools#cached-runs) that returns something new, throws, or can't be cached | Fails with `REPLAY_MISSING`. |
 
 Both failures exit 2 without a retry, and strict mode never writes or
 deletes cache files. Only the built-in file store can tell a changed cache
@@ -400,9 +410,13 @@ A step with a `gap` or `truncated` recording can't run under strict mode
 however often you record it. Pass the value it types through `params`, split
 it into smaller goals, or drive that part with `screen` calls.
 
-A step that stops at a read-only tool fails with a message that names the
-tool's output or its error instead. Make the tool return the same data on
-every run, or leave that test out of the strict run.
+A step that stops at a read-only tool fails with a message that names the tool
+and says whether its output changed, it threw, or it can't be cached. It
+doesn't show the output or the error. Make the tool return the
+same data on every run, or leave that test out of the strict run. If the
+tool's output changed for good, rerun the test once in `read-write` mode
+without `--strict-cache` to update the entry, then commit the updated file.
+See [Limits and gaps](#limits-and-gaps).
 
 <Note>
 `agent.assert`, `agent.waitFor`, and `agent.extract` are never recorded, so

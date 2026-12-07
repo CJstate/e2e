@@ -239,12 +239,12 @@ describe('TraceRecorder', () => {
       expect(recorder.finalize(conclusion)?.actions).toEqual([expect.objectContaining({ name: 'navigate' }), gap]);
     });
 
-    it('keeps recording after the gap', () => {
+    it('stops recording at the gap, which replay never runs past', () => {
       const recorder = makeRecorder();
       typeDigits(recorder);
       recorder.gapFrom(0, 'minted-token');
       recorder.record({ name: 'tap', node: upgradeButton });
-      expect(recorder.finalize(conclusion)?.actions.map((action) => action.name)).toEqual(['tool', 'tap']);
+      expect(recorder.finalize(conclusion)?.actions.map((action) => action.name)).toEqual(['tool']);
     });
 
     it('drops the pieces without a new gap when an earlier gap already hands replay off', () => {
@@ -340,20 +340,11 @@ describe('TraceRecorder', () => {
       expect(recorder.finalize({ ...conclusion, summary: 'Observed reference demo-ref' })?.summary).toBe('step passed');
     });
 
-    it('records a call after a gap as a gap, which replay never reaches', () => {
+    it('records nothing after a gap, which replay never reaches', () => {
       const recorder = makeRecorder();
       recorder.recordGap('seed_cart');
       recorder.recordToolCall('read_inbox', completed('read_inbox', {}, { code: '481920' }));
-      expect(recorder.finalize(conclusion)?.actions).toEqual([{ name: 'tool', summary: 'tool seed_cart' }, { name: 'tool', summary: 'tool read_inbox' }]);
-    });
-
-    it('leaves out a call that repeats one the replay ran, with only replayed calls since', () => {
-      const recorder = makeRecorder();
-      recorder.record({ name: 'tap', node: upgradeButton });
-      recorder.recordReplayedCall(completed('read_code', { to: 'ada@test' }, { code: '481920' }));
-      recorder.recordReplayedCall(completed('read_profile', {}, { name: 'Ada' }));
-      recorder.recordToolCall('read_code', completed('read_code', { to: 'ada@test' }, { code: '481920' }));
-      expect(recorder.finalize(conclusion)?.actions.map((action) => (action.name === 'callTool' ? action.tool : action.name))).toEqual(['tap', 'read_code', 'read_profile']);
+      expect(recorder.finalize(conclusion)?.actions).toEqual([{ name: 'tool', summary: 'tool seed_cart' }]);
     });
 
     it.each<[string, (recorder: TraceRecorder) => void]>([
@@ -365,7 +356,7 @@ describe('TraceRecorder', () => {
       }],
     ])('records a call again with %s', (_label, repeat) => {
       const recorder = makeRecorder();
-      recorder.recordReplayedCall(completed('read_code', { to: 'ada@test' }, { code: '481920' }));
+      recorder.recordReplayedCall(completed('read_code', { to: 'ada@test' }, { code: '481920' }), canonicalDigest({ code: '481920' }));
       repeat(recorder);
       expect(recorder.finalize(conclusion)?.actions.filter((action) => action.name === 'callTool')).toHaveLength(2);
     });

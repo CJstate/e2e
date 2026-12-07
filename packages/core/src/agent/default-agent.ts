@@ -21,6 +21,7 @@ import { compactScreenHistory, compactScreenshotHistory } from './transcript-com
 import { createToolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
 import { executeProjectTool, replayCheck, replayInputProblem, toolAppliesTo } from './tool.ts';
 import { runProjectTool } from './step-execution.ts';
+import { RECORDED_BY_HARNESS } from './action-names.ts';
 import { boundToolResult } from './tool-output.ts';
 import type { AgentTool, JsonValue } from '../types.ts';
 
@@ -209,10 +210,8 @@ function openingPrompt(
 function formatReplayedPrefix(prefix: ReplayedPrefix): string {
   const lines = prefix.replayedActions.map((summary, index) => `${index + 1}. ${summary}`);
   return [
-    'Cached replay already performed these recorded actions for this step:',
-    ...lines,
+    ...(lines.length === 0 ? [] : ['Cached replay already performed these recorded actions for this step:', ...lines]),
     `Replay stopped (${prefix.stopReason}) after ${prefix.replayedActions.length} of ${prefix.totalActions} recorded actions.`,
-    ...(prefix.replayedTools === true ? ['Read-only project tools it ran are not listed; call them again if you need what they returned.'] : []),
     ...(prefix.stopReason === 'end-mismatch'
       ? [
           'Every recorded action ran, but the screen does not show the recorded end state. ' +
@@ -225,7 +224,9 @@ function formatReplayedPrefix(prefix: ReplayedPrefix): string {
           `WARNING: the next action (${prefix.uncertainAction}) failed with an UNKNOWN commit state — ` +
             'its input may have reached the app. Verify the current state before doing anything like it again.',
         ]),
-    'Continue the step from the CURRENT screen state shown below — do NOT redo the actions above.',
+    lines.length === 0
+      ? 'Continue the step from the CURRENT screen state shown below.'
+      : 'Continue the step from the CURRENT screen state shown below — do NOT redo the actions above.',
   ].join('\n');
 }
 
@@ -251,21 +252,31 @@ export function createProjectTools(
     const mutates = defined.annotations.mutates;
     if (context.step.kind === 'assert' && mutates) continue;
     const check = replayCheck(defined);
-    wrapped[name] = {
+    wrapped[name] = Object.assign({
       ...tool,
       execute: async (input: unknown, executionOptions: ToolExecutionOptions<unknown>) => {
         const run = async () => executeProjectTool(defined, input, executionOptions, context);
+        let recorded: JsonValue | undefined;
         // Checked before the call, so a call no replay could run is recorded as a gap, never as a call that fails every replay.
-        const replay = check === undefined ? undefined : { input, replayable: async (stored: JsonValue) => (await replayInputProblem(check, stored)) === undefined };
-        const result: unknown = await runProjectTool(context.budgets, { name, mutates, ...(replay === undefined ? {} : { replay }) }, run);
-        // Redact before cutting text so the cut cannot retain a secret prefix.
-        // A tool with its own `toModelOutput` decides what the model reads of
-        // a structured result; its text result is still cut.
-        const redacted = redactToolResult(context, result);
+        const replay = check === undefined ? undefined : {
+          input,
+          replayable: async (stored: JsonValue) => (await replayInputProblem(check, stored)) === undefined,
+          returned: (output: JsonValue) => {
+            recorded = output;
+          },
+        };
+        const returned: unknown = await runProjectTool(context.budgets, { name, mutates, ...(replay === undefined ? {} : { replay }) }, run);
+        const result = recorded ?? returned;
+        // Redact before cutting text so the cut cannot retain a secret prefix,
+        // numbers included. A tool with its own `toModelOutput` decides what
+        // the model reads of a structured result, so its numbers stay as they
+        // are until the request redacts what the converter rendered; its text
+        // result is still cut.
+        const redacted = redactToolResult(context, result, { numbers: tool.toModelOutput === undefined });
         if (typeof redacted !== 'string' && tool.toModelOutput !== undefined) return redacted;
         return boundToolResult(redacted);
       },
-    } as ToolSet[string];
+    } as ToolSet[string], { [RECORDED_BY_HARNESS]: true });
   }
   return wrapped;
 }
