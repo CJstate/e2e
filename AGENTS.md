@@ -438,7 +438,10 @@ the way a user would.
   `@e2e-dev/electron` (`tests/` deterministic, `tests-agent/` with a model).
   Its windows stay hidden unless `E2E_ELECTRON_HEADED=1`. The `electron`
   job in `spec.yml` runs it under xvfb, beside the package's integration tests
-  (`pnpm test:electron-testbed` by hand).
+  (`pnpm test:electron-testbed` by hand). On a Mac, `tests/menu.e2e.ts`
+  drives the desktop engine's native driver, which that command does not
+  build: run `pnpm --filter @e2e-dev/desktop build:native` first, and grant
+  Accessibility to the terminal.
 - `apps/dom-conformance` (`@e2e-dev/dom-conformance`, private) - the golden
   observations: the fixture pages read through `@e2e-dev/web`'s,
   `@e2e-dev/bidi`'s, and `@e2e-dev/electron`'s readers and compared (see
