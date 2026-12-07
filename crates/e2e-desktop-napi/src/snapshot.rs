@@ -772,7 +772,10 @@ impl Walk {
             && role == "group"
             && let Some(host) = self.page_host
         {
-            self.hosts_page = holds_class(element, host);
+            match holds_class(element, host) {
+                Ok(hosts) => self.hosts_page = hosts,
+                Err(_) => self.lose(),
+            }
         }
         if role == "scrollbar" {
             // A scroll bar's arrows and page areas are its parts, not controls of their own.
@@ -911,10 +914,12 @@ pub(crate) fn content_name(texts: &[String]) -> Option<String> {
 
 /// Whether a Chromium view is of a class (`AXDOMClassList`, which lists a view's class as a page's element lists its CSS
 /// classes).
-fn holds_class(element: &Element, class: &str) -> bool {
+/// A read the app did not answer in time is no proof the class is missing.
+fn holds_class(element: &Element, class: &str) -> Result<bool, ax::AXError> {
     match element.attribute("AXDOMClassList") {
-        Ok(Value::Array(classes)) => classes.iter().any(|item| item.text() == Some(class)),
-        _ => false,
+        Ok(Value::Array(classes)) => Ok(classes.iter().any(|item| item.text() == Some(class))),
+        Err(error) if missed(error) => Err(error),
+        _ => Ok(false),
     }
 }
 
