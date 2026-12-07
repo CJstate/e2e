@@ -49,6 +49,7 @@
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
+    "scripts/bot/post.ts",
     "scripts/microbench/child.mjs"
   ],
   "ignorePatterns": [
@@ -62,6 +63,7 @@
   "ignoreDependencies": [
     "@e2e-dev/desktop-darwin-arm64",
     "@e2e-dev/desktop-darwin-x64",
+    "@e2e-dev/desktop-win32-x64",
     "e2e",
     "@e2e-dev/web",
     "@openrouter/ai-sdk-provider",

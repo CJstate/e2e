@@ -578,7 +578,8 @@ target. A target with `app` needs an [engine](#engine).
   mobile target is not supported yet.
 - A `desktop()` target needs `app.bundleId` or `app.appPath` and refuses
   `app.url` and `app.permissions`. With both, it launches the `appPath`
-  build, whose bundle id must equal `bundleId`.
+  build, which `bundleId` must name: its bundle id on macOS, its executable
+  name on Windows (with or without `.exe`, in any case).
 - `app.linkBase` needs an engine that opens links, such as `mobile()`.
 - An unknown key in `app` or `app.command` fails with a did-you-mean.
 
@@ -618,7 +619,8 @@ url: 'http://localhost:3000',
 
 The installed app a device launches: a bundle id, an Android package name, or
 a display name the device resolves (`Settings`). On a `desktop()` target, the
-bundle id or name of an installed macOS app.
+bundle id or name of an installed macOS app, or the executable name of an
+installed Windows app (`mspaint`).
 
 ```ts
 bundleId: 'com.example.app',
@@ -630,7 +632,7 @@ A link is `INVALID_CONFIG`: a test opens one with `device.openLink`.
 
 The build the suite runs against, an iOS `.app` bundle or an Android `.apk`,
 resolved against the project root. On a `desktop()` target, a macOS `.app`
-bundle.
+bundle or a Windows `.exe`.
 
 ```ts
 appPath: './build/App.app',
@@ -1241,7 +1243,7 @@ export default {
 | [`judge`](#judge) | `ModelInstance` | `model` |
 | [`context`](#context) | `string` | - |
 | [`system`](#system) | `string` | - |
-| [`tools`](#tools) | `Record<string, AgentTool \| undefined>` | - |
+| [`tools`](#tools) | `Record<string, AgentToolEntry \| undefined>` | - |
 | [`executor`](#executor) | `StepExecutor` | the built-in agent |
 | [`maxSteps`](#maxsteps) | `number` | `25` |
 | [`maxModelCalls`](#maxmodelcalls) | `number` | `25` |
@@ -1338,15 +1340,36 @@ With `executor` it is `INVALID_CONFIG`: the executor brings its own prompt.
 
 #### `tools`
 
-Project tools from `defineTool` (`e2e/agent`), offered beside the built-in
-toolset.
+Custom tools the agent can call alongside the built-in actions. Each entry is
+a `defineTool` value (`e2e/agent`), or a synchronous function
+`({ services }) => defineTool(...)` to read configured [services](#services).
+Function entries are available from `e2e` 0.27.0.
 
 ```ts
-tools: { lookupOrder },
+tools: {
+  lookupOrder,
+  readInbox: ({ services }) =>
+    defineTool(
+      tool({
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) => (await services.email.received(address)).length,
+      }),
+      { mutates: false },
+    ),
+},
 ```
 
-`tools` beside `executor` is `INVALID_CONFIG`: the executor brings its own
-tools. An entry set to `undefined` is the tool left out.
+- Return the `defineTool` value synchronously with no side effects, and call
+  services inside `execute`. An invalid function fails the run before your app
+  command starts.
+- `tools` beside `executor` is `INVALID_CONFIG`: the executor brings its own
+  tools. An entry set to `undefined` is the tool left out.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | A tool takes a reserved name, an entry isn't a `defineTool` value or function, or a function throws, returns a `Promise`, or returns anything but a `defineTool` value with `execute`. |
+
+See [Project tools](/tools#use-a-service-from-a-tool).
 
 #### `executor`
 
@@ -1535,9 +1558,9 @@ entry set to `undefined` starts nothing, and its value in tests is
 `undefined`.
 
 One instance of each service is shared across all workers. The values are
-available in tests through the [`services` fixture](/reference/test#services)
-and in the argument to an [`env` function](#command) on `app.command`. See
-[Services](/services) for a full example.
+available in tests through the [`services` fixture](/reference/test#services),
+in the argument to an [`env` function](#command) on `app.command`, and in a
+[`tools`](#tools) function. See [Services](/services) for a full example.
 
 | Throws | When |
 | --- | --- |
@@ -1962,9 +1985,6 @@ way TypeScript resolves it:
 
 ### `E2EConfig`
 
-`Services` is the type of `services` passed to an `env` function, inferred
-by `defineConfig`.
-
 ```ts
 export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   projectId?: string;
@@ -1994,7 +2014,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   output?: string;
   snapshotPathTemplate?: string;
   reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig | undefined>>;
+  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
   filters?: readonly TestFilter[];
   services?: Readonly<Record<string, Service | undefined>>;
   cache?: CacheMode | CacheConfig;
@@ -2124,6 +2144,8 @@ export interface StoredArtifactLink {
 
 ### `AgentConfig`
 
+`AgentToolFactory` and `AgentToolEntry` are available from `e2e` 0.27.0.
+
 ```ts
 export interface AgentTool {
   readonly tool: object;
@@ -2143,11 +2165,19 @@ export interface AgentOptions {
   providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
 }
 
-export type AgentConfig = AgentOptions &
+export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
+  context: { readonly services: Services },
+) => AgentTool;
+
+export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
+  | AgentTool
+  | AgentToolFactory<Services>;
+
+export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
   (
     | {
         system?: string;
-        tools?: Readonly<Record<string, AgentTool | undefined>>;
+        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
       }
     | {
         executor: StepExecutor;

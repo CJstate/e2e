@@ -31,7 +31,7 @@ const LATE_APP_POLL_MS = 100;
 /** The cause of an input that was never sent, because the operation's budget ran out first. */
 export const NOT_SENT = new Error('the operation ran out of budget before anything was sent');
 
-/** What a target launches: a `.app` bundle on disk, or an installed app by bundle id or name. */
+/** What a target launches: a `.app` bundle or an `.exe` on disk, or an installed app by bundle id or name. */
 export type LaunchTarget = { readonly path: string; readonly label: string } | { readonly bundleId: string; readonly label: string };
 
 /**
@@ -55,6 +55,8 @@ interface LaunchRecord {
 /** What a launch gives the app besides its target: the target's launch arguments, the environment it inherits, and whether it comes forward. */
 interface LaunchSpec {
   readonly arguments: readonly string[];
+  /** Whether the app is a macOS one, which gets `FRESH_STATE_ARGUMENTS` first. */
+  readonly macos: boolean;
   readonly environment: Readonly<Record<string, string>>;
   readonly activate: boolean;
 }
@@ -150,11 +152,11 @@ export class AppProcess {
       (started = driver.launch({
         ...(('path' in target ? { path: target.path } : { bundleId: target.bundleId }) satisfies Partial<LaunchOptions>),
         arguments: [...spec.arguments],
-        // `-ApplePersistenceIgnoreState YES` first, so no window or document the app saved at its last quit comes back; the driver leaves it out for a Chromium app, which reads its arguments its own way (a browser opens the `YES` as a page).
-        freshState: true,
+        // On macOS, `-ApplePersistenceIgnoreState YES` first, so no window or document the app saved at its last quit comes back; the driver leaves it out for a Chromium app, which reads its arguments its own way (a browser opens the `YES` as a page). Windows has no such switch: an app there restores what it saves itself.
+        freshState: spec.macos,
         environment: spec.environment,
         token,
-        // In the background unless `physicalInput` or the run's `--headed`: otherwise the app takes the keyboard from whoever is at the Mac.
+        // In the background unless `physicalInput` or the run's `--headed`: otherwise the app takes the keyboard from whoever is at the computer.
         activate: spec.activate,
         timeoutMs: operation.timeoutMs,
         claimMs: LAUNCH_READY_MS,

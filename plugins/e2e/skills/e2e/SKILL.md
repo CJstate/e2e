@@ -9,10 +9,10 @@ e2e runs UI and API tests that mix agent instructions (`agent.act`,
 `agent.assert`, `agent.waitFor`, `agent.extract`) with exact actions and
 checks (`screen`, `app`, `browser`, `device`, `request`, `expect`). Engines:
 `@e2e-dev/web` (browsers), `@e2e-dev/mobile` (iOS/Android),
-`@e2e-dev/desktop` (macOS apps through the accessibility tree, Electron apps
-and Chromium browsers included, experimental), and `@e2e-dev/electron`
-(Electron apps, packaged ones included, over the DevTools protocol,
-experimental).
+`@e2e-dev/desktop` (macOS and Windows apps through the accessibility tree,
+Electron apps and Chromium browsers on macOS included, experimental), and
+`@e2e-dev/electron` (Electron apps, packaged ones included, over the DevTools
+protocol, experimental).
 
 ## Start here: pick the reference for the job
 

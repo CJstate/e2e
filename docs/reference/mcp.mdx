@@ -203,6 +203,9 @@ current path and revision. Takes no arguments.
 On a large screen, hidden nodes and long lists, such as table rows, fold
 into one line that counts them: `… 94 more rows like these`. Folded nodes
 keep their ids, [`locate`](#locate) finds them, and `run_code` reads them.
+Folding can keep focused or selected nodes visible in long lists. Hidden
+nodes and their descendants do not count toward the limit for preserving
+marked nodes. The overall output cap can still omit a visible marked node.
 
 - A link's `href` is its path when it is on the app URL's origin, else
   origin and path.
@@ -849,6 +852,15 @@ and passes its id to every `tools`, `call`, and `close_session`.
 - Sessions on one app command share its process: the first session starts
   it, and it stops when the last of them closes. A URL declared with port
   `0` gets its own port in each session, and so its own process.
+- When a shared app command exits on its own (exit code `0` included, as in
+  `e2e run`), the server stops what is left of its process group (on macOS and
+  Linux), logs the exit as a warning (with the command's recent output when the
+  command sets [`log`](/web#let-the-runner-start-it)), and starts the command
+  again for the next session. Sessions that were already open are not restarted;
+  on a fixed port their next page load reaches the restarted app only while a
+  session opened after the exit stays open, because closing the last newer
+  session stops the restarted command. Close and reopen older sessions to
+  hold the restarted command and start clean.
 - On mobile, each session needs its own simulator or emulator: declare one
   target per device, each naming its `device`, and open each session on its
   own target.

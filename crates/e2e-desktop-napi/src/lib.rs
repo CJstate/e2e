@@ -1,25 +1,47 @@
-//! `@e2e-dev/desktop`'s native driver: macOS accessibility, input, launch,
-//! and capture, called from the engine's JavaScript through NAPI-RS. Every
-//! call that talks to another process runs on a blocking thread and
-//! resolves with an envelope (`{ ok, data }` or `{ ok, error }`), never a
-//! rejection, so the engine maps each failure onto its error contract.
+//! `@e2e-dev/desktop`'s native driver: accessibility, input, launch, and
+//! capture, called from the engine's JavaScript through NAPI-RS. macOS is
+//! driven through its accessibility API (the modules at the crate root), and
+//! Windows through UI Automation (`win`); both answer the same calls in the
+//! same shapes. Every call that talks to another process runs on a blocking
+//! thread and resolves with an envelope (`{ ok, data }` or `{ ok, error }`),
+//! never a rejection, so the engine maps each failure onto its error
+//! contract.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", windows))]
 
+#[cfg(target_os = "macos")]
 mod actions;
+#[cfg(target_os = "macos")]
 mod ax;
 mod failure;
+#[cfg(target_os = "macos")]
 mod input;
+#[cfg(target_os = "macos")]
 mod launch;
+#[cfg(target_os = "macos")]
 mod layout;
 mod refs;
+#[cfg(target_os = "macos")]
 mod renderer;
 mod roles;
+mod runs;
+#[cfg(target_os = "macos")]
 mod snapshot;
+#[cfg(target_os = "macos")]
 mod system;
+#[cfg(target_os = "macos")]
 mod windows;
 
+#[cfg(target_os = "macos")]
 mod process;
+
+#[cfg(windows)]
+mod win;
+
+#[cfg(target_os = "macos")]
+use crate::windows as window_list;
+#[cfg(windows)]
+use win::{actions, input, launch, process, snapshot, system, window_list};
 
 use actions::Sheet;
 use failure::{Failure, Outcome, codes, envelope};
@@ -27,27 +49,40 @@ use napi::bindgen_prelude::spawn_blocking;
 use napi_derive::napi;
 use serde_json::Value;
 use std::collections::HashMap;
+#[cfg(target_os = "macos")]
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
 /// How long one request to another app may take before it gives up, in seconds.
+#[cfg(target_os = "macos")]
 const MESSAGING_TIMEOUT_SECONDS: f32 = 1.0;
 
+#[cfg(target_os = "macos")]
 fn init() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| ax::set_global_timeout(MESSAGING_TIMEOUT_SECONDS));
 }
 
+#[cfg(windows)]
+fn init() {}
+
 fn deadline(timeout_ms: f64) -> Instant {
     Instant::now() + Duration::from_millis(timeout_ms.max(0.0) as u64)
 }
 
-/// Runs `work` on a blocking thread and answers its envelope. The work runs in an autorelease pool: a blocking thread
-/// has none, and the AppKit and Foundation calls a launch makes would otherwise leak what they autorelease for as long
-/// as the worker lives.
+/// Runs `work` on a blocking thread and answers its envelope. On macOS the work runs in an autorelease pool: a blocking
+/// thread has none, and the AppKit and Foundation calls a launch makes would otherwise leak what they autorelease for as
+/// long as the worker lives. On Windows the thread joins COM's multithreaded apartment, which UI Automation needs.
 async fn blocking(work: impl FnOnce() -> Outcome<Value> + Send + 'static) -> Value {
     init();
-    match spawn_blocking(move || objc2::rc::autoreleasepool(|_| work())).await {
+    #[cfg(target_os = "macos")]
+    let run = move || objc2::rc::autoreleasepool(|_| work());
+    #[cfg(windows)]
+    let run = move || {
+        win::prepare_thread();
+        work()
+    };
+    match spawn_blocking(run).await {
         Ok(outcome) => envelope(outcome),
         Err(error) => envelope(Err(Failure::unconfirmed(codes::INTERNAL, format!("the native call failed: {error}")))),
     }
@@ -68,7 +103,11 @@ pub struct Status {
 #[napi]
 pub fn status() -> Status {
     init();
-    Status { accessibility: ax::trusted(), screen_recording: system::screen_recording() }
+    #[cfg(target_os = "macos")]
+    return Status { accessibility: ax::trusted(), screen_recording: system::screen_recording() };
+    // UI Automation and window capture need no permission on Windows.
+    #[cfg(windows)]
+    return Status { accessibility: true, screen_recording: true };
 }
 
 /// Whether the screen is locked; `null` when that cannot be told.
@@ -94,6 +133,7 @@ pub async fn processes_carrying(token: String) -> Option<Vec<i32>> {
 #[napi]
 pub fn forget_process(pid: i32) {
     refs::forget_process(pid);
+    #[cfg(target_os = "macos")]
     renderer::forget_process(pid);
 }
 
@@ -102,8 +142,9 @@ pub struct LaunchOptions {
     pub path: Option<String>,
     pub bundle_id: Option<String>,
     pub arguments: Vec<String>,
-    /// Starts the app with `-ApplePersistenceIgnoreState YES` first, so no window it saved at its last quit comes back;
-    /// left out for a Chromium app (an Electron app or a Chromium browser), which reads its arguments its own way.
+    /// On macOS, starts the app with `-ApplePersistenceIgnoreState YES` first, so no window it saved at its last quit
+    /// comes back; left out for a Chromium app (an Electron app or a Chromium browser), which reads its arguments its own
+    /// way. Windows has no such switch.
     pub fresh_state: bool,
     /// The whole environment the app is started with, beside launchd's own.
     pub environment: HashMap<String, String>,
@@ -129,6 +170,7 @@ pub async fn launch(options: LaunchOptions) -> Value {
             path: options.path,
             bundle_id: options.bundle_id,
             arguments: options.arguments,
+            #[cfg(target_os = "macos")]
             fresh_state: options.fresh_state,
             environment,
             token: options.token,
@@ -146,7 +188,7 @@ pub async fn launch(options: LaunchOptions) -> Value {
 /// The windows of a process.
 #[napi(ts_return_type = "Promise<Envelope<readonly RawWindow[]>>")]
 pub async fn list_windows(pid: i32) -> Value {
-    blocking(move || data(windows::list(pid)?)).await
+    blocking(move || data(window_list::list(pid)?)).await
 }
 
 #[napi(object)]
@@ -227,13 +269,13 @@ pub async fn act(options: ActOptions) -> Value {
 /// thread shares the addon, and with it the ids `cancelInput` reaches.
 #[napi]
 pub fn input_id() -> u32 {
-    crate::input::next_input_id()
+    runs::next_input_id()
 }
 
 /// Stops the call (`act`, `press`, `pointer`, `launch`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
 #[napi]
 pub fn cancel_input(input_id: u32) {
-    crate::input::cancel_input(input_id);
+    runs::cancel_input(input_id);
 }
 
 #[napi(object)]
@@ -250,12 +292,12 @@ pub struct PressOptions {
     pub timeout_ms: f64,
 }
 
-/// Checks that a key combo can be pressed on this Mac's keyboard layout, the way `press` reads it, and sends nothing: a
+/// Checks that a key combo can be pressed on this computer's keyboard layout, the way `press` reads it, and sends nothing: a
 /// caller that moves focus first can refuse a combo the layout cannot type before anything changed.
 #[napi(ts_return_type = "Promise<Envelope<unknown>>")]
 pub async fn check_combo(combo: String) -> Value {
     blocking(move || {
-        input::parse_combo(&combo)?;
+        input::check_combo(&combo)?;
         Ok(serde_json::json!({}))
     })
     .await

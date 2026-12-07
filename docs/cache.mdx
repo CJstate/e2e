@@ -243,7 +243,8 @@ interacted with a control that had no usable description.
 Some actions can't be replayed safely and are marked as a `gap`, so the live
 agent handles them instead:
 
-- calling a mutating [project tool](/tools),
+- calling a mutating [project tool](/tools) or a tool that reads
+  [`services`](/tools#use-a-service-from-a-tool),
 - typing a value the agent read off the screen (like a freshly generated
   one-time code or token), worked out from the current date, or read from
   a screenshot,

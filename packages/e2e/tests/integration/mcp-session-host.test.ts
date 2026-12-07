@@ -11,7 +11,7 @@
  * every open reports one usage summary when it ends.
  */
 
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -671,5 +671,39 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     broken = false;
     await counted.close('done', id);
     expect(summaries[0]).toMatchObject({ toolCalls: new Map([['tap', 1]]), failedCalls: 1 });
+  });
+
+  it('logs a warning with recent output when a shared app command exits and restarts it for the next session', async () => {
+    writeStartupScripts(dir);
+    writeFileSync(path.join(dir, 'crashing.cjs'), `
+const fs = require('node:fs');
+setInterval(() => {
+  if (fs.existsSync('crash')) {
+    console.error('fatal: boom from shared app');
+    process.exit(1);
+  }
+}, 10);
+require('./server.cjs');
+`);
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}`;
+    const shared = host(engines().next, {
+      maxSessions: 2,
+      app: { url, command: { executable: process.execPath, args: ['crashing.cjs', String(port)], log: 'app.log' } },
+    });
+    const first = sessionId(await shared.open({}));
+    try {
+      writeFileSync(path.join(dir, 'crash'), '');
+      await expect.poll(
+        () => logs.find((entry) => entry.startsWith('warning: app:') && entry.includes('exited with code 1 after becoming ready')),
+        { timeout: 5_000 },
+      ).toContain('fatal: boom from shared app');
+      rmSync(path.join(dir, 'crash'));
+      const second = sessionId(await shared.open({}));
+      expect(startupLog(dir)).toBe('app\napp\n');
+      await shared.close('done', second);
+    } finally {
+      await shared.close('done', first).catch(() => undefined);
+    }
   });
 });

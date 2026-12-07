@@ -76,7 +76,6 @@
               "mobile",
               "desktop",
               "electron",
-              "bidi",
               "api-testing"
             ]
           },
@@ -262,6 +261,7 @@
             "icon": "gears",
             "pages": [
               "engines",
+              "bidi",
               "writing-an-engine",
               "reference/engine",
               "reference/engine-protocol"

@@ -86,7 +86,7 @@ import {
   type ScreenOutput,
 } from '../../src/agent/public.ts';
 import { connectEngine, socketTransport, type EngineManifest } from '../../src/engine/index.ts';
-import type { Report, TestFixtures, WorkerFixtures } from '../../src/index.ts';
+import type { AgentToolFactory, Report, ServiceValues, TestFixtures, WorkerFixtures } from '../../src/index.ts';
 import type { ToolSet } from 'ai';
 import type { LanguageModelV2, LanguageModelV3, LanguageModelV4 } from '@ai-sdk/provider';
 import { chatgpt } from '../../src/oauth/chatgpt.ts';
@@ -1741,8 +1741,8 @@ declare const brain: StepExecutor;
 ({ name: 'seeing', vision: true, runStep: async (ctx) => ({ status: 'passed', summary: ctx.step.vision === 'only' ? 'pixels' : 'tree' }) }) satisfies StepExecutor;
 // An act call takes tools for itself, and an executor that declares tools receives them as step.tools.
 await agent.act('seed the cart', { tools: { seedCart, skipped: undefined } });
-// @ts-expect-error a tool comes from defineTool
-await agent.act('seed the cart', { tools: { seedCart: () => 'seeded' } });
+// @ts-expect-error a tool comes from defineTool: one act call takes no tool factory
+await agent.act('seed the cart', { tools: { seedCart: () => seedCart } });
 ({ name: 'tooled', tools: true, runStep: async (ctx) => ({ status: 'passed', summary: String(ctx.step.tools?.['seedCart']?.annotations.mutates) }) }) satisfies StepExecutor;
 // An executor may answer judgment questions on its own model, and take an extension.
 ({
@@ -2215,6 +2215,93 @@ createCoreAgent({}, {});
 declare const coreExecutor: CoreStepExecutor;
 declare const coreStore: CoreCacheStore;
 void createCoreAgent(gadgetSession, { executor: coreExecutor, cache: { store: coreStore } });
+
+// An agent's tool may be a factory that builds it from the services, typed from the config's own services.
+const lookupTool = defineTool({ inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false });
+const toolServicesConfig = defineConfig({
+  services: { mailbox },
+  targets: [{ engine: paneEngine }],
+  agents: {
+    default: {
+      model,
+      tools: {
+        lookupTool,
+        readInbox: ({ services }) => {
+          services.mailbox.url satisfies string;
+          services.mailbox.count('ada') satisfies Promise<number>;
+          // @ts-expect-error the config has no service called sms
+          void services.sms;
+
+          return defineTool({ inputSchema: z.object({}), execute: async () => services.mailbox.count('ada') }, { mutates: false });
+        },
+        // A tool behind a condition may be left out.
+        maybe: withMailbox ? lookupTool : undefined,
+      },
+    },
+  },
+});
+void (toolServicesConfig satisfies E2EConfig);
+test.extend<{}, {}, typeof toolServicesConfig>();
+// satisfies E2EConfig takes a factory too, and the factory sees the services untyped.
+void ({
+  services: { mailbox },
+  targets: [{ engine: paneEngine }],
+  agents: {
+    default: {
+      tools: {
+        readInbox: ({ services }) => {
+          services satisfies Readonly<Record<string, unknown>>;
+          void services['mailbox'];
+
+          return lookupTool;
+        },
+      },
+    },
+  },
+} satisfies E2EConfig);
+// A factory written in another file names the services it reads.
+type MailboxServices = ServiceValues<{ mailbox: typeof mailbox }>;
+const inboxTool = ({ services }: { readonly services: MailboxServices }): ReturnType<typeof defineTool> =>
+  defineTool({ inputSchema: z.object({}), execute: async () => services.mailbox.url }, { mutates: false });
+void (inboxTool satisfies AgentToolFactory<MailboxServices>);
+defineConfig({ services: { mailbox }, targets: [{ engine: paneEngine }], agents: { default: { tools: { inboxTool } } } });
+// @ts-expect-error the config starts no mailbox for the factory to read
+defineConfig({ targets: [{ engine: paneEngine }], agents: { default: { tools: { inboxTool } } } });
+const smsTool = ({ services }: { readonly services: MailboxServices & { readonly sms: { readonly send: (to: string) => Promise<void> } } }) =>
+  defineTool({ inputSchema: z.object({}), execute: async () => services.sms.send(services.mailbox.url) }, { mutates: true });
+// @ts-expect-error the factory reads an sms service the config doesn't start
+defineConfig({ services: { mailbox }, targets: [{ engine: paneEngine }], agents: { default: { tools: { smsTool } } } });
+const numericUrlTool = ({ services }: { readonly services: { readonly mailbox: { readonly url: number } } }) =>
+  defineTool({ inputSchema: z.object({}), execute: async () => services.mailbox.url }, { mutates: false });
+// @ts-expect-error the factory reads the mailbox's url as a number, and the service yields a string
+defineConfig({ services: { mailbox }, targets: [{ engine: paneEngine }], agents: { default: { tools: { numericUrlTool } } } });
+// A factory that reads a service the config may leave out is refused.
+// @ts-expect-error mailbox is missing when the condition is false
+defineConfig({ services: withMailbox ? { mailbox } : {}, targets: [{ engine: paneEngine }], agents: { default: { tools: { inboxTool } } } });
+// @ts-expect-error nullable agents still checks tool factories
+defineConfig({ targets: [{ engine: paneEngine }], agents: withMailbox ? { default: { tools: { inboxTool } } } : undefined });
+// @ts-expect-error union tools map still checks tool factories
+defineConfig({ targets: [{ engine: paneEngine }], agents: { default: { tools: withMailbox ? { inboxTool } : { lookupTool } } } });
+// @ts-expect-error a union agent whose other member has no tools still checks tool factories
+defineConfig({ targets: [{ engine: paneEngine }], agents: { default: withMailbox ? { model, tools: { inboxTool } } : { model } } });
+// @ts-expect-error a union tools map whose other member is empty still checks tool factories
+defineConfig({ targets: [{ engine: paneEngine }], agents: { default: { tools: withMailbox ? { inboxTool } : {} } } });
+// @ts-expect-error a union agents map whose other member is empty still checks tool factories
+defineConfig({ targets: [{ engine: paneEngine }], agents: withMailbox ? { default: { tools: { inboxTool } } } : {} });
+// A factory returns its tool synchronously.
+// @ts-expect-error a tool factory can't return a promise
+defineConfig({ targets: [{ engine: paneEngine }], agents: { default: { tools: { later: async () => lookupTool } } } });
+// @ts-expect-error a tool factory can't return a promise
+void ({ targets: [{ engine: paneEngine }], agents: { default: { tools: { later: async () => lookupTool } } } } satisfies E2EConfig);
+// An executor entry still takes no tools, factories included.
+// @ts-expect-error a custom executor brings its own tools
+defineConfig({ targets: [{ engine: paneEngine }], agents: { default: { executor: coreExecutor, tools: { lookup: () => lookupTool } } } });
+// createAgent starts no services, so it takes tools from defineTool only.
+void createCoreAgent(gadgetSession, { model, tools: { lookupTool } });
+// @ts-expect-error createAgent takes no tool factory
+void createCoreAgent(gadgetSession, { model, tools: { readInbox: () => lookupTool } });
+// @ts-expect-error createAgent keeps the executor and tools apart
+void createCoreAgent(gadgetSession, { executor: coreExecutor, tools: { lookupTool } });
 
 declare const blurTarget: Locator;
 void (blurTarget.blur satisfies (options?: ActionOptions) => Promise<void>);

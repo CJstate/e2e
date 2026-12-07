@@ -23,7 +23,7 @@ export interface ActOptions {
 export declare function cancelInput(inputId: number): void
 
 /**
- * Checks that a key combo can be pressed on this Mac's keyboard layout, the way `press` reads it, and sends nothing: a
+ * Checks that a key combo can be pressed on this computer's keyboard layout, the way `press` reads it, and sends nothing: a
  * caller that moves focus first can refuse a combo the layout cannot type before anything changed.
  */
 export declare function checkCombo(combo: string): Promise<Envelope<unknown>>
@@ -51,8 +51,9 @@ export interface LaunchOptions {
   bundleId?: string
   arguments: Array<string>
   /**
-   * Starts the app with `-ApplePersistenceIgnoreState YES` first, so no window it saved at its last quit comes back;
-   * left out for a Chromium app (an Electron app or a Chromium browser), which reads its arguments its own way.
+   * On macOS, starts the app with `-ApplePersistenceIgnoreState YES` first, so no window it saved at its last quit
+   * comes back; left out for a Chromium app (an Electron app or a Chromium browser), which reads its arguments its own
+   * way. Windows has no such switch.
    */
   freshState: boolean
   /** The whole environment the app is started with, beside launchd's own. */
