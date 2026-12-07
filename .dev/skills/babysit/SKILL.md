@@ -21,7 +21,7 @@ gh pr checks <pr>                       # CI and review bots: pass, fail, pendin
 gh pr checks <pr> --watch               # wait until every check finishes
 gh pr view <pr> --json mergeable,isDraft,reviewDecision,labels,headRefOid
 gh pr view <pr> --comments              # PR comments and review summaries
-gh api graphql -F n=<pr> -f query='query($n:Int!){repository(owner:"e2e-inc",name:"e2e"){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path line comments(first:1){nodes{databaseId author{login} body}} last:comments(last:1){nodes{author{login} body}}}}}}}' \
+gh api graphql --paginate -F n=<pr> -f query='query($n:Int!,$endCursor:String){repository(owner:"e2e-inc",name:"e2e"){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:1){nodes{databaseId author{login} body}} last:comments(last:1){nodes{author{login} body}}}}}}}' \
   --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)'
 ```
 
@@ -31,13 +31,16 @@ escalated to the human.
 
 Act on threads and comments only after every check, review bots included,
 has finished: a fast bot finishing early must not trigger a push before the
-slow one reports. The mobile jobs can take an hour on a cold cache.
+slow one reports. The mobile jobs can take an hour on a cold cache, so run
+`--watch` in the background (Claude Code: the `Monitor` tool or self-paced
+`/loop`), never in your own sleep loop.
 
 **Ready** means all of:
 
 - every check passed or skipped;
-- `mergeable` is not `CONFLICTING`, not a draft, `reviewDecision` is not
-  `CHANGES_REQUESTED`, no `needs:maintainer-decision` label;
+- `mergeable` is `MERGEABLE` (re-read while it is `UNKNOWN`), not a draft,
+  `reviewDecision` is not `CHANGES_REQUESTED`, no `needs:maintainer-decision`
+  or `needs:compliance` label;
 - every unresolved thread is one you escalated;
 - every human PR comment has an attributed reply after it. Bot comments
   (status reports, docs deploys) only need reading.
