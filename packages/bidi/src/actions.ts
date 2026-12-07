@@ -23,6 +23,7 @@ import {
   type ScrollDirection,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
+import { REGISTRY_KEY } from '@e2e-dev/dom';
 import type { Budget } from './budget.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
@@ -166,10 +167,11 @@ export async function scrollTabTo(tab: Tab, edge: ActionOf<'scrollTo'>['edge'], 
 
 /** Types into the focused element, one character at a time: no key goes out once the caller stopped waiting. */
 export async function typeText(tab: Tab, text: string, replace: boolean, budget: Budget): Promise<void> {
-  if ((await tab.call('focused', 'takesText', [])) !== true) throw notActionable('nothing that takes text has keyboard focus; tap the field first');
+  if ((await tab.focused('takesText')) !== true) throw notActionable('nothing that takes text has keyboard focus; tap the field first');
   if (replace) {
     // Selected in the page rather than with a shortcut, which a browser driven this way does not run on every platform.
-    await budget.send(() => tab.call('focused', 'selectAll', []));
+    // Focus that left between the check and here would send the Delete to whatever holds it now.
+    if ((await budget.send(() => tab.focused('selectAll'))) !== true) throw lostFocus();
     await budget.send(() => tab.keyboard.press('Delete'));
   }
   await typeKeys(tab, text, 0, budget);
@@ -374,9 +376,9 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
 async function leftChecked(step: Step): Promise<boolean | null> {
   const answer = await step.home.tab.connection
     .send('script.callFunction', {
-      functionDeclaration: `(id) => { const found = globalThis[Symbol.for('e2e.bidi.refs')]?.get(id)?.deref(); return found instanceof HTMLInputElement && (found.type === 'checkbox' || found.type === 'radio') ? found.checked : null; }`,
+      functionDeclaration: `(id, key) => { const found = globalThis[Symbol.for(key)]?.get(id)?.deref(); return found instanceof HTMLInputElement && (found.type === 'checkbox' || found.type === 'radio') ? found.checked : null; }`,
       target: { context: step.home.context },
-      arguments: [{ type: 'string', value: step.home.pageId }],
+      arguments: [{ type: 'string', value: step.home.pageId }, { type: 'string', value: REGISTRY_KEY }],
       awaitPromise: false,
       resultOwnership: 'none',
     })
@@ -477,9 +479,9 @@ async function chooseFiles(step: Step, files: readonly string[]): Promise<void> 
  */
 async function sharedReference(step: Step): Promise<{ sharedId: string }> {
   const answer = await step.home.tab.connection.send('script.callFunction', {
-    functionDeclaration: `(id) => { const found = globalThis[Symbol.for('e2e.bidi.refs')]?.get(id)?.deref(); if (found === undefined || !found.isConnected) throw new Error('Node is detached: it is no longer in the document'); return found; }`,
+    functionDeclaration: `(id, key) => { const found = globalThis[Symbol.for(key)]?.get(id)?.deref(); if (found === undefined || !found.isConnected) throw new Error('Node is detached: it is no longer in the document'); return found; }`,
     target: { context: step.home.context },
-    arguments: [{ type: 'string', value: step.home.pageId }],
+    arguments: [{ type: 'string', value: step.home.pageId }, { type: 'string', value: REGISTRY_KEY }],
     awaitPromise: false,
     resultOwnership: 'none',
     serializationOptions: { maxDomDepth: 0 },

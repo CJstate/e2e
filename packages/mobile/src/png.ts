@@ -1,5 +1,5 @@
-/** Screenshot masking policy: a PNG decoded with @swc/anyformat-image, its secure regions painted black, encoded again. */
-import { decode, encode } from '@swc/anyformat-image';
+/** Screenshot masking policy: a PNG decoded with @swc/anyfiles-image, its secure regions painted black, encoded again. */
+import { decode, encode } from '@swc/anyfiles-image';
 import type { Rect } from './support.ts';
 
 /** An 8-bit RGBA image, rows top to bottom. */

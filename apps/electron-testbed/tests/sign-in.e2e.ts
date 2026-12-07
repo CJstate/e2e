@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { decodeSync } from '@swc/anyformat-image';
+import { decodeSync } from '@swc/anyfiles-image';
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 

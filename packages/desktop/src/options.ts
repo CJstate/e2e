@@ -6,8 +6,8 @@
 
 import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
 
-/** The desktop operating system the engine drives, as its platform label: macOS only for now. */
-export type DesktopPlatform = 'macos';
+/** The desktop operating system the engine drives, as its platform label. */
+export type DesktopPlatform = 'macos' | 'windows';
 
 /**
  * Options of the desktop engine. Every optional value also accepts
@@ -91,12 +91,19 @@ export function resolveOptions(options: DesktopOptions | undefined): ResolvedDes
   };
 }
 
-/** Why the engine refuses this machine: it drives macOS only, and the native driver is built for nothing else. */
-export function unsupportedPlatform(): string {
-  return `desktop() is not supported on ${process.platform}: it drives macOS apps only`;
+/** The OS the engine drives on this machine, or `undefined` on one the native driver is not built for. */
+export function hostPlatform(nodePlatform: NodeJS.Platform = process.platform): DesktopPlatform | undefined {
+  if (nodePlatform === 'darwin') return 'macos';
+  if (nodePlatform === 'win32') return 'windows';
+  return undefined;
 }
 
-/** Fails with `UNSUPPORTED_CAPABILITY` on any OS but macOS, the only one the native driver is built for. */
-export function requireMacOS(): void {
-  if (process.platform !== 'darwin') throw new ConfigurationError('UNSUPPORTED_CAPABILITY', unsupportedPlatform());
+/** Why the engine refuses this machine: the native driver is built for macOS and Windows only. */
+export function unsupportedPlatform(): string {
+  return `desktop() is not supported on ${process.platform}: it drives macOS and Windows apps only`;
+}
+
+/** Fails with `UNSUPPORTED_CAPABILITY` on any OS but macOS and Windows, the ones the native driver is built for. */
+export function requireSupportedOS(): void {
+  if (hostPlatform() === undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', unsupportedPlatform());
 }

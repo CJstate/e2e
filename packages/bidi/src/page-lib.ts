@@ -12,9 +12,7 @@
 
 import type { BidiConnection } from './protocol/connection.ts';
 import { activeUnder, nextFrame, nodeOp, type NodeOps } from './in-page/node-ops.ts';
-import { placeMasks, removeMasks, type MaskState } from './in-page/masks.ts';
-import { readSemanticsFunction } from './in-page/read-semantics.ts';
-import type { RawObservedNode, SemanticMode } from './in-page/read-types.ts';
+import { placeMasks, readSemanticsFunction, REGISTRY_KEY, removeMasks, type MaskState, type RawObservedNode, type SemanticMode } from '@e2e-dev/dom';
 
 /** Where the preload script records closed shadow roots; the reader and the masks repeat the literal. */
 const CLOSED_SHADOW_ROOTS_KEY = 'e2e.closedShadowRoots';
@@ -24,7 +22,7 @@ const CLOSED_SHADOW_ROOTS_KEY = 'e2e.closedShadowRoots';
  * it keeps each closed shadow root reachable for the reader and the masks,
  * in a WeakMap keyed by host that the page cannot enumerate.
  */
-export const CLOSED_SHADOW_PRELOAD = `() => {
+const CLOSED_SHADOW_PRELOAD = `() => {
   const key = Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)});
   if (Object.prototype.hasOwnProperty.call(globalThis, key)) return;
   const roots = new WeakMap();
@@ -37,6 +35,15 @@ export const CLOSED_SHADOW_PRELOAD = `() => {
   };
 }`;
 
+/**
+ * Registers the scripts every page of `userContext` runs before its own. The
+ * engine opens each attempt's user context through this, and so does anything
+ * that reads a page as the engine does, so a script added here reaches both.
+ */
+export async function installPreloadScripts(connection: BidiConnection, userContext: string): Promise<void> {
+  await connection.send('script.addPreloadScript', { functionDeclaration: CLOSED_SHADOW_PRELOAD, userContexts: [userContext] });
+}
+
 /** The library's entries, by name, with the arguments each takes and what it answers. */
 export interface PageLibrary {
   /** Reads the document; with `selectors`, also the ids of the elements each one matches. */
@@ -45,7 +52,8 @@ export interface PageLibrary {
   op<K extends keyof NodeOps>(id: string, name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]>;
   /** Runs one node operation on the focused element, through open and recorded shadow roots; null when nothing holds focus. */
   focused<K extends keyof NodeOps>(name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]> | null;
-  /** Where the iframe `selector` names shows its document: its content box in this document's viewport. */
+  /** The window of the iframe that holds this document's focus, which answers as that frame's browsing context; null when focus is in this document. */
+  focusedFrame(): Window | null;
   /**
    * Where the frame's content starts in this document's viewport, and, for a
    * point of the frame's own viewport, whether the frame is what a click at
@@ -113,7 +121,7 @@ const LIBRARY = `(() => {
   const nextFrame = ${nextFrame.toString()};
   const closedRoots = globalThis[Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)})];
   const element = (id) => {
-    const registry = globalThis[Symbol.for('e2e.bidi.refs')];
+    const registry = globalThis[Symbol.for(${JSON.stringify(REGISTRY_KEY)})];
     const found = registry === undefined ? undefined : registry.get(id)?.deref();
     if (found === undefined || !found.isConnected) throw new Error('Node is detached: it is no longer in the document');
     return found;
@@ -163,7 +171,7 @@ const LIBRARY = `(() => {
   const REF_KEY = Symbol.for('e2e.observation.ref');
   return {
     read(options, selectors) {
-      const read = readSemantics(document.documentElement, options);
+      const read = readSemantics(document.documentElement, { ...options, registry: ${JSON.stringify(REGISTRY_KEY)} });
       const selected = {};
       const invalid = {};
       for (const selector of selectors) {
@@ -192,6 +200,10 @@ const LIBRARY = `(() => {
     focused(name, args) {
       const active = activeUnder(document, closedRoots);
       return active === null ? null : nodeOp(active, name, args);
+    },
+    focusedFrame() {
+      const active = activeUnder(document, closedRoots);
+      return active !== null && (active.localName === 'iframe' || active.localName === 'frame') ? active.contentWindow : null;
     },
     frameBox(selector, x, y) {
       const frame = frameAt(selector);
@@ -265,10 +277,10 @@ const LIBRARY = `(() => {
 })()`;
 
 /** The function every call sends: it builds the library and runs one entry. */
-const CALL = `async function (name, json) {
+export const LIBRARY_CALL = `async function (name, json) {
   const lib = ${LIBRARY};
   const value = await lib[name](...JSON.parse(json));
-  return name === 'read' ? value : JSON.stringify(value === undefined ? null : value);
+  return name === 'read' || name === 'focusedFrame' ? value : JSON.stringify(value === undefined ? null : value);
 }`;
 
 /** A page call that threw: its message is the page's exception text. */
@@ -285,7 +297,7 @@ interface RemoteValue {
 }
 
 /** Runs one entry of the library in a browsing context, the top-level document of a tab or a frame's. */
-export async function pageCall<K extends Exclude<keyof PageLibrary, 'read'>>(
+export async function pageCall<K extends Exclude<keyof PageLibrary, 'read' | 'focusedFrame'>>(
   connection: BidiConnection,
   context: string,
   name: K,
@@ -295,6 +307,13 @@ export async function pageCall<K extends Exclude<keyof PageLibrary, 'read'>>(
   if (result.type !== 'string' || typeof result.value !== 'string') return null as ReturnType<PageLibrary[K]>;
   // oxlint-disable-next-line e2e/no-unchecked-json -- the library's own JSON answer
   return JSON.parse(result.value) as ReturnType<PageLibrary[K]>;
+}
+
+/** The browsing context of the iframe that holds a document's focus; null when focus is in the document itself. */
+export async function focusedFrame(connection: BidiConnection, context: string): Promise<string | null> {
+  const result = await callFunction(connection, context, 'focusedFrame', []);
+  const value = result.value as { context?: unknown } | undefined;
+  return result.type === 'window' && typeof value?.context === 'string' ? value.context : null;
 }
 
 /** Reads one document of a browsing context. */
@@ -314,7 +333,7 @@ export async function pageRead(connection: BidiConnection, context: string, opti
 
 async function callFunction(connection: BidiConnection, context: string, name: string, args: readonly unknown[]): Promise<RemoteValue> {
   const answer = await connection.send('script.callFunction', {
-    functionDeclaration: CALL,
+    functionDeclaration: LIBRARY_CALL,
     target: { context },
     arguments: [
       { type: 'string', value: name },

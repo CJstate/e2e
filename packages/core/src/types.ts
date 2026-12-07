@@ -6,13 +6,13 @@
 import type { expectationBrand, targetAnnotation, testCaseBrand } from './internal/brands.ts';
 import type { CredentialConfig, Secret, SecretConfig } from './config/secrets.ts';
 import type { Unique } from './params.ts';
-import type { StepExecutor } from './agent/executor.ts';
 import type { RecordedAction } from './cache/trace.ts';
 import type { PROJECT_TOOL_EVENT_PREFIX } from './agent/action-names.ts';
 import type { StepCacheInfo } from './run/steps.ts';
 import type { EngineHandle } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
+import type { AgentConfigEntry } from './types/agent-config.ts';
 import type { ConfigBase, ConfigFixtures, FixtureDefinitions, FixtureOverrides, InferredConfig, OmitEach, PickEach, SelectedFixtures, TestOverrides, WorkerFixtures } from './types/fixtures.ts';
 
 export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
@@ -1994,13 +1994,24 @@ export interface CacheConfig {
 
 /**
  * One produced artifact as handed to an `ArtifactStore`, the moment it is
- * complete on disk: its bytes, digest, and report identity. `path` is the
+ * complete on disk: its file, digest, and report identity. `path` is the
  * report-relative path the record carries, stable across runs of the same
  * test, so a host may use it as its own key.
  */
 export interface StoredArtifact {
   readonly kind: 'screenshot' | 'video' | 'download' | 'log';
   readonly mediaType: string;
+  /**
+   * The absolute path of the finished file, there until the store's call
+   * settles or runs out of time. Stream it from here, as
+   * `fs.openAsBlob(artifact.file)` or `fs.createReadStream(artifact.file)`
+   * do, so a long video never sits in memory whole.
+   */
+  readonly file: string;
+  /**
+   * The whole file, read synchronously the first time it is accessed.
+   * @deprecated Read `file` instead. Removed no earlier than April 1, 2027.
+   */
   readonly bytes: Uint8Array;
   readonly size: number;
   readonly sha256: string;
@@ -2032,11 +2043,13 @@ export interface StoredArtifact {
  * returns its own reference, which the report records as the artifact's
  * `ref` beside the local path. The cloud seam for evidence, the way
  * `CacheStore` is for the replay cache. A failed `put` never fails the run: the
- * record simply carries no `ref`. Like every live value, a store never
- * crosses a process boundary.
+ * record simply carries no `ref`. The attempt waits for each call at most
+ * five minutes, then aborts its `signal` and records no `ref`, so a store
+ * that hangs delays its test by five minutes at most; a store that retries
+ * does so within that time. Like every live value, a store never crosses a process boundary.
  */
 export interface ArtifactStore {
-  put(artifact: StoredArtifact): Promise<{ readonly ref: string }>;
+  put(artifact: StoredArtifact, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
   /**
    * Receives a video a hosted service keeps (a browser or device provider's
    * own recording): a link with no bytes, so `put` never sees it. Returns a
@@ -2045,7 +2058,13 @@ export interface ArtifactStore {
    * under `retain-on-failure` is never handed over, since the report leaves
    * it out. A failed `putLink` never fails the run, like `put`.
    */
-  putLink?(link: StoredArtifactLink): Promise<{ readonly ref: string }>;
+  putLink?(link: StoredArtifactLink, options: ArtifactStoreCallOptions): Promise<{ readonly ref: string }>;
+}
+
+/** What the runner hands each `ArtifactStore` call beside the artifact. */
+export interface ArtifactStoreCallOptions {
+  /** Aborts when the attempt stops waiting for the call; hand it to the upload so nothing runs on. */
+  readonly signal: AbortSignal;
 }
 
 /** One provider-hosted recording, handed to `store.putLink` once the attempt stopped it. */
@@ -2092,6 +2111,18 @@ export interface AgentTool {
   readonly annotations: { readonly mutates: boolean; readonly platforms?: readonly string[] };
 }
 
+/**
+ * A function that returns a `defineTool` value synchronously from the
+ * `services` object tests get, possibly called more than once. Declared as a
+ * method for the reason `CommandEnvFunction` gives.
+ */
+export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = {
+  tool(context: { readonly services: Services }): AgentTool;
+}['tool'];
+
+/** One entry of an agent's `tools`: a `defineTool` value, or a factory that returns one from the services. */
+export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> = AgentTool | AgentToolFactory<Services>;
+
 /** The options every agent takes, whichever brain runs its `act` steps. */
 export interface AgentOptions {
   /** An AI SDK model instance; no implicit default. */
@@ -2134,41 +2165,18 @@ export interface AgentOptions {
 /**
  * One entry of `agents`: the built-in agent with its options, or a custom
  * brain under `executor`. Each entry starts from the built-in defaults; no
- * agent inherits another's values, `default`'s included.
+ * agent inherits another's values, `default`'s included. A `tools` entry is a
+ * `defineTool` value or a factory that returns one; `Services` is the type
+ * of `services` passed to a factory.
  */
-export type AgentConfig = AgentOptions &
-  (
-    | {
-        executor?: never;
-        /**
-         * How the acting agent should work, appended to the built-in execution
-         * rules: its persona, its caution, what it verifies before it finishes.
-         * Only the act loop reads it. The judges behind `assert`, `waitFor`,
-         * and `extract` never see it, so nothing here can talk a judge into a
-         * verdict.
-         */
-        system?: string;
-        /** Project tools from `defineTool`, offered beside the built-in toolset. An `undefined` entry is the tool left out. */
-        tools?: Readonly<Record<string, AgentTool | undefined>>;
-      }
-    | {
-        /**
-         * A custom brain `agent.act()` dispatches to instead of the built-in
-         * agent. The model, judge, budgets, and context still apply; `system`
-         * and `tools` belong to the built-in agent and are rejected here.
-         */
-        executor: StepExecutor;
-        system?: never;
-        tools?: never;
-      }
-  );
+export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentConfigEntry<AgentToolEntry<Services>>;
 
 /**
  * The project half of `E2EConfig`: targets, agents, the replay cache,
  * secrets, budgets, and output. The test runner and `@e2e-dev/core` both resolve
  * it; `E2EConfig` adds the runner's reporters, test filters, and services.
  * `Services` is the type of `services` passed to a target's
- * `app.command.env` function.
+ * `app.command.env` function and to an agent's tool factories.
  */
 export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
   /** Stable project id, 1 through 256 characters; defaults to the root `package.json` name. */
@@ -2254,7 +2262,7 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * construct their own, exactly like model instances. An `undefined` entry
    * is the agent left out.
    */
-  agents?: Readonly<Record<string, AgentConfig | undefined>>;
+  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
   /**
    * The adaptive replay cache. Opt-out: unset means
    * `read-write`, and `'off'` disables it, as does the `--no-cache` flag,

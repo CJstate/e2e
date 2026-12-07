@@ -12,6 +12,27 @@ describe('parseValidated', () => {
     expect(parseValidated(ANY, '```json\n{"total": 3}\n```')).toEqual({ total: 3 });
   });
 
+  it.each([
+    ['JSON', '```JSON\n{"total": 3}\n```'],
+    ['Json', '```Json\n{"total": 3}\n```'],
+    ['jsonc', '```jsonc\n{"total": 3}\n```'],
+    ['JSON with CRLF', '```JSON\r\n{"total": 3}\r\n```'],
+    ['json on one line', '```json {"total": 3}```'],
+    ['json on one line with no space', '```json{"total": 3}```'],
+    ['jsonc on one line with no space', '```jsonc{"total": 3}```'],
+  ])('reads a fence tagged %s', (_name, text) => {
+    expect(parseValidated(ANY, text)).toEqual({ total: 3 });
+  });
+
+  it.each([
+    ['jsontrue', '```jsontrue```'],
+    ['jsoncfalse', '```jsoncfalse```'],
+    ['json5', '```json5\n{"total": 3}\n```'],
+    ['json, with text after the fence', '```json\n{"total": 3}\n```\nDone.'],
+  ])('refuses a fence tagged %s', (_name, text) => {
+    expect(() => parseValidated(ANY, text)).toThrow(expect.objectContaining({ code: 'MODEL_OUTPUT_INVALID' }));
+  });
+
   it('refuses an unclosed fence before a long whitespace run without backtracking over it', () => {
     const started = performance.now();
     expect(() => parseValidated(ANY, `\`\`\`${' '.repeat(300_000)}x`)).toThrow(

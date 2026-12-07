@@ -1,4 +1,4 @@
-/** `@swc/anyformat-image` loads when the first PNG is decoded, encoded, resized, or compared, and a binding that is missing fails that call, and only that, as IMAGE_CODEC_UNAVAILABLE. */
+/** `@swc/anyfiles-image` loads when the first PNG is decoded, encoded, resized, or compared, and a binding that is missing fails that call, and only that, as IMAGE_CODEC_UNAVAILABLE. */
 
 import { registerHooks } from 'node:module';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import { clipBox, compareImages, cropImage, decodePng, decodePngResized, diffIma
 let loaderFailure = new Error('Cannot find native binding. npm has a bug related to optional dependencies');
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === '@swc/anyformat-image') throw loaderFailure;
+    if (specifier === '@swc/anyfiles-image') throw loaderFailure;
     return nextResolve(specifier, context);
   },
 });
@@ -34,10 +34,10 @@ function gray(width: number, height: number, level: number): RgbaImage {
   return { width, height, data };
 }
 
-const BINDING = `@swc/anyformat-image-${process.platform}-${process.arch}`;
+const BINDING = `@swc/anyfiles-image-${process.platform}-${process.arch}`;
 const exact = { threshold: 0, maxDiffPixels: undefined, maxDiffPixelRatio: undefined };
 
-describe('without the @swc/anyformat-image binding', () => {
+describe('without the @swc/anyfiles-image binding', () => {
   it('fails a decode, an encode, a resize, and a comparison as IMAGE_CODEC_UNAVAILABLE, naming the binding and the way back', async () => {
     const reads = [
       () => decodePng(new Uint8Array(8)),

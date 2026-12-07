@@ -85,7 +85,7 @@ export interface ObservationFeedOptions {
   readonly maxObservationBytes: number;
   /** The agent's per-request input token ceiling. */
   readonly maxInputTokens: number;
-  /** Bytes of the step's instruction, which opens the history every turn resends. */
+  /** Bytes of the step's instruction and params, which open the history every turn resends. */
   readonly instructionBytes: number;
 }
 
@@ -519,7 +519,7 @@ export class ObservationFeed {
    * Bytes one act observation may contribute to a model turn, clamped like a
    * judgment's. The loop's history grows past what any one observation costs,
    * so the fixed part counted here is what every turn resends: the project
-   * context, the prior-step ledger, and the step's instruction.
+   * context, the prior-step ledger, and the step's instruction and params.
    */
   private byteBudget(pixels: boolean): number {
     const metrics = this.accounting.metrics;

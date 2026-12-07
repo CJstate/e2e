@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,28 @@ describe('agent presets', () => {
     expect(() => inProject(directory, () => claudeCode())).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('npm install -D @agentclientprotocol/claude-agent-acp') }),
     );
+    expect(() => inProject(directory, () => codex())).toThrow(/npm install -D @agentclientprotocol\/codex-acp/);
+  });
+
+  it("finds the adapter where Yarn Plug'n'Play keeps it, with no node_modules to walk", async () => {
+    const name = '@agentclientprotocol/claude-agent-acp';
+    const store = join(project([name]), 'node_modules', name);
+    const directory = project();
+    const yarn = nodeModule as { findPnpApi?: (from: string) => { resolveToUnqualified(request: string, issuer: string): string } };
+    const { findPnpApi } = yarn;
+    yarn.findPnpApi = (from) => ({
+      resolveToUnqualified: (request, issuer) => {
+        if (request === name && issuer === from && from.startsWith(process.cwd())) return store;
+        throw new Error(`${request} is not a dependency of ${issuer}`);
+      },
+    });
+    cleanups.push(() => {
+      if (findPnpApi === undefined) delete yarn.findPnpApi;
+      else yarn.findPnpApi = findPnpApi;
+    });
+    const log = join(directory, 'agent.jsonl');
+    const executor = inProject(directory, () => claudeCode({ env: { ACP_SCRIPT: JSON.stringify([[pass]]), ACP_LOG: log } }));
+    await runStep(executor, log);
     expect(() => inProject(directory, () => codex())).toThrow(/npm install -D @agentclientprotocol\/codex-acp/);
   });
 

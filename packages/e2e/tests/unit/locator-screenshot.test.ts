@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EngineError, resolveExpression, type SemanticNode } from '@e2e-dev/core/lib/engine/index';
-import { encodeSync } from '@swc/anyformat-image';
+import { encodeSync } from '@swc/anyfiles-image';
 import { decodePng, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
 import type { Locator } from '@e2e-dev/core/lib/types';
 import { screenOver } from '../helpers/screen-over.ts';

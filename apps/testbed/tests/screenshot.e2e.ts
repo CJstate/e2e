@@ -2,7 +2,7 @@
  * Adapted from microsoft/playwright tests/page/page-screenshot.spec.ts at v1.64.1.
  * Copyright Microsoft Corporation. Licensed under the Apache License 2.0 (see ../app/playwright/LICENSE).
  * Rewritten against the e2e public API: `page.screenshot()` is `app.screenshot()`, read back with
- * @swc/anyformat-image, and a `mask` is the `toHaveScreenshot` option, compared against the same viewport with
+ * @swc/anyfiles-image, and a `mask` is the `toHaveScreenshot` option, compared against the same viewport with
  * boxes of the mask color painted over the masked elements. Playwright's golden images belong to
  * its own renderer setup, so a golden comparison becomes a check of the pixels it shows: a clip
  * against the same box cut from a viewport screenshot, a full page against the viewport scrolled
@@ -49,7 +49,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { test, type Browser, type WebApp } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { decodeSync } from '@swc/anyformat-image';
+import { decodeSync } from '@swc/anyfiles-image';
 import { content, CROSS, PREFIX } from './helpers.ts';
 
 const stored = new Set<string>();

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EngineScreenshotOptions } from '@e2e-dev/core/lib/engine/index';
-import { encodeSync } from '@swc/anyformat-image';
+import { encodeSync } from '@swc/anyfiles-image';
 import { decodePng, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
 import { cutScreenshotFile } from '@e2e-dev/core/lib/internal/screenshot-region';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from '@e2e-dev/core/lib/run/app-screenshot';

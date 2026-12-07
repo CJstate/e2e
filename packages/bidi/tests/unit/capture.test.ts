@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { screenshotFile } from '../../src/capture.ts';
-import type { MaskState } from '../../src/in-page/masks.ts';
+import type { MaskState } from '@e2e-dev/dom';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 import { Tab } from '../../src/tab.ts';
 

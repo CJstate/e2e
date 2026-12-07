@@ -1,5 +1,5 @@
 import { crc32, deflateSync } from 'node:zlib';
-import { decodeSync, encodeSync } from '@swc/anyformat-image';
+import { decodeSync, encodeSync } from '@swc/anyfiles-image';
 /** PNG bytes of 8-bit RGBA pixels. */
 export function pngOf(width: number, height: number, rgba: Uint8Array): Uint8Array {
   return new Uint8Array(encodeSync({ width, height, data: rgba }, { format: 'png' }));

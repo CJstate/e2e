@@ -1,4 +1,4 @@
-import { encodeSync } from '@swc/anyformat-image';
+import { encodeSync } from '@swc/anyfiles-image';
 import { describe, expect, it } from 'vitest';
 import { encodePng, windowImage } from '../../src/png.ts';
 

@@ -150,6 +150,8 @@ export interface ActionDispatcherOptions {
   readonly onAction?: ActionHook | undefined;
   /** The test's `onBeforeAction` hook, handed each action before it runs. */
   readonly onBeforeAction?: BeforeActionHook | undefined;
+  /** Whether a project tool reads `services`, so its read-only calls still record a trace gap. */
+  readonly serviceTool?: (name: string) => boolean;
 }
 
 export class ActionDispatcher {
@@ -400,7 +402,11 @@ export class ActionDispatcher {
     });
   }
 
-  /** Records project tools through the same budget and operation queue as grammar actions. */
+  /**
+   * Records project tools through the same budget and operation queue as
+   * grammar actions. A mutating call records a gap in the trace, and so does
+   * a read-only call of a tool that reads `services`.
+   */
   runTool<T>(call: { name: string; mutates: boolean }, body: () => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
       this.accounting.checkpoint();
@@ -410,8 +416,10 @@ export class ActionDispatcher {
         this.accounting.reserveAction();
         await this.before();
         this.typedRun = [];
-        this.options.trace()?.recordGap(call.name);
       }
+      // `typedRun` stays intact for read-only calls so a split code typed
+      // before and after one still moves the gap back to its first piece.
+      if (call.mutates || this.options.serviceTool?.(call.name) === true) this.options.trace()?.recordGap(call.name);
       const name = `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`;
       const value = await instrumentPhase(this.runtime, { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name }, body);
       if (call.mutates) {

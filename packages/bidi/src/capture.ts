@@ -9,8 +9,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ConfigurationError, readPngSize, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
-import type { MaskState } from './in-page/masks.ts';
-import { SECURE_FIELD_SELECTOR } from './in-page/read-types.ts';
+import type { MaskState } from '@e2e-dev/dom';
+import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import { pageCall, type PageMetrics } from './page-lib.ts';
 import type { Tab } from './tab.ts';
 

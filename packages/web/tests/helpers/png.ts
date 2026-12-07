@@ -1,4 +1,4 @@
-import { decodeSync } from '@swc/anyformat-image';
+import { decodeSync } from '@swc/anyfiles-image';
 
 /** Decodes screenshot pixels for assertions: an RGB or an RGBA PNG, the two a browser writes, both read as RGBA. */
 export function decodePng(bytes: Uint8Array) {

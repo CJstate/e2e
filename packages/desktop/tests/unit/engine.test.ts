@@ -42,13 +42,21 @@ describe('desktop()', () => {
     expect(check({ bundleId: 'com.example.app' })).not.toThrow();
     expect(check({ appPath: 'build/App.zip' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({ appPath: 'build/App.app' })).not.toThrow();
+    // A config loads on any OS, so a Windows build passes here too; init refuses the other OS's.
+    expect(check({ appPath: 'build\\App.exe' })).not.toThrow();
+    expect(check({ appPath: 'build/APP.EXE' })).not.toThrow();
+    expect(check({ appPath: 'build/App.exe.zip' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
-  it.each(['linux', 'win32'] as const)('loads on %s, and reports a target there as unsupported before it starts', async (platform) => {
-    const engine = desktop();
-    expect(engine.platform).toBe('macos');
+  it('labels its platform with the OS the config loads on', async () => {
+    await onPlatform('darwin', async () => expect(desktop().platform).toBe('macos'));
+    await onPlatform('win32', async () => expect(desktop().platform).toBe('windows'));
+  });
+
+  it.each(['linux', 'freebsd'] as const)('loads on %s, and reports a target there as unsupported before it starts', async (platform) => {
     await onPlatform(platform, async () => {
-      const unsupported = { code: 'UNSUPPORTED_CAPABILITY', message: `desktop() is not supported on ${platform}: it drives macOS apps only` };
+      const engine = desktop();
+      const unsupported = { code: 'UNSUPPORTED_CAPABILITY', message: `desktop() is not supported on ${platform}: it drives macOS and Windows apps only` };
       await expect(Promise.resolve().then(() => engine.prepare?.({} as never))).rejects.toMatchObject(unsupported);
       await expect(Promise.resolve().then(() => engine.init?.({} as never))).rejects.toMatchObject(unsupported);
       await expect(engine.doctor?.({} as never)).resolves.toEqual([{ id: 'platform', status: 'fail', message: unsupported.message }]);

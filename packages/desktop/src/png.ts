@@ -1,5 +1,5 @@
-/** Screenshot masking: a window capture decoded with @swc/anyformat-image, cropped to the window, its secure regions painted black, encoded again. */
-import { alphaBoundsSync, decode, encode } from '@swc/anyformat-image';
+/** Screenshot masking: a window capture decoded with @swc/anyfiles-image, cropped to the window, its secure regions painted black, encoded again. */
+import { alphaBoundsSync, decode, encode } from '@swc/anyfiles-image';
 import type { Rect } from './nodes.ts';
 
 /** An 8-bit RGBA image, rows top to bottom. */

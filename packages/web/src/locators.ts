@@ -4,7 +4,7 @@ import type { FrameLocator, Locator as PwLocator, Page } from 'playwright-core';
 import { EngineError, type LocatorExpression, type SemanticQuery, type TextPattern } from '@e2e-dev/core/engine';
 import { SEARCH_ROOTS_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { exactLabelSelector } from './label-selector.ts';
-import { SECURE_FIELD_SELECTOR } from './read-node.ts';
+import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import { SHOWN_SELECTOR } from './shown-selector.ts';
 
 type PwScope = Page | FrameLocator | PwLocator;
@@ -95,19 +95,47 @@ const GLYPH_OR_SPACE = '[\\s\\p{Co}]';
 /**
  * A role query's string name as a pattern for the name the browser
  * computes, which keeps the private-use glyphs of an icon font the tree
- * drops (`in-page/read-semantics.ts`): "Login" matches the browser's
+ * drops (`@e2e-dev/dom`): "Login" matches the browser's
  * "\uf090 Login", the button a person reads as Login. A glyph may stand
  * wherever the name has a space or begins or ends. Exact is whole and
  * case-sensitive, else a case-insensitive substring, as Playwright matches a
  * string name.
  */
 function glyphTolerantName(name: string, exact: boolean): RegExp {
-  const body = name
+  return tolerantPattern(name, exact, GLYPH_OR_SPACE);
+}
+
+/**
+ * A string placeholder query as a pattern for the raw attribute, which
+ * Playwright compares as written: core compares both sides after whitespace
+ * normalization (`compileTextMatcher`), so each run of whitespace in the query
+ * matches any run, and an exact query may have whitespace at either end.
+ * Exact is whole and case-sensitive (`u`), else a case-insensitive substring
+ * with Unicode case folding (`iu`), routed through `selectorSafeRegExp`.
+ */
+function whitespaceTolerantText(text: string, exact: boolean): RegExp {
+  return tolerantPattern(text, exact, '\\s');
+}
+
+/**
+ * Compiles a string query into a `u`/`iu` selector-safe RegExp whose words
+ * tolerate `gap` runs between words and at either end when `exact` is true.
+ * An empty or whitespace-only exact query collapses to a single `gap*` to
+ * avoid quadratic backtracking on whitespace runs.
+ */
+function tolerantPattern(text: string, exact: boolean, gap: string): RegExp {
+  const body = escapedWords(text).join(`${gap}+`);
+  if (!exact) return selectorSafeRegExp(new RegExp(body, 'iu'));
+  const anchored = body === '' ? `^${gap}*$` : `^${gap}*${body}${gap}*$`;
+  return selectorSafeRegExp(new RegExp(anchored, 'u'));
+}
+
+/** The words of `text` between runs of whitespace, each escaped to match itself in a RegExp. */
+function escapedWords(text: string): string[] {
+  return text
     .trim()
-    .split(/\s+/)
-    .map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
-    .join(`${GLYPH_OR_SPACE}+`);
-  return selectorSafeRegExp(exact ? new RegExp(`^${GLYPH_OR_SPACE}*${body}${GLYPH_OR_SPACE}*$`, 'u') : new RegExp(body, 'iu'));
+    .split(/\s+/u)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
 }
 
 /**
@@ -145,8 +173,11 @@ function candidatesOf(query: SemanticQuery, testIdAttribute: string): Candidates
             selector: exactLabelSelector({ value: query.value.value, testIdAttribute, secureFieldSelector: SECURE_FIELD_SELECTOR }),
           }
         : { kind: 'playwright', locate: (roots) => roots.getByLabel(patternToPw(query.value), { exact: false }) };
-    case 'placeholder':
-      return { kind: 'playwright', locate: (roots) => roots.getByPlaceholder(patternToPw(query.value), { exact: patternExact(query.value) }) };
+    case 'placeholder': {
+      const value = query.value;
+      const pattern = value.kind === 'string' ? whitespaceTolerantText(value.value, value.exact) : patternToPw(value);
+      return { kind: 'playwright', locate: (roots) => roots.getByPlaceholder(pattern) };
+    }
     case 'text':
       return { kind: 'playwright', locate: (roots) => roots.getByText(patternToPw(query.value), { exact: patternExact(query.value) }) };
     case 'displayValue':

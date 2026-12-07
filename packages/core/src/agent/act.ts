@@ -269,6 +269,8 @@ class ActDispatch {
         trace: () => this.stepCache,
         onAction: spec.onAction,
         onBeforeAction: spec.onBeforeAction,
+        // A tool passed to this call replaces a configured one of its name, factory or not.
+        serviceTool: (name) => !Object.hasOwn(spec.tools ?? {}, name) && Object.hasOwn(agent.config.tools, name) && typeof agent.config.tools[name] === 'function',
       },
     });
     this.accounting = accounting;

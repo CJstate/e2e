@@ -1,6 +1,6 @@
 /**
  * RGBA images in memory: PNG decoding and encoding and comparing two images
- * and resampling (on `@swc/anyformat-image`), cropping, and painting boxes.
+ * and resampling (on `@swc/anyfiles-image`), cropping, and painting boxes.
  *
  * The codec calls are asynchronous: they run on libuv's thread pool, so a
  * full-page screenshot (hundreds of milliseconds to encode) never stalls the
@@ -9,7 +9,7 @@
  */
 
 import { createRequire } from 'node:module';
-import type * as AnyformatImage from '@swc/anyformat-image';
+import type * as AnyfilesImage from '@swc/anyfiles-image';
 import { InfrastructureError } from './errors.ts';
 
 const ownRequire = createRequire(import.meta.url);
@@ -29,11 +29,11 @@ export interface ImageBox {
   readonly height: number;
 }
 
-/** `@swc/anyformat-image`, loaded on the first PNG decoded, encoded, resized, or compared. */
-let addon: typeof AnyformatImage | undefined;
+/** `@swc/anyfiles-image`, loaded on the first PNG decoded, encoded, resized, or compared. */
+let addon: typeof AnyfilesImage | undefined;
 
 /**
- * `@swc/anyformat-image`, loaded when the first PNG is decoded, encoded,
+ * `@swc/anyfiles-image`, loaded when the first PNG is decoded, encoded,
  * resized, or compared rather than when e2e loads, so a command or a test
  * that touches no screenshot (`--version`, `--help`, `doctor`) still runs
  * without its native binding. npm leaves that binding out with
@@ -41,18 +41,18 @@ let addon: typeof AnyformatImage | undefined;
  * (npm/cli#4828); the package publishes no binding for Linux on ppc64,
  * s390x, or riscv64. The error names the binding and the way back.
  */
-function codec(): typeof AnyformatImage {
+function codec(): typeof AnyfilesImage {
   if (addon !== undefined) return addon;
   try {
-    addon = ownRequire('@swc/anyformat-image') as typeof AnyformatImage;
+    addon = ownRequire('@swc/anyfiles-image') as typeof AnyfilesImage;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
     const platform = `${process.platform}-${process.arch}`;
     // napi-rs's loader says so when no platform package is installed.
     const fix = message.includes('Cannot find native binding')
-      ? `its native binding for ${platform} (@swc/anyformat-image-${platform}*) is not installed. npm skips it with --omit=optional, or when package-lock.json was written on another platform (npm/cli#4828): install again without --omit=optional, or delete package-lock.json and node_modules and run npm install. The package has no binding for Linux on ppc64, s390x, or riscv64`
+      ? `its native binding for ${platform} (@swc/anyfiles-image-${platform}*) is not installed. npm skips it with --omit=optional, or when package-lock.json was written on another platform (npm/cli#4828): install again without --omit=optional, or delete package-lock.json and node_modules and run npm install. The package has no binding for Linux on ppc64, s390x, or riscv64`
       : `it could not be loaded (${message.split('\n', 1)[0]})`;
-    throw new InfrastructureError('IMAGE_CODEC_UNAVAILABLE', `e2e reads and writes screenshots with @swc/anyformat-image, and ${fix}`, { cause });
+    throw new InfrastructureError('IMAGE_CODEC_UNAVAILABLE', `e2e reads and writes screenshots with @swc/anyfiles-image, and ${fix}`, { cause });
   }
   return addon;
 }

@@ -1,6 +1,6 @@
 import { test } from '@e2e-dev/desktop';
 import { readFileSync } from 'node:fs';
-import { decodeSync } from '@swc/anyformat-image';
+import { decodeSync } from '@swc/anyfiles-image';
 import { credentials, expect } from 'e2e';
 
 test.describe('sign-in form', () => {

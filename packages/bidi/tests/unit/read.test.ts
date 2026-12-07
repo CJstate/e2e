@@ -1,6 +1,6 @@
 import type { LocatorExpression } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
-import type { RawObservedNode } from '../../src/in-page/read-types.ts';
+import type { RawObservedNode } from '@e2e-dev/dom';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from '../../src/read.ts';
 import { Tab } from '../../src/tab.ts';
