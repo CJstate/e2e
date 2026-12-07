@@ -117,6 +117,21 @@ describe('launch', () => {
     await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
   });
 
+  it('names the OS window of a window\'s own page, and none for a view inside it, which a native key would miss', async () => {
+    const { app, windows, launch } = appWith(`app.whenReady().then(() => {
+      const window = new BrowserWindow({ show: false });
+      const view = new WebContentsView();
+      window.contentView.addChildView(view);
+      window.loadURL(${dataUrl('<title>Host</title>')});
+      view.webContents.loadURL(${dataUrl('<title>View</title>')});
+    });`);
+    await launch();
+    await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(expect.arrayContaining(['Host', 'View']));
+    const ids = Object.fromEntries(await Promise.all(windows.open().map(async (window) => [await window.page.title(), await app.osWindowId(window.page)] as const)));
+    expect(ids['Host']).toMatch(/^\d+$/);
+    expect(ids['View']).toBeUndefined();
+  });
+
   it('opens an app with a view that loads nothing', async () => {
     const { windows, launch } = appWith(`app.whenReady().then(() => { const window = new BrowserWindow({ show: false }); window.contentView.addChildView(new WebContentsView()); window.loadURL('data:text/html,<title>Loaded</title>'); });`);
     await launch();
