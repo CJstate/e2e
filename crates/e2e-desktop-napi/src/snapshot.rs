@@ -795,6 +795,9 @@ impl Walk {
                 node.children_count = Some(count);
                 self.depth_cut = true;
             }
+            if at.web && unconnected_frame(&read.ax_role, read.subrole.as_deref(), count) {
+                node.states.push("unread");
+            }
         } else if self.expired() {
             self.complete = false;
             self.timed_out = true;
