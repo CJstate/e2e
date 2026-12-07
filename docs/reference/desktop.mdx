@@ -576,8 +576,9 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
 
 Available from `@e2e-dev/desktop` 0.1.2.
 
-The engine reads and drives the web content of Electron apps, such as VS Code
-and Slack, and of Chromium browsers, through the accessibility tree. To test
+On macOS, the engine reads and drives the web content of Electron apps, such
+as VS Code and Slack, and of Chromium browsers, through the accessibility
+tree. The handling below is on macOS only. To test
 a web or Electron app you build, use [`@e2e-dev/web`](/reference/web) or
 [`@e2e-dev/electron`](/reference/electron): they read the page's DOM too,
 which holds more than the accessibility tree.
@@ -608,7 +609,9 @@ which holds more than the accessibility tree.
 - Password fields are painted black in screenshots, also in a closed shadow
   root or a frame. A frame whose page Chromium hasn't added to the tree yet,
   as while the frame's renderer is busy, is painted black whole, and its
-  content is missing from reads until then. A password field the page hides from accessibility, for
+  content is missing from reads until then. A focusable element with no
+  content, such as an empty `<div tabindex="0">`, reads the same as such a
+  frame, so it's painted black too. A password field the page hides from accessibility, for
   example under `aria-hidden`, isn't in the tree and isn't masked; the
   browser shows only dots for it. See
   [where redaction stops](/reference/security#where-redaction-stops).
