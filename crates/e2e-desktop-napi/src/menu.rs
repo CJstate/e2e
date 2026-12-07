@@ -35,6 +35,8 @@ const MODIFIER_SHIFT: i64 = 1;
 const MODIFIER_OPTION: i64 = 1 << 1;
 const MODIFIER_CONTROL: i64 = 1 << 2;
 const MODIFIER_NO_COMMAND: i64 = 1 << 3;
+/// The bits above name keys the `press` grammar cannot (Fn, the globe key): such a key equivalent is left out.
+const MODIFIERS_NAMED: i64 = MODIFIER_SHIFT | MODIFIER_OPTION | MODIFIER_CONTROL | MODIFIER_NO_COMMAND;
 
 /// The key a menu shows as a glyph rather than a character (`AXMenuItemCmdGlyph`), by its name in the `press` grammar.
 fn glyph_key(glyph: i64) -> Option<&'static str> {
@@ -64,6 +66,8 @@ fn function_key(number: i64) -> Option<&'static str> {
 }
 
 /// The key a menu names by a character from Unicode's private range for function keys (`NSUpArrowFunctionKey` and the rest), or by a control character.
+/// A printed character is named only when a native press can press it: a letter, a digit, or unshifted US punctuation.
+/// Shifted punctuation (`?`, `!`) is left out, as is `+`, the grammar's separator.
 fn character_key(character: char) -> Option<String> {
     let named = match character as u32 {
         0xF700 => "ArrowUp",
@@ -81,7 +85,7 @@ fn character_key(character: char) -> Option<String> {
         0x0D | 0x03 => "Enter",
         0x1B => "Escape",
         0x20 => "Space",
-        _ if character.is_ascii_graphic() && character != '+' => return Some(character.to_string()),
+        _ if character.is_ascii_alphanumeric() || ",./;'[]\\-=`".contains(character) => return Some(character.to_string()),
         _ => return None,
     };
     Some(named.to_owned())
@@ -89,6 +93,9 @@ fn character_key(character: char) -> Option<String> {
 
 /// A key equivalent in the `press` grammar: Control, Alt, Shift, and Meta, in the order macOS shows them, then the key.
 fn shortcut(character: Option<&str>, glyph: Option<i64>, modifiers: i64) -> Option<String> {
+    if modifiers & !MODIFIERS_NAMED != 0 {
+        return None;
+    }
     let key = match character.filter(|text| !text.is_empty()) {
         Some(text) => {
             let mut characters = text.chars();
@@ -112,6 +119,9 @@ fn shortcut(character: Option<&str>, glyph: Option<i64>, modifiers: i64) -> Opti
     if modifiers & MODIFIER_NO_COMMAND == 0 {
         parts.push("Meta".into());
     }
+    // A menu shows a letter capitalized. With no Control, Alt, or Meta, a native press of a capital adds Shift, so a
+    // key equivalent of the letter alone is named in lower case.
+    let key = if key.len() == 1 && parts.iter().all(|part| part == "Shift") { key.to_ascii_lowercase() } else { key };
     parts.push(key);
     Some(parts.join("+"))
 }
@@ -254,11 +264,17 @@ mod tests {
         assert_eq!(shortcut(Some("D"), None, 1).as_deref(), Some("Shift+Meta+D"));
         assert_eq!(shortcut(Some("F"), None, 4 | 2).as_deref(), Some("Control+Alt+Meta+F"));
         assert_eq!(shortcut(Some("x"), None, 8).as_deref(), Some("x"));
+        assert_eq!(shortcut(Some("X"), None, 8).as_deref(), Some("x"));
+        assert_eq!(shortcut(Some("X"), None, 8 | 1).as_deref(), Some("Shift+x"));
+        assert_eq!(shortcut(Some("/"), None, 0).as_deref(), Some("Meta+/"));
         assert_eq!(shortcut(Some("\u{f700}"), None, 2).as_deref(), Some("Alt+Meta+ArrowUp"));
         assert_eq!(shortcut(None, Some(0x6F + 4), 0).as_deref(), Some("Meta+F5"));
         assert_eq!(shortcut(None, Some(0x1B), 8).as_deref(), Some("Escape"));
         // `+` is the grammar's separator, and a key this reader cannot name is left out rather than guessed.
         assert_eq!(shortcut(Some("+"), None, 0), None);
+        // Shifted punctuation has no key of its own in a native press, and Fn (0x10, Toggle Full Screen's) has no name.
+        assert_eq!(shortcut(Some("?"), None, 0), None);
+        assert_eq!(shortcut(Some("F"), None, 0x10 | 8), None);
         assert_eq!(shortcut(None, Some(0x14), 0), None);
         assert_eq!(shortcut(None, None, 0), None);
     }

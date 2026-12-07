@@ -108,7 +108,8 @@ export interface ElectronMenuItem {
   /**
    * Its accelerator in the `press` grammar (`'Shift+Meta+D'`), which
    * `electron.keyboard.press(shortcut, { native: true })` presses. Absent
-   * for an item with none, and for a key the grammar cannot name, such as `+`.
+   * for an item with none, and for a key a native press cannot press: `+`,
+   * shifted punctuation such as `?`, and a shortcut that needs the Fn key.
    */
   readonly shortcut?: string;
   /** The items of its submenu; absent for an item that runs something. */

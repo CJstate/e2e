@@ -721,7 +721,8 @@ const items = await electron.menu.items();
   `keyboard.press(shortcut, { native: true })` presses), and `submenu`.
   Items macOS adds to Edit and Window are listed too, in the system's
   language. Separators and hidden items are not. `shortcut` is absent for a
-  key the grammar can't name, such as `+`.
+  key a native press can't press: `+`, shifted punctuation such as `?`, and
+  a shortcut that needs the Fn key.
 - Electron updates `checked` up to a second after a click changed it. Check
   it with [`expect.poll`](/reference/expect#polling-a-value).
 - `click(path)` names the item by its labels from the menu bar down: a
