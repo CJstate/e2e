@@ -210,7 +210,13 @@ fn facts(element: &Element, in_menu_bar: bool, keys: Option<&Keys>) -> Outcome<O
     if title.is_empty() {
         return Ok(None);
     }
-    let has_submenu = in_menu_bar || element.count("AXChildren").unwrap_or(0) > 0;
+    // A leaf item has no children to count; any other failure is a read that did not complete.
+    let has_submenu = in_menu_bar
+        || match element.count("AXChildren") {
+            Ok(count) => count > 0,
+            Err(ax::AX_NO_VALUE | ax::AX_ATTRIBUTE_UNSUPPORTED) => false,
+            Err(error) => return Err(unread(error, "read a menu item")),
+        };
     Ok(Some(ItemFacts {
         title,
         enabled: values[2].as_ref().and_then(Value::boolean).unwrap_or(true),
