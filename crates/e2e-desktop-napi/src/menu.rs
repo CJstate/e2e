@@ -169,7 +169,13 @@ fn menu_bar(pid: i32) -> Outcome<Element> {
 fn items_of(element: &Element, menu_bar: bool) -> Outcome<Vec<Element>> {
     let mut children = all_children(element)?;
     if menu_bar {
-        if children.first().is_some_and(|first| first.text("AXTitle").as_deref() == Some("Apple")) {
+        // A title read that fails is no answer: the Apple menu would stay in the list, and be pressable.
+        let apple = match children.first().map(|first| first.attribute("AXTitle")) {
+            Some(Ok(title)) => title.text() == Some("Apple"),
+            None | Some(Err(ax::AX_NO_VALUE | ax::AX_ATTRIBUTE_UNSUPPORTED)) => false,
+            Some(Err(error)) => return Err(unread(error, "read the menu bar's first menu")),
+        };
+        if apple {
             children.remove(0);
         }
         return Ok(children);
