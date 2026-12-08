@@ -1,4 +1,4 @@
-import { decodeSync } from '@swc/anyformat-image';
+import { decodeSync } from '@swc/anyfiles-image';
 import { expect, test } from 'e2e';
 import { readFileSync } from 'node:fs';
 
