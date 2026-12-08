@@ -29,6 +29,18 @@ test.describe('web content in Chrome', () => {
     await expect(screen.getByRole('combobox', 'Color')).toHaveValue('');
   });
 
+  test('closes the menu of a select whose change handler puts the choice back', async ({ app, screen }) => {
+    await app.open();
+    const error = await screen
+      .getByRole('combobox', 'Locked')
+      .selectOption('Other')
+      .catch((caught: Error) => caught);
+    expect((error as Error).message).toContain('does not show "Other"');
+    await expect(screen.getByRole('combobox', 'Locked')).toHaveValue('Kept');
+    // Its menu closed: one left open covers the window for the next action.
+    await expect(screen.getByRole('menuitem', 'Other')).not.toBeVisible();
+  });
+
   test('reads and taps a button nested two hundred levels deep', async ({ app, screen }) => {
     await app.open();
     await screen.getByRole('button', 'Deep button').tap();

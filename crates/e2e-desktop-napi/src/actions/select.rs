@@ -289,14 +289,15 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
             Delivery::NotDelivered => unchosen(failure),
             Delivery::Unknown => failure,
         })?;
+        // Chromium keeps a `<select>`'s menu open after the press that chose, and says so in `AXExpanded`: it is closed,
+        // whether the choice shows or not, as an open menu covers the window for the next action. A read the app did not
+        // answer in time is no proof it closed.
+        let expanded = || match element.attribute("AXExpanded") {
+            Ok(expanded) => expanded.boolean() == Some(true),
+            Err(error) => error == ax::AX_CANNOT_COMPLETE,
+        };
         if until(deadline, || value_text(element).as_deref() == Some(label)) {
-            // Chromium keeps a `<select>`'s menu open after the press that chose, and says so in `AXExpanded`: it is
-            // closed, and the choice stays. A read the app did not answer in time is no proof it closed.
-            let expanded = match element.attribute("AXExpanded") {
-                Ok(expanded) => expanded.boolean() == Some(true),
-                Err(error) => error == ax::AX_CANNOT_COMPLETE,
-            };
-            if expanded && !close_menu(entry.pid, &menu) {
+            if expanded() && !close_menu(entry.pid, &menu) {
                 return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list's menu stayed open after \"{label}\" was chosen"))
                     .with_details(serde_json::json!({ "menu": "open" })));
             }
@@ -304,7 +305,10 @@ pub(super) fn select(entry: &Entry, label: &str, deadline: Instant) -> Outcome<(
             until(deadline, || windows::open_menus(entry.pid) == 0);
             return Ok(());
         }
-        return Err(Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen")));
+        // A change handler can put the choice back: the press landed, so the failure is delivered whether the menu closed
+        // or not, and says when it stayed open.
+        let failure = Failure::unconfirmed(codes::ACTION_FAILED, format!("the list does not show \"{label}\" after it was chosen"));
+        return Err(if expanded() && !close_menu(entry.pid, &menu) { failure.with_details(serde_json::json!({ "menu": "open" })) } else { failure });
     }
     // An editable combo box is refused before this (a fill sets it); one that takes no typed value shows its list only
     // when opened.
