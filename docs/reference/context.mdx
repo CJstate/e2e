@@ -180,7 +180,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 | --- | --- |
 | `INVALID_ARGUMENT` | A `name` that breaks the rules above or that an open context has, an unknown option, or a `session` that is not a name. |
 | `INVALID_CONFIG` | `session` names a session the test lists in neither `sessions` nor `session`. |
-| `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile, and a web target on `connect.reconnectEndpoint` or a browser provider with `scope: 'attempt'` or one that runs the app beside each browser, such as [smol](/integrations/smol) with `app`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` or [`openHost`](/reference/runner) session, where no test would close the context. |
+| `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile, and a web target on `connect.reconnectEndpoint` or a browser provider with `scope: 'attempt'`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` or [`openHost`](/reference/runner) session, where no test would close the context. |
 
 #### `close`
 
