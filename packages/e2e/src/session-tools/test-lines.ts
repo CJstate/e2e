@@ -389,8 +389,9 @@ export class SessionTestLines {
    * `app` stay on, or undefined when it is. The first screen is told by
    * identity where the engine lists its screens: a popup left alone after
    * its opener closed is tab 1, or has no number, and is still not the
-   * first, which is then closed. Elsewhere the observed tab's number
-   * decides.
+   * first, which is then closed. With no screen open, the action opens
+   * the next first screen, as a `navigate` does. Elsewhere the observed
+   * tab's number decides.
    */
   private async offFirstScreen(tab: number | undefined): Promise<string | undefined> {
     const where = tab === undefined ? 'another screen than the first' : `tab ${String(tab)}`;
@@ -404,7 +405,7 @@ export class SessionTestLines {
     } catch (cause) {
       return `telling whether it ran on the first screen failed: ${codedMessage(cause)}`;
     }
-    if (!listed.some((screen) => screen.first)) {
+    if (listed.length > 0 && !listed.some((screen) => screen.first)) {
       return `it ran on ${where}, and the first screen, which a test's screen and app stay on, has closed, so they fail; ${take}`;
     }
     if (listed.some((screen) => screen.active && !screen.first)) {

@@ -254,6 +254,11 @@ describe('SessionTestLines', () => {
     expect(await session.run('test_lines', {})).not.toContain('app.back()');
   });
 
+  it('keeps the line of a navigation with no screen open, which opens the next first screen', async () => {
+    const session = await harness({ screen: [save], matches: {}, screens: async () => [] });
+    expect(noteOf(await session.run('navigate', { url: 'http://127.0.0.1:4100/forms' }))).toBe('Test line: await app.open("/forms");');
+  });
+
   it('prints no line when the screens cannot be listed', async () => {
     const session = await harness({
       screen: [save],
