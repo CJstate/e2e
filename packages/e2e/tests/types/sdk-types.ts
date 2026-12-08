@@ -1367,6 +1367,12 @@ contextTest.beforeAll(async ({ handset, app }) => { await handset.closeApp(); aw
 contextTest.beforeAll(async ({ context }) => { void context.name; });
 // @ts-expect-error context is a test fixture: a worker fixture does not get it
 contextTest.extend<{}, { warm: string }>({ warm: [async ({ context }, use) => { await use(context.name); }, { scope: 'worker' }] });
+// The worker half keeps each member of an engine's union of fixture sets.
+const unionEngine = defineEngine<{ readonly handset: Handset } | { readonly tablet: Handset }, 'ios', 'worker'>({ name: 'union', version: '1.0.0', spiVersion: 1, platform: 'ios', isolation: 'worker', fixtures: { handset: () => ({ closeApp: async () => {} }) } });
+const unionConfig = { targets: [{ engine: unionEngine }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof unionConfig>().beforeAll(async (fixtures) => {
+  if ('handset' in fixtures) await fixtures.handset.closeApp();
+});
 // With a string platform, every target still has app and screen.
 const stringEngine = defineEngine<{}, string>({ name: 'plain', version: '1.0.0', spiVersion: 1, platform: 'plain' });
 const plainConfig = { targets: [{ engine: stringEngine }, { engine: handsetEngine }] } satisfies E2EConfig;

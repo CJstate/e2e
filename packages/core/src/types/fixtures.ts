@@ -166,7 +166,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Handle = ConfigEng
     ? { readonly platform: Platform }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends ([Isolation] extends ['worker'] ? FixtureScope : 'test')
-        ? Pick<TestFixtures, 'app' | 'screen'> & (Half extends 'test' ? Fixtures : Omit<Fixtures, CoreTestFixtureNames>)
+        ? Pick<TestFixtures, 'app' | 'screen'> & (Half extends 'test' ? Fixtures : OmitEach<Fixtures, CoreTestFixtureNames>)
         : {})
       & { readonly [Name in Exclude<ConfigFixtureNames<ConfigEngines<Config>>, keyof Fixtures>]?: undefined }
     : never;
