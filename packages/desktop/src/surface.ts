@@ -426,17 +426,17 @@ export class DesktopSurface {
     });
   }
 
-  /** `screens.list`: the windows a test can name, the first one first and the rest in the order they were first listed. A listing that failed, or a locked screen's, is never none: it would pass for every window having closed. */
+  /**
+   * `screens.list`: the windows a test can name, the first one first and the rest in the order they were first listed. A listing that failed, or a locked screen's, is never none: it would pass for every window having closed.
+   * A window has no URL, so a screen carries no `location`, and `context.screens({ url })` matches none; the app and title label stays on the observation (`snapshotOf`).
+   */
   async screens(operation: Pick<OperationContext, 'signal' | 'timeoutMs'>): Promise<readonly EngineScreen[]> {
     const windows = await this.ownWindows(operation, 'whileRunning');
     const listed = this.openWindows.inOrder(windows);
     const { pid } = this.appProcess;
     if (listed.length === 0 && pid !== undefined && (await this.appProcess.running(pid))) this.unlessLocked();
     const active = this.activeWindow(windows)?.id;
-    return listed.map((window) => {
-      const location = this.locationOf(window.title);
-      return { id: window.id, title: window.title ?? '', ...(location === undefined ? {} : { location }), active: window.id === active, first: window.id === this.openWindows.firstId };
-    });
+    return listed.map((window) => ({ id: window.id, title: window.title ?? '', active: window.id === active, first: window.id === this.openWindows.firstId }));
   }
 
   /** `screens.activate`: `activateWindow` on the window a screen id names. */

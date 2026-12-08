@@ -1393,6 +1393,9 @@ export interface EngineScreens {
   call. Every `id` parameter takes it too.
 - An `id` is never reused within an attempt, and is never `FIRST_SCREEN`'s
   value, `first`.
+- `location` is the screen's URL, which a test's `url` filter matches. Leave
+  it out for a screen with no URL, such as a desktop window: it then matches
+  no `url`.
 - Once the first screen has closed it stays closed, until the session has no
   open screen and a navigation, or `open` with none open, opens one. The
   screen `open` returns is never the first.

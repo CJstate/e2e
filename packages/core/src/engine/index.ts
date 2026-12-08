@@ -687,7 +687,7 @@ export interface EngineScreen {
   readonly id: string;
   /** Its title as a user reads it: a document's title, a window's title bar. Empty when it has none. */
   readonly title: string;
-  /** Where it is, as `EngineSnapshot.location` would say. */
+  /** Its URL, which `context.screens({ url })` and `context.waitForScreen({ url })` match. Left out for a screen with no URL, such as a desktop window, which then matches no `url`. */
   readonly location?: string;
   /** Whether a call that names no screen goes to it. */
   readonly active: boolean;

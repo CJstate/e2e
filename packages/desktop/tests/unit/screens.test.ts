@@ -239,7 +239,7 @@ describe('DesktopSurface: the screen a call names', () => {
     surfaces.push(surface);
     await surface.init({ runId: 'run', targetName: 'macos', projectRoot: process.cwd(), app: { bundleId: 'dev.e2e.spike.form' }, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
     await surface.restart(operation());
-    expect(await surface.screens(operation())).toEqual([{ id: '2', title: 'Main', location: 'SpikeForm › Main', active: true, first: true }]);
+    expect(await surface.screens(operation())).toEqual([{ id: '2', title: 'Main', active: true, first: true }]);
     await surface.observe(operation(FIRST_SCREEN), undefined);
     expect(read(fake)).toBe('2');
   });
@@ -298,12 +298,18 @@ describe('DesktopSurface: keys to a named window', () => {
 describe('DesktopSurface: screens', () => {
   it('lists the readable windows with the first one first and the rest in the order they opened', async () => {
     const { surface, app } = await launched([{ ...PANEL, id: '99' }, MAIN, { id: '50', title: 'Siri', system: true }, { id: '60', title: 'Ghost', accessible: false }]);
-    const main = { id: '101', title: 'Main', location: 'SpikeForm › Main', active: true, first: true };
-    const panel = { id: '99', title: 'Panel', location: 'SpikeForm › Panel', active: false, first: false };
+    const main = { id: '101', title: 'Main', active: true, first: true };
+    const panel = { id: '99', title: 'Panel', active: false, first: false };
     expect(await surface.screens(operation())).toEqual([main, panel]);
     // A window that opens later comes last whatever its place in the listing, and the others keep theirs.
     app.open = [{ id: '103' }, { ...PANEL, id: '99' }, MAIN];
-    expect(await surface.screens(operation())).toEqual([main, panel, { id: '103', title: '', location: 'SpikeForm', active: false, first: false }]);
+    expect(await surface.screens(operation())).toEqual([main, panel, { id: '103', title: '', active: false, first: false }]);
+  });
+
+  it('lists a window with no location, since it has no URL for a url filter to match, and keeps the app and title on the observation', async () => {
+    const { surface } = await launched([MAIN, PANEL, { id: '103' }]);
+    for (const screen of await surface.screens(operation())) expect(screen).not.toHaveProperty('location');
+    expect((await surface.observe(operation(FIRST_SCREEN), undefined)).location).toBe('SpikeForm › Spike Form');
   });
 
   it('orders windows one listing shows for the first time by their window server ids', async () => {
