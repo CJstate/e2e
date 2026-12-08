@@ -389,7 +389,7 @@ export class AttemptSession {
    * names the first screen or none: it is then both.
    */
   async readyTarget(screen: string | undefined, options: OpenPage = {}): Promise<TabTarget> {
-    if (options.openPage === true && (screen === undefined || (screen === FIRST_SCREEN && !this.tabs.anyOpen))) await this.ensurePage();
+    if (options.openPage === true && (screen === undefined || (screen === FIRST_SCREEN && this.tabs.awaitingFirst))) await this.ensurePage();
     const { target, ready } = this.resolved(screen);
     await ready;
     return target;
@@ -466,12 +466,13 @@ export class AttemptSession {
   /**
    * Opens a blank tab in the background (`EngineScreens.open`): it is
    * neither shown nor the first. With no tab open the attempt's own page
-   * opens before it, so the new tab is never the one `screen` stays on.
+   * opens before it. A tab that closes while the new one opens leaves no
+   * first and no shown tab behind: the new tab takes neither place.
    */
   async openTab(): Promise<AttemptTab> {
     const page = this.current().page;
     if (page === null || page.isClosed()) await this.ensurePage();
-    const tab = this.adopt(await this.createPage(this.current().context), undefined, undefined, 'attempt');
+    const tab = this.adopt(await this.createPage(this.current().context), undefined, undefined, 'blank');
     try {
       await this.readied(tab);
     } catch (cause) {
@@ -552,7 +553,7 @@ export class AttemptSession {
   private watchTab(tab: AttemptTab): void {
     const page = tab.page;
     page.on('popup', (popup) => { this.follow(popup, tab, page); });
-    page.once('close', () => { this.closed(tab, page); });
+    page.once('close', () => { this.closed(tab, page, this.tabs.added); });
   }
 
   /** A tab the app opened from one of the attempt's tabs joins the tabs. */
@@ -630,14 +631,17 @@ export class AttemptSession {
    * next, else the open tab shown most recently. A page a dropped connection
    * closed is no tab closing: the close is read a turn later, once the
    * browser says whether it is still connected, and recovery keeps the tab.
+   * `mark` is `TabSet.added` when the page closed: a tab `screens.open`
+   * opened after that is not shown in its place, as it would not be had the
+   * close been read before it opened.
    */
-  private closed(tab: AttemptTab, page: Page): void {
+  private closed(tab: AttemptTab, page: Page, mark: number): void {
     setImmediate(() => {
       const binding = this.state.kind === 'ready' ? this.state.binding : undefined;
       if (tab.page !== page || !this.tabs.has(tab) || binding === undefined || !binding.browser.isConnected()) return;
       this.tabs.drop(tab);
       if (binding.page !== page) return;
-      const next = this.returnTo(tab);
+      const next = this.returnTo(tab, mark);
       if (next === undefined) {
         this.invalidate();
         this.state = { kind: 'ready', binding: { ...binding, page: null } };
@@ -655,12 +659,12 @@ export class AttemptSession {
     void this.inTurn(() => new Promise<void>((resolve) => { setImmediate(() => { setImmediate(resolve); }); }));
   }
 
-  /** The tab shown when `closed` closes: its nearest open opener, else the open tab shown most recently. */
-  private returnTo(closed: AttemptTab): AttemptTab | undefined {
+  /** The tab shown when `closed` closes: its nearest open opener, else the open tab shown most recently, leaving out a blank tab opened after `mark`. */
+  private returnTo(closed: AttemptTab, mark: number): AttemptTab | undefined {
     for (let opener = closed.opener; opener !== undefined; opener = opener.opener) {
       if (this.tabs.has(opener)) return opener;
     }
-    return this.tabs.open.reduce<AttemptTab | undefined>((best, tab) => (best === undefined || tab.shownAt > best.shownAt ? tab : best), undefined);
+    return this.tabs.open.reduce<AttemptTab | undefined>((best, tab) => (this.tabs.openedBlankSince(tab, mark) || (best !== undefined && tab.shownAt <= best.shownAt) ? best : tab), undefined);
   }
 
   /**

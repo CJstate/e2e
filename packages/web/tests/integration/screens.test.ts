@@ -442,6 +442,19 @@ describe('screens', () => {
     });
   });
 
+  it('screens.open never gives the first tab, though the first tab closes while it opens', async () => {
+    await withAttempt(async ({ engine }) => {
+      const [opened] = await Promise.all([engine.screens!.open!(operation()), engine.screens!.close(FIRST_SCREEN, operation())]);
+      expect(opened).toMatchObject({ active: false, first: false });
+      expect((await list(engine)).map(({ id, active, first }) => ({ id, active, first }))).toEqual([{ id: opened.id, active: false, first: false }]);
+      await expect(engine.observe!(operation(FIRST_SCREEN))).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the first screen, the one `screen` stays on, has closed') });
+      // Once the new tab closes too, a navigation on the first screen opens a new first tab.
+      await engine.screens!.close(opened.id, operation());
+      await engine.session!.open!(`${url}/other`, operation(FIRST_SCREEN));
+      expect((await list(engine)).map(({ title, active, first }) => ({ title, active, first }))).toEqual([{ title: 'Other', active: true, first: true }]);
+    });
+  });
+
   it('lists a tab too busy to say its title with an empty one, holding no other tab back', async () => {
     await withAttempt(async ({ engine, members }) => {
       const opened = await engine.screens!.open!(operation());

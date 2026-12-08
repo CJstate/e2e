@@ -26,6 +26,21 @@ describe('TabSet', () => {
     expect(tabs.named(FIRST_SCREEN)).toBe(afterAll);
   });
 
+  it('never makes a blank tab the first one, though the last tab closed before it was added', () => {
+    const tabs = new TabSet();
+    const [own, blank, next] = [tab('own'), tab('blank'), tab('next')];
+    tabs.add(own, 'attempt');
+    tabs.show(own);
+    tabs.drop(own);
+    tabs.add(blank, 'blank');
+    expect(tabs.isFirst(blank)).toBe(false);
+    expect(tabs.shown).toBeUndefined();
+    expect(() => tabs.named(FIRST_SCREEN)).toThrow(expect.objectContaining({ code: 'ACTION_FAILED', message: 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones' }));
+    tabs.drop(blank);
+    tabs.add(next, 'attempt');
+    expect(tabs.named(FIRST_SCREEN)).toBe(next);
+  });
+
   it('shows open tabs only', () => {
     const tabs = new TabSet();
     const [open, unknown] = [tab('open'), tab('unknown')];

@@ -357,7 +357,8 @@ describe('BidiSurface screens', () => {
     await vi.waitFor(() => expect(fake.calls('browsingContext.create')).toHaveLength(2));
     await surface.closeScreen(FIRST_SCREEN, operation());
     created.resolve({ result: { context: 'blank' } });
-    expect(await opening).toMatchObject({ first: false });
+    expect(await opening).toMatchObject({ active: false, first: false });
+    expect(() => surface.shownTab()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
     await expect(surface.observe(named(FIRST_SCREEN))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
   });
 });

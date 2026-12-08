@@ -41,6 +41,40 @@ describe('TabSet', () => {
     }
   });
 
+  it('never makes a blank tab the first one, though the last tab closed before it was added', () => {
+    for (const order of ['closed, not yet dropped', 'closed and dropped'] as const) {
+      const tabs = new TabSet();
+      const [own, blank, next] = [tab(), tab(), tab()];
+      tabs.add(own.tab, 'attempt');
+      own.close();
+      if (order === 'closed and dropped') tabs.drop(own.tab);
+      tabs.add(blank.tab, 'blank');
+      tabs.drop(own.tab);
+      expect(tabs.isFirst(blank.tab), order).toBe(false);
+      expect(tabs.awaitingFirst, order).toBe(false);
+      expect(() => tabs.named(FIRST_SCREEN), order).toThrow(expect.objectContaining({ code: 'ACTION_FAILED', message: 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones' }));
+      // Once the blank tab closes too, the next tab the attempt opens is the first.
+      blank.close();
+      tabs.drop(blank.tab);
+      expect(tabs.awaitingFirst, order).toBe(true);
+      tabs.add(next.tab, 'attempt');
+      expect(tabs.named(FIRST_SCREEN), order).toBe(next.tab);
+    }
+  });
+
+  it('tells a blank tab added after a mark from every other tab', () => {
+    const tabs = new TabSet();
+    const [own, before, app, after] = [tab(), tab(), tab(), tab()];
+    tabs.add(own.tab, 'attempt');
+    tabs.add(before.tab, 'blank');
+    const mark = tabs.added;
+    tabs.add(app.tab, 'app');
+    tabs.add(after.tab, 'blank');
+    expect([own, before, app, after].map((each) => tabs.openedBlankSince(each.tab, mark))).toEqual([false, false, false, true]);
+    tabs.drop(after.tab);
+    expect(tabs.openedBlankSince(after.tab, mark)).toBe(false);
+  });
+
   it('counts a tab whose page closed as not open before it is dropped', () => {
     const tabs = new TabSet();
     const [own, next] = [tab(), tab()];

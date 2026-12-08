@@ -187,6 +187,34 @@ describe('AttemptSession', () => {
     }
   });
 
+  it('never makes the tab screens.open opens the first or the shown one when the last tab closes while it opens', async () => {
+    for (const order of ['closed while it opened', 'closed after it opened'] as const) {
+      const current = remote('current');
+      const first = closable('first');
+      const blank = closable('blank');
+      current.pages.push(first.page);
+      const newPage = vi.fn(async () => {
+        if (order === 'closed while it opened') first.close();
+        return blank.page;
+      });
+      const context = { ...current.browser.contexts()[0]!, newPage };
+      Object.assign(current.browser, { contexts: () => [context] });
+      vi.mocked(connectCdp).mockResolvedValue(current.browser);
+      const owner = session();
+      await owner.start(new AbortController().signal);
+      await owner.ensurePage();
+      const opened = await owner.openTab();
+      if (order === 'closed after it opened') first.close();
+      await owner.tabsSettled();
+      expect(owner.openTabs(), order).toEqual([opened]);
+      expect(owner.isFirst(opened), order).toBe(false);
+      // Shown only when the close came after it opened, as closing the shown tab shows another.
+      expect(owner.shownTab(), order).toBe(order === 'closed after it opened' ? opened : undefined);
+      expect(() => owner.target(FIRST_SCREEN), order).toThrow(expect.objectContaining({ code: 'ACTION_FAILED', message: 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones' }));
+      await owner.close(cleanup());
+    }
+  });
+
   it('opens a new tab in an ordinary context, whatever pages the browser already shows', async () => {
     const existing = target('existing').page;
     const opened = target('opened').page;

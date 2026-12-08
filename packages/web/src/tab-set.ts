@@ -11,8 +11,8 @@ import type { AttemptTab } from './attempt-session.ts';
 import { invalidState } from './support.ts';
 import { NO_PAGE_OPEN } from './tab-target.ts';
 
-/** Who opened a tab: the attempt (its own page, `newTab`, `screens.open`), or the app (`window.open`, a link with a target). */
-export type TabOrigin = 'attempt' | 'app';
+/** Who opened a tab: the attempt (its own page, `newTab`), the attempt behind the others (`blank`, for `screens.open`), or the app (`window.open`, a link with a target). */
+export type TabOrigin = 'attempt' | 'blank' | 'app';
 
 /** The failure of a call that names a tab that closed, or an id that names none: the two read the same once a tab is forgotten. */
 export function closedScreen(screen: string): TestError {
@@ -27,6 +27,8 @@ export class TabSet {
   private ordinal = 0;
   /** Kept once it has closed, so a call naming it fails instead of reading another tab. */
   private first: AttemptTab | undefined;
+  /** The tabs `screens.open` opened, with the count of tabs added when each was. */
+  private readonly blank = new Map<AttemptTab, number>();
 
   /** The tabs whose close has not been read yet, in the order they opened. */
   get open(): readonly AttemptTab[] {
@@ -43,10 +45,13 @@ export class TabSet {
    * has been none, or none is open, whatever closed before it. One the app
    * opened never is: whether it opened before or after the last tab closed
    * is the browser's event order, which decides nothing here.
+   * Nor is a `blank` one, which `screens.open` opened behind the others:
+   * the tab it opened behind can close while it opens.
    */
   add(tab: AttemptTab, origin: TabOrigin): void {
-    if (origin === 'attempt' && (this.first === undefined || !this.anyOpen)) this.first = tab;
+    if (origin === 'attempt' && this.awaitingFirst) this.first = tab;
     this.ordinal += 1;
+    if (origin === 'blank') this.blank.set(tab, this.ordinal);
     const id = `tab-${String(this.ordinal)}`;
     this.ids.set(tab, id);
     this.byId.set(id, tab);
@@ -60,6 +65,7 @@ export class TabSet {
     if (id === undefined) return;
     this.ids.delete(tab);
     this.byId.delete(id);
+    this.blank.delete(tab);
     this.list.splice(this.list.indexOf(tab), 1);
   }
 
@@ -69,7 +75,23 @@ export class TabSet {
     this.list = [];
     this.ids.clear();
     this.byId.clear();
+    this.blank.clear();
     this.first = undefined;
+  }
+
+  /** Whether the next tab the attempt opens is the first: there has been none since the last start, or none is open. */
+  get awaitingFirst(): boolean {
+    return this.first === undefined || !this.anyOpen;
+  }
+
+  /** How many tabs the attempt has added so far: the mark `openedBlankSince` compares with. */
+  get added(): number {
+    return this.ordinal;
+  }
+
+  /** Whether `tab` is one `screens.open` opened after `mark` was read from `added`. */
+  openedBlankSince(tab: AttemptTab, mark: number): boolean {
+    return (this.blank.get(tab) ?? 0) > mark;
   }
 
   /**
@@ -78,7 +100,7 @@ export class TabSet {
    * lost: the next one the attempt opens takes its place.
    */
   named(screen: string): AttemptTab {
-    if (screen === FIRST_SCREEN && (this.first === undefined || !this.anyOpen)) throw invalidState(NO_PAGE_OPEN);
+    if (screen === FIRST_SCREEN && this.awaitingFirst) throw invalidState(NO_PAGE_OPEN);
     const tab = screen === FIRST_SCREEN ? this.first : this.byId.get(screen);
     if (tab === undefined || !this.ids.has(tab)) throw closedScreen(screen);
     return tab;
