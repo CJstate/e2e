@@ -437,6 +437,32 @@ describe('a screen of the context', () => {
     expect(await failure(() => popup.getByRole('button').or(gadget.frame().getByRole('button')))).toBeUndefined();
     expect(await failure(() => popup.getByRole('button').or(popup.getByText('Submit')))).toBeUndefined();
   });
+
+  it('builds a locator from an engine fixture\'s on the screen its other part names, while another screen is active', async () => {
+    const { fake, fixtures, context, windows } = windowed({ fixtures: true });
+    windows.add('Popup');
+    const popup = (await context.screens())[1]!;
+    await popup.activate();
+    const popupId = windows.list()[1]!.id;
+    const gadget = (fixtures as unknown as { gadget: { frame(): { getByRole(role: string): Locator }; within(selector: string, scope: Locator): Locator } }).gadget;
+    const located = async (locator: Locator): Promise<(string | undefined)[]> => {
+      const before = screensNamed(fake, 'locate').length;
+      await locator.count();
+      return [...new Set(screensNamed(fake, 'locate').slice(before))];
+    };
+    const first = fixtures.screen.getByRole('list');
+    // A scope pinned to the first screen keeps it, as `first.locator(selector)` would, and never reads the active one.
+    expect(await located(gadget.within('span', first))).toEqual([FIRST_SCREEN]);
+    expect(await located(gadget.within('span', popup.getByRole('list')))).toEqual([popupId]);
+    expect(await located(gadget.frame().getByRole('button').or(first))).toEqual([FIRST_SCREEN]);
+    expect(await located(gadget.frame().getByRole('button').filter({ has: popup.getByText('Submit') }))).toEqual([popupId]);
+    // With no part naming a screen, the locator stays on the active one.
+    expect(await located(gadget.within('span', gadget.frame().getByRole('list')))).toEqual([undefined]);
+    // Two parts pinned to different screens have no screen to share.
+    const foreign = { code: 'INVALID_LOCATOR', message: expect.stringContaining('belongs to another screen') };
+    expect(await failure(() => gadget.frame().getByRole('button').filter({ has: first, hasNot: popup.getByText('Submit') }))).toMatchObject(foreign);
+    expect(await failure(() => gadget.within('span', first).or(popup.getByText('Submit')))).toMatchObject(foreign);
+  });
 });
 
 describe('context.newScreen', () => {

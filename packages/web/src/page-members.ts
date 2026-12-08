@@ -69,7 +69,7 @@ export function createPageMembers(surface: PlaywrightSurface, context: EngineFix
       rejectUnknownOptions(`${owner}.locator`, options, ['within'], 'INVALID_LOCATOR');
       const within = options?.within;
       if (within === undefined) return context.locator({ kind: 'selector', selector: valid });
-      return context.locator({ kind: 'selector', selector: valid, scope: context.expressionOf(`${owner}.locator({ within })`, within) });
+      return context.locatorWithin(`${owner}.locator({ within })`, within, (scope) => ({ kind: 'selector', selector: valid, scope }));
     },
     async evaluate<T extends JsonValue>(fn: string | ((arg?: never) => T | Promise<T>), arg?: JsonValue): Promise<T> {
       const source = typeof fn === 'string' ? fn : pageFunctionSource(fn);

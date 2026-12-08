@@ -304,6 +304,11 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
 - A locator belongs to the screen that made it. Passing it to a method of
   another screen is `INVALID_LOCATOR`. A locator from the engine's fixture,
   such as `browser.locator()`, goes with any screen.
+- A locator built from an engine fixture's locator and one from a screen,
+  with `within`, `filter({ has })`, or `or()`, reads that screen:
+  `browser.locator('span', { within: screen.getByTestId('box') })` reads the
+  first screen while another one is active. Parts from two different screens
+  are `INVALID_LOCATOR`.
 
 The tab and window handles of the engine fixtures are deprecated from `e2e`
 0.27.0, and will be removed no earlier than June 7, 2027:

@@ -2203,7 +2203,7 @@ The factory runs once per attempt with an `EngineFixtureContext`:
 | `attachArtifact(kind, relativePath)` | Registers a file the current step produced under the attempt artifact directory. A path that is absolute or leads out of it throws `ENGINE_FAILURE`. |
 | `attachViewport(viewport)` | Records the viewport the current step established. |
 | `locator(expression)` | Mints a public locator from a raw expression, such as a platform selector. |
-| `expressionOf(api, locator)` | Reads the expression behind a test's locator. Available from `e2e` 0.27.0. |
+| `locatorWithin(api, within, build)` | Mints a locator from the expression `build` makes on a test's locator, such as a platform selector scoped inside it. The new locator reads the screen `within` reads, even from a fixture that acts on the active screen. Available from `e2e` 0.27.0. |
 | `screen(scope)` | Mints a screen scope whose every query is wrapped by `scope`, such as a nested document. |
 | [`expectable(target, factory)`](#expectations) | Makes `expect(fixture)` return matchers. |
 
@@ -2212,7 +2212,7 @@ The factory runs once per attempt with an `EngineFixtureContext`:
 | `INVALID_CONFIG` | The factory returns a plain surface, not one declared through `context.fixture`, the first time a test reaches for it. |
 | `APP_URL_REQUIRED` | `app.resolveUrl` on a target that declares no URL. |
 | `POLICY_DENIED` | `app.resolveUrl` with any scheme but `http:` and `https:` (`about:blank` aside). |
-| `INVALID_LOCATOR` | `expressionOf` with a value that is not an e2e locator, or one from another target's screen or another engine session. The message names `api`. |
+| `INVALID_LOCATOR` | `locatorWithin` with a value that is not an e2e locator, or one from another target's screen or another engine session. The message names `api`. |
 
 ```ts
 export type EngineFixtureFactory = (context: EngineFixtureContext) => object;
@@ -2236,7 +2236,7 @@ export interface EngineFixtureContext {
   ): void;
   attachViewport(viewport: { width: number; height: number; scale: number }): void;
   locator(expression: LocatorExpression): Locator;
-  expressionOf(api: string, locator: Locator): LocatorExpression;
+  locatorWithin(api: string, within: Locator, build: (scope: LocatorExpression) => LocatorExpression): Locator;
   screen(scope: (expression: LocatorExpression) => LocatorExpression): Screen;
   expectable<T extends object, E extends object>(target: T, factory: () => E): T & Expectable<E>;
 }
@@ -2430,7 +2430,7 @@ the platform chains one selector after another. `scope` is available from
 `e2e` 0.27.0. The web engine uses
 Playwright's `scope.locator(selector)`, and `resolveExpression` searches the
 scope's descendants. `browser.locator(selector, { within })` builds one
-through [`expressionOf`](#contributed-fixtures). An engine that resolves
+through [`locatorWithin`](#contributed-fixtures). An engine that resolves
 expressions itself must honor `scope`: one that ignores it matches the whole
 screen.
 

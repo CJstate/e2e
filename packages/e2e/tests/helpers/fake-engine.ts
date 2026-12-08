@@ -30,6 +30,7 @@ import type {
   SemanticNode,
   ViewportPoint,
 } from '@e2e-dev/core/lib/engine/index';
+import type { Locator } from '@e2e-dev/core/lib/types';
 import { defineEngine, ENGINE_SPI_VERSION, LOCATOR_ACTION_KINDS } from './engine-runtime.ts';
 import { createFakeScreens, type FakeScreens } from './fake-screens.ts';
 import { createScene, type Scene, type ScriptedNode, type Stage } from './scripted-scene.ts';
@@ -540,6 +541,9 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
               },
               frame() {
                 return context.screen((expression) => ({ kind: 'frame', selector: '#pay', source: expression }));
+              },
+              within(selector: string, scope: Locator) {
+                return context.locatorWithin('gadget.within', scope, (expression) => ({ kind: 'selector', selector, scope: expression }));
               },
               broken(): never {
                 throw new Error('accessor broke');

@@ -28,7 +28,7 @@ import type { AttemptBudget } from './budget.ts';
 import { LocatorEngine } from '../locator/engine.ts';
 import {
   createLocator,
-  ownedLocator,
+  joinedLocator,
   createScopedScreen,
   type ScreenContext,
   type SecretResolver,
@@ -660,7 +660,10 @@ function fixtureContext(
       steps.attachArtifact(environment.artifacts.register(kind, relativePath)),
     attachViewport: (viewport) => steps.attachViewport(viewport),
     locator: (expression) => createLocator(screenContext, expression),
-    expressionOf: (api, locator) => ownedLocator(screenContext, locator, api).expression,
+    locatorWithin: (api, within, build) => {
+      const scope = joinedLocator(screenContext, within, api);
+      return createLocator(scope.context, build(scope.expression));
+    },
     screen: (wrap) => createScopedScreen(screenContext, wrap),
     expectable<T extends object, E extends object>(target: T, factory: () => E): T & Expectable<E> {
       let surface: E | undefined;

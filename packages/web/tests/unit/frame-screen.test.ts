@@ -15,7 +15,11 @@ import { createBrowserFixture } from '../../src/browser.ts';
 function browserWithRecordingContext() {
   const minted: LocatorExpression[] = [];
   const context = {
-    expressionOf: (_api: string, locator: Locator) => (locator as unknown as { minted: LocatorExpression }).minted,
+    locatorWithin: (_api: string, within: Locator, build: (scope: LocatorExpression) => LocatorExpression) => {
+      const expression = build((within as unknown as { minted: LocatorExpression }).minted);
+      minted.push(expression);
+      return { minted: expression } as unknown as Locator;
+    },
     operation: () => ({ signal: new AbortController().signal, timeoutMs: 1_000, runId: 'r', attemptId: 'a', origin: 'test' }),
     expectable: (target: object) => target,
     fixture: (_name: string, target: object) => target,
