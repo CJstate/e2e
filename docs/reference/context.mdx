@@ -58,7 +58,7 @@ The context's own [`app`](/reference/app), [`screen`](/reference/screen), and
 of the same names, including an
 [override from `test.extend()`](/reference/test#extending-a-fixture). Code
 that names `context` sets up the overrides of all three, as if it named them.
-A context [`create`](#create) makes holds its own and gets no override.
+A context made by [`create`](#create) holds its own and gets no override.
 
 ```ts
 test('same objects', async ({ app, screen, context }) => {

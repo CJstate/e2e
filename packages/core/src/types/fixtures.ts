@@ -173,8 +173,8 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Handle = ConfigEng
 
 /**
  * The core fixtures that are test fixtures on every engine (`agent`,
- * `context`, `request`, `session`): an engine's isolation moves `app` and
- * `screen` to the worker, never these.
+ * `context`, `request`): an engine's isolation moves `app` and `screen` to
+ * the worker, never these.
  */
 type CoreTestFixtureNames = Exclude<keyof TestFixtures, keyof WorkerFixtures | 'app' | 'screen'>;
 
