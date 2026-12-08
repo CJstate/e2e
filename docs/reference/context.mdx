@@ -55,10 +55,14 @@ target the context runs on.
 
 The context's own [`app`](/reference/app), [`screen`](/reference/screen), and
 [`agent`](/reference/agent). On the test's own context they are the fixtures
-of the same names.
+of the same names, including an
+[override from `test.extend()`](/reference/test#extending-a-fixture). Code
+that names `context` sets up the overrides of all three, as if it named them.
+A context [`create`](#create) makes holds its own and gets no override.
 
 ```ts
-test('same objects', async ({ screen, context }) => {
+test('same objects', async ({ app, screen, context }) => {
+  expect(context.app === app).toBe(true);
   expect(context.screen === screen).toBe(true);
 });
 ```

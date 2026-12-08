@@ -242,6 +242,34 @@ describe('planning', () => {
     expect(plannedNames(planAttempt(toyTarget(), testNaming([...chain, logged([], 'e', 'E', { layer: 1 })], ['e']), []))).toEqual(['e']);
   });
 
+  it("hands the test's own context the overrides it holds, and sets them up for code that names only context", async () => {
+    const log: string[] = [];
+    const chain = [logged(log, 'app', 'the app override', { uses: ['app'] }), logged(log, 'screen', 'the screen override', { uses: ['screen'] })];
+    const builtIns = { context: { name: 'default', app: 'built-in app', screen: 'built-in screen', agent: 'built-in agent' }, platform: 'toy' };
+    const hook = hookNaming('beforeEach', chain, ['context', 'screen']);
+    const bound = attempt(chain, ['context'], { builtIns, hooks: [hook] });
+    await bound.setUp();
+    expect(log).toEqual(['setup:app', 'setup:screen']);
+    const { context } = await bound.body();
+    expect(context).toEqual({ name: 'default', app: 'the app override', screen: 'the screen override', agent: 'built-in agent' });
+    // Every function handed the same overrides gets the same context.
+    expect((await call(bound, hook))['context']).toBe(context);
+    // With no override, the context is the built-in one.
+    const plain = attempt([], ['context'], { builtIns });
+    await plain.setUp();
+    expect((await plain.body())['context']).toBe(builtIns.context);
+  });
+
+  it('names the cycle that runs through context', () => {
+    const chain = [logged([], 'a', 'A', { uses: ['context'] }), logged([], 'app', 'APP', { uses: ['app', 'a'] })];
+    expect(() => planAttempt(toyTarget(), testNaming(chain, ['a']), [])).toThrow(
+      planError('fixtures depend on each other in a cycle: "a" -> "app" -> "a". A fixture cannot name one that needs it; naming context needs the overrides of app, screen, agent it holds'),
+    );
+    // An override that names context gets the context of the fixture it extends: no cycle.
+    const extending = [logged([], 'app', 'APP', { uses: ['app', 'context'] })];
+    expect(plannedNames(planAttempt(toyTarget(), testNaming(extending, ['context']), []))).toEqual(['app']);
+  });
+
   it('refuses a name the target has no fixture for, with the nearest name or the e2e way', () => {
     const chain = [logged([], 'workspace', 'W')];
     expect(() => planAttempt(toyTarget(), testNaming(chain, ['workspce']), [])).toThrow(

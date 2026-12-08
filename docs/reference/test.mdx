@@ -1323,6 +1323,10 @@ export const test = base.extend({
   replaces the fixture.
 - Tests, hooks, and other fixtures that name the fixture get the value passed
   to `use`. What the runner does with a built-in fixture does not change.
+- An override of `app`, `screen`, or `agent` is also what the test's own
+  [`context`](/reference/context#app-screen-agent) holds, and code that names
+  `context` sets it up. An override that names `context` gets one that
+  holds the fixture it extends.
 - Its scope and `auto` come from its options, like any other fixture. Without
   options, it's a test fixture that's set up for code that names it, even if
   the fixture it extends is a worker fixture or `auto`.

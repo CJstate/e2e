@@ -6,6 +6,7 @@
  * fail at collection, and again in the worker before anything is set up.
  */
 
+import { HELD_FIXTURES } from '@e2e-dev/core/lib/run/context';
 import { builtInFixtures, DECLARED_BUILT_INS, type BuiltInFixtures, type BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
 import type { FixtureScope } from '@e2e-dev/core/lib/types';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
@@ -31,7 +32,9 @@ export function describeFixture(name: string, scope: FixtureScope | undefined): 
 
 /**
  * What one function receives: each fixture it names, and what the name
- * stands for, a `test.extend()` fixture or, when undefined, a built-in.
+ * stands for, a `test.extend()` fixture or, when undefined, a built-in. A
+ * function that names the built-in `context` also receives the overrides of
+ * the fixtures that context holds (`HELD_FIXTURES`), named or not.
  */
 export type FixtureInputs = ReadonlyMap<string, FixtureDefinition | undefined>;
 
@@ -73,6 +76,8 @@ class Planner {
   /** Every fixture visited, with what each name its function reads resolved to. */
   readonly inputs = new Map<FixtureDefinition, FixtureInputs>();
   private readonly state = new Map<FixtureDefinition, 'visiting' | 'done'>();
+  /** The fixtures each fixture needs only because it names `context`, for a cycle's message. */
+  private readonly held = new Map<FixtureDefinition, ReadonlySet<FixtureDefinition>>();
 
   constructor(
     private readonly chain: readonly FixtureDefinition[],
@@ -131,24 +136,44 @@ class Planner {
     return definition;
   }
 
+  /**
+   * Resolves every name in `names` as `resolve` does, and when the built-in
+   * `context` is among them, adds the overrides of the fixtures it holds
+   * (`HELD_FIXTURES`) that the code does not name itself: the test's own
+   * context holds what code naming `app`, `screen`, or `agent` would get.
+   */
+  resolveAll(names: readonly string[], what: string, source: SourceLocation | undefined, scope: PlannedScope, from?: FixtureDefinition): FixtureInputs {
+    const inputs = new Map(names.map((name) => [name, this.resolve(name, what, source, scope, from)] as const));
+    if (!inputs.has('context') || inputs.get('context') !== undefined) return inputs;
+    const held = new Set<FixtureDefinition>();
+    for (const name of HELD_FIXTURES) {
+      if (inputs.has(name) || this.declared(name, from) === undefined) continue;
+      const override = this.resolve(name, what, source, scope, from);
+      inputs.set(name, override);
+      if (override !== undefined) held.add(override);
+    }
+    if (from !== undefined && held.size > 0) this.held.set(from, held);
+    return inputs;
+  }
+
   /** Resolves what `definition` names, and what those fixtures name. `path` is the fixtures that led here, outermost first. */
   visit(definition: FixtureDefinition, path: readonly FixtureDefinition[] = []): void {
     const state = this.state.get(definition);
     if (state === 'done') return;
     if (state === 'visiting') {
-      const cycle = [...path.slice(path.indexOf(definition)), definition].map((each) => `"${each.name}"`).join(' -> ');
-      throw new FixtureUseError(`fixtures depend on each other in a cycle: ${cycle}. A fixture cannot name one that needs it`, definition.source);
+      const loop = [...path.slice(path.indexOf(definition)), definition];
+      const cycle = loop.map((each) => `"${each.name}"`).join(' -> ');
+      const throughContext = loop.some((each, index) => index > 0 && this.held.get(loop[index - 1]!)?.has(each) === true);
+      throw new FixtureUseError(
+        `fixtures depend on each other in a cycle: ${cycle}. A fixture cannot name one that needs it${throughContext ? `; naming context needs the overrides of ${HELD_FIXTURES.join(', ')} it holds` : ''}`,
+        definition.source,
+      );
     }
     this.state.set(definition, 'visiting');
     this.autoOf(definition);
     const scope = this.scopeOf(definition);
-    const what = describeFixture(definition.name, scope);
-    const inputs = new Map<string, FixtureDefinition | undefined>();
-    for (const name of definition.names) {
-      const dependency = this.resolve(name, what, definition.source, scope, definition);
-      inputs.set(name, dependency);
-      if (dependency !== undefined) this.visit(dependency, [...path, definition]);
-    }
+    const inputs = this.resolveAll(definition.names, describeFixture(definition.name, scope), definition.source, scope, definition);
+    for (const dependency of inputs.values()) if (dependency !== undefined) this.visit(dependency, [...path, definition]);
     this.state.set(definition, 'done');
     this.inputs.set(definition, inputs);
   }
@@ -192,7 +217,7 @@ function planFixtures(request: PlanRequest): FixturePlan {
   const inputs = new Map<FixtureUser, FixtureInputs>();
   for (const user of users) {
     const what = describeUser(user);
-    const resolved = new Map(user.names.map((name) => [name, planner.resolve(name, what, user.source, scope)]));
+    const resolved = planner.resolveAll(user.names, what, user.source, scope);
     inputs.set(user, resolved);
     for (const definition of resolved.values()) if (definition !== undefined) roots.add(definition);
   }

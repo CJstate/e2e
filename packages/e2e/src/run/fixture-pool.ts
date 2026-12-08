@@ -13,6 +13,7 @@
 
 import { planAttempt, type FixtureInputs, type FixturePlan, type FixtureUser, type PlannedFixture } from '../collect/fixture-plan.ts';
 import type { FixtureDefinition, RegisteredTest, TestBody, TestHook } from '../collect/registry.ts';
+import { HELD_FIXTURES, withHeldOverrides, type HeldOverrides } from '@e2e-dev/core/lib/run/context';
 import { builtInFixtures, type BuiltInFixtures, type BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
 import { pollLineage, type PollLineage } from '@e2e-dev/core/lib/expect/poll-scope';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
@@ -319,14 +320,33 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
   const provided = new Map<FixtureDefinition, unknown>();
   /** The pool's instance of each worker fixture acquired, which keys the worker fixtures that name it. */
   const workerInstances = new Map<FixtureDefinition, Promise<unknown>>();
+  /** The test's own context with each set of overrides it was handed with, so every function given the same ones gets the same object. */
+  const contexts: { readonly held: readonly (FixtureDefinition | undefined)[]; readonly context: object }[] = [];
+  /**
+   * The built-in `context` for a function that receives `inputs`: holding
+   * the overrides of `app`, `screen`, and `agent` among them, as the plan
+   * resolved them for that function.
+   */
+  const ownContext = (inputs: FixtureInputs, builtIn: BuiltInReader): unknown => {
+    const held = HELD_FIXTURES.map((name) => inputs.get(name));
+    const context = builtIn('context');
+    if (held.every((definition) => definition === undefined) || typeof context !== 'object' || context === null) return context;
+    const known = contexts.find((each) => each.held.every((definition, index) => definition === held[index]));
+    if (known !== undefined) return known.context;
+    const overrides: HeldOverrides = {};
+    HELD_FIXTURES.forEach((name, index) => {
+      const definition = held[index];
+      if (definition !== undefined) overrides[name] = provided.get(definition);
+    });
+    const made = withHeldOverrides(context, overrides);
+    contexts.push({ held, context: made });
+    return made;
+  };
   const receive = (inputs: FixtureInputs, builtIn: BuiltInReader): object => {
     const fixtures = {};
     for (const [name, definition] of inputs) {
-      Object.defineProperty(
-        fixtures,
-        name,
-        definition === undefined ? { enumerable: true, get: () => builtIn(name) } : { enumerable: true, value: provided.get(definition) },
-      );
+      const read = name === 'context' ? () => ownContext(inputs, builtIn) : () => builtIn(name);
+      Object.defineProperty(fixtures, name, definition === undefined ? { enumerable: true, get: read } : { enumerable: true, value: provided.get(definition) });
     }
     return fixtures;
   };
