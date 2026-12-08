@@ -1230,7 +1230,8 @@ use [`context.screens()`](/reference/context#screens),
 [`context.waitForScreen()`](/reference/context#waitforscreen), and
 [`context.newScreen()`](/reference/context#newscreen), and `activate()` on a
 screen to make it the active tab. They will be removed no earlier than
-June 7, 2027. They change the active tab:
+June 7, 2027. The first call of each in a worker prints a warning that names
+its replacement. They change the active tab:
 
 ```ts
 const popup = await browser.waitForPopup(() =>

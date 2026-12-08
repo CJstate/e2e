@@ -116,7 +116,7 @@ members below.
 | Input | `keyboard.press`, `down`, `up`, `type`; `mouse.move`, `wheel`, `down`, `up` |
 | Cookies | `cookies`, `setCookies`, `clearCookies` |
 | Dialogs | `onDialog` |
-| Screens | Each tab is a screen of the test's [`context`](/reference/context), as on the web engine: `context.screens()`, `waitForScreen()`, `newScreen()`, and `context.create()` for a second user |
+| Screens | Each tab is a screen of the test's [`context`](/reference/context), as on the web engine: `context.screens()`, `waitForScreen()`, `newScreen()`, and `context.create()` for a second user. `browser.tabs()`, `waitForPopup()`, and `newTab()` still work but are [deprecated](/reference/context#which-screen-a-call-goes-to): the first call of each in a worker prints a warning |
 | Viewport | `setViewport` |
 | Matchers | `expect(browser).toHaveURL`, `toHaveTitle`, `toHaveClass` |
 

@@ -306,7 +306,9 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
   such as `browser.locator()`, goes with any screen.
 
 The tab and window handles of the engine fixtures are deprecated from `e2e`
-0.27.0, and will be removed no earlier than June 7, 2027:
+0.27.0, and will be removed no earlier than June 7, 2027. They still work.
+The first call of each in a worker prints a one-line warning on stderr that
+names its replacement:
 
 | Deprecated | Use |
 | --- | --- |

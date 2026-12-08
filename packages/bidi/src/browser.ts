@@ -34,6 +34,7 @@ import { hasKey } from './input.ts';
 import { unsupported } from './errors.ts';
 import { isSize } from './options.ts';
 import { navigationOperation, PAGE_OPERATIONS, pageMembers, requireSelector } from './page-members.ts';
+import { warnDeprecated } from './deprecation.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
 import { urlPattern, describeExpectedUrl } from './url-glob.ts';
@@ -289,13 +290,20 @@ export function createBrowserFixture(surface: BidiSurface, context: EngineFixtur
         return Promise.resolve();
       };
     },
-    tabs: () => surface.openTabs().map(handle),
+    tabs: () => {
+      warnDeprecated('browser.tabs()', 'Use `context.screens()`. Removed no earlier than June 7, 2027.');
+      return surface.openTabs().map(handle);
+    },
     async waitForPopup(trigger, options) {
+      warnDeprecated('browser.waitForPopup()', 'Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `browser` must act on it. Removed no earlier than June 7, 2027.');
       rejectUnknownOptions('browser.waitForPopup', options, ['timeout']);
       if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'browser.waitForPopup() takes the function that opens the tab');
       return handle(await surface.waitForPopup(trigger, context.operation(stepTimeout(options?.timeout, 'browser.waitForPopup'))));
     },
-    newTab: async () => handle(await guarded(() => surface.openTab(context.operation()))),
+    async newTab() {
+      warnDeprecated('browser.newTab()', 'Use `context.newScreen()`, and `activate()` on the screen it gives. Removed no earlier than June 7, 2027.');
+      return handle(await guarded(() => surface.openTab(context.operation())));
+    },
     keyboard: {
       press: (key) => surface.pressKey(plainText(key, 'press'), context.operation()),
       async down(key) {

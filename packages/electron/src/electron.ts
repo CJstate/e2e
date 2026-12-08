@@ -13,6 +13,7 @@ import { hasKey, type MouseButton } from './cdp/input.ts';
 import { unsupported } from './errors.ts';
 import { checkLaunchOptions } from './options.ts';
 import { holdsSecret, selectorLocator } from './fixture-arguments.ts';
+import { warnDeprecated } from './deprecation.ts';
 import type { ElectronSurface } from './surface.ts';
 import type { AppWindow } from './windows.ts';
 
@@ -69,7 +70,10 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
       const extra = checkLaunchOptions(options, surface.root);
       await surface.launchWith(extra, context.operation(stepTimeout(options?.timeout, 'electron.launch') ?? context.timeouts.test));
     },
-    activeWindow: () => handle(surface.shownWindow()),
+    activeWindow: () => {
+      warnDeprecated('electron.activeWindow()', 'Use `isActive()` on the screens `context.screens()` gives. Removed no earlier than June 7, 2027.');
+      return handle(surface.shownWindow());
+    },
     keyboard: {
       press: async (key) => surface.pressKey(plainText(key, 'press'), context.operation()),
       down: holdKey('down'),
@@ -109,12 +113,17 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
       if (holdsSecret(arg)) throw new ConfigurationError('POLICY_DENIED', 'electron.evaluate cannot take a secret as its argument: resolve the value in the test and pass a string, or keep it out of the main process');
       return await surface.evaluate(fn, arg as A, context.operation());
     },
-    windows: () => surface.openWindows().map(handle),
+    windows: () => {
+      warnDeprecated('electron.windows()', 'Use `context.screens()`. Removed no earlier than June 7, 2027.');
+      return surface.openWindows().map(handle);
+    },
     async waitForWindow(trigger, options) {
+      warnDeprecated('electron.waitForWindow()', 'Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `electron` must act on it. Removed no earlier than June 7, 2027.');
       if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'electron.waitForWindow() takes the function that opens the window');
       return handle(await surface.waitForWindow(trigger, context.operation(stepTimeout(options?.timeout, 'electron.waitForWindow'))));
     },
     async window(which, options) {
+      warnDeprecated('electron.window()', 'Use `context.waitForScreen({ title, url })`. Removed no earlier than June 7, 2027.');
       if (typeof which !== 'object' || which === null || (which.title === undefined && which.url === undefined)) {
         throw new TestError('INVALID_ARGUMENT', 'electron.window() takes { title } or { url }; electron.windows() lists every window');
       }

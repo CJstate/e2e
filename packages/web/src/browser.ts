@@ -65,6 +65,7 @@ import {
 } from './route-pattern.ts';
 import { describeExpectedUrl, urlPattern } from './url-glob.ts';
 import type { BrowserName } from './browser-connection.ts';
+import { warnDeprecated } from './deprecation.ts';
 import type { PlaywrightSurface } from './surface.ts';
 import { createWebMcp, type WebMcp } from './webmcp.ts';
 
@@ -1101,12 +1102,19 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
       const unsubscribe = surface.dialogs.add(handler);
       return async () => unsubscribe();
     },
-    tabs: () => surface.tabs().map(tabHandle),
+    tabs: () => {
+      warnDeprecated('browser.tabs()', 'Use `context.screens()`. Removed no earlier than June 7, 2027.');
+      return surface.tabs().map(tabHandle);
+    },
     async waitForPopup(trigger, options) {
+      warnDeprecated('browser.waitForPopup()', 'Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `browser` must act on it. Removed no earlier than June 7, 2027.');
       rejectUnknownOptions('browser.waitForPopup', options, ['timeout']);
       return tabHandle(await waitForTab(surface, context, trigger, options?.timeout));
     },
-    newTab: async () => tabHandle(await surface.newTab(context.operation())),
+    async newTab() {
+      warnDeprecated('browser.newTab()', 'Use `context.newScreen()`, and `activate()` on the screen it gives. Removed no earlier than June 7, 2027.');
+      return tabHandle(await surface.newTab(context.operation()));
+    },
     async waitForDownload(trigger, options) {
       const [file] = await collectDownloads(surface, context, trigger, 1, options?.timeout, 'browser.waitForDownload');
       return file!;

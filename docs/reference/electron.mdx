@@ -417,7 +417,7 @@ await electron.evaluate(({ dialog }, filePath) => {
 windows(): readonly ElectronWindow[];
 ```
 
-Deprecated from `@e2e-dev/electron` 0.2.0: use [`context.screens()`](/reference/context#screens). It will be removed no earlier than June 7, 2027.
+Deprecated from `@e2e-dev/electron` 0.2.0: use [`context.screens()`](/reference/context#screens). It will be removed no earlier than June 7, 2027. Its first call in a worker prints a warning that names the replacement.
 
 ```ts
 const [main] = electron.windows();
@@ -440,7 +440,7 @@ await main.activate();
 activeWindow(): ElectronWindow;
 ```
 
-Deprecated from `@e2e-dev/electron` 0.2.0: use [`isActive()`](/reference/context#screen-isactive) on a screen. It will be removed no earlier than June 7, 2027.
+Deprecated from `@e2e-dev/electron` 0.2.0: use [`isActive()`](/reference/context#screen-isactive) on a screen. It will be removed no earlier than June 7, 2027. Its first call in a worker prints a warning that names the replacement.
 
 ```ts
 const window = electron.activeWindow();
@@ -456,7 +456,7 @@ const window = electron.activeWindow();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-Deprecated from `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen), then `activate()` on the screen when `electron` or the agent must act on it. It will be removed no earlier than June 7, 2027.
+Deprecated from `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen), then `activate()` on the screen when `electron` or the agent must act on it. It will be removed no earlier than June 7, 2027. Its first call in a worker prints a warning that names the replacement.
 
 ```ts
 const settings = await electron.waitForWindow(() =>
@@ -482,7 +482,7 @@ const settings = await electron.waitForWindow(() =>
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
-Deprecated from `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen). It will be removed no earlier than June 7, 2027.
+Deprecated from `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen). It will be removed no earlier than June 7, 2027. Its first call in a worker prints a warning that names the replacement.
 
 ```ts
 const main = await electron.window({ title: 'My App' });

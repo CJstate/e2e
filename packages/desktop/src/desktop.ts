@@ -5,6 +5,7 @@
  */
 
 import { ConfigurationError, Deadline, EngineError, pollCondition, stepTimeout, TestError, type EngineFixtureContext, type FixtureOperation, type OperationContext } from '@e2e-dev/core/engine';
+import { warnDeprecated } from './deprecation.ts';
 import type { DesktopPlatform } from './options.ts';
 import type { DesktopSurface, OpenWindow } from './surface.ts';
 
@@ -141,8 +142,12 @@ export function createDesktopFixture(surface: DesktopSurface, context: EngineFix
   };
   const desktop: Desktop = {
     platform: surface.platform,
-    windows: async () => (await surface.windows(context.operation())).map(handle),
+    async windows() {
+      warnDeprecated('desktop.windows()', 'Use `context.screens()`. Removed no earlier than June 7, 2027.');
+      return (await surface.windows(context.operation())).map(handle);
+    },
     async waitForWindow(trigger, options) {
+      warnDeprecated('desktop.waitForWindow()', 'Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `desktop.keyboard` must act on it. Removed no earlier than June 7, 2027.');
       if (typeof trigger !== 'function') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.waitForWindow() takes the function that opens the window');
       const operation = context.operation(stepTimeout(options?.timeout, 'desktop.waitForWindow'));
       const waitMs = operation.timeoutMs;
@@ -162,6 +167,7 @@ export function createDesktopFixture(surface: DesktopSurface, context: EngineFix
       return handle(opened);
     },
     async window(which, options) {
+      warnDeprecated('desktop.window()', 'Use `context.waitForScreen({ title })`. Removed no earlier than June 7, 2027.');
       if (typeof which !== 'object' || which === null || (typeof which.title !== 'string' && !(which.title instanceof RegExp))) {
         throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.window() takes { title }, a string or a RegExp; desktop.windows() lists every window');
       }

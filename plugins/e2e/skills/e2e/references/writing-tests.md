@@ -610,7 +610,8 @@ test('pays in the popup', async ({ app, screen, context }) => {
   on the active screen, which a popup does not become. Call
   `popup.activate()` before an `agent.act` that works in it. The fixtures'
   own tab and window methods (`browser.waitForPopup`, `electron.window`,
-  `desktop.windows`, and the like) are deprecated: use `context`.
+  `desktop.windows`, and the like) are deprecated and print a warning on
+  first use: use `context`.
   `context.waitForScreen({ title })` waits for a screen the app opens on its
   own.
 - A mobile target has one screen and none of these members. Its
