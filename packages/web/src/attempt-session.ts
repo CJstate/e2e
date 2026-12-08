@@ -466,8 +466,9 @@ export class AttemptSession {
   /**
    * Opens a blank tab in the background (`EngineScreens.open`): it is
    * neither shown nor the first. With no tab open the attempt's own page
-   * opens before it. A tab that closes while the new one opens leaves no
-   * first and no shown tab behind: the new tab takes neither place.
+   * opens before it. A tab that closes while the new one opens or is set
+   * up leaves no first and no shown tab behind: the new tab takes neither
+   * place.
    */
   async openTab(): Promise<AttemptTab> {
     const page = this.current().page;
@@ -480,6 +481,7 @@ export class AttemptSession {
       await this.tabsSettled();
       throw cause;
     }
+    this.tabs.finishedOpening(tab);
     return tab;
   }
 
@@ -553,7 +555,7 @@ export class AttemptSession {
   private watchTab(tab: AttemptTab): void {
     const page = tab.page;
     page.on('popup', (popup) => { this.follow(popup, tab, page); });
-    page.once('close', () => { this.closed(tab, page, this.tabs.added); });
+    page.once('close', () => { this.closed(tab, page, this.tabs.mark); });
   }
 
   /** A tab the app opened from one of the attempt's tabs joins the tabs. */
@@ -631,9 +633,9 @@ export class AttemptSession {
    * next, else the open tab shown most recently. A page a dropped connection
    * closed is no tab closing: the close is read a turn later, once the
    * browser says whether it is still connected, and recovery keeps the tab.
-   * `mark` is `TabSet.added` when the page closed: a tab `screens.open`
-   * opened after that is not shown in its place, as it would not be had the
-   * close been read before it opened.
+   * `mark` is `TabSet.mark` when the page closed: a tab `screens.open` had
+   * not finished opening then is not shown in its place, as it would not be
+   * had the close been read before it opened.
    */
   private closed(tab: AttemptTab, page: Page, mark: number): void {
     setImmediate(() => {
@@ -659,7 +661,7 @@ export class AttemptSession {
     void this.inTurn(() => new Promise<void>((resolve) => { setImmediate(() => { setImmediate(resolve); }); }));
   }
 
-  /** The tab shown when `closed` closes: its nearest open opener, else the open tab shown most recently, leaving out a blank tab opened after `mark`. */
+  /** The tab shown when `closed` closes: its nearest open opener, else the open tab shown most recently, leaving out a blank tab that had not finished opening at `mark`. */
   private returnTo(closed: AttemptTab, mark: number): AttemptTab | undefined {
     for (let opener = closed.opener; opener !== undefined; opener = opener.opener) {
       if (this.tabs.has(opener)) return opener;

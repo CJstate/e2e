@@ -27,7 +27,9 @@ export class TabSet {
   private ordinal = 0;
   /** Kept once it has closed, so a call naming it fails instead of reading another tab. */
   private first: AttemptTab | undefined;
-  /** The tabs `screens.open` opened, with the count of tabs added when each was. */
+  /** Counts the tabs added and the blank tabs that finished opening: the clock `mark` reads. */
+  private changes = 0;
+  /** The tabs `screens.open` opened, with the `changes` count when each finished opening, or `Infinity` while it opens. */
   private readonly blank = new Map<AttemptTab, number>();
 
   /** The tabs whose close has not been read yet, in the order they opened. */
@@ -51,7 +53,8 @@ export class TabSet {
   add(tab: AttemptTab, origin: TabOrigin): void {
     if (origin === 'attempt' && this.awaitingFirst) this.first = tab;
     this.ordinal += 1;
-    if (origin === 'blank') this.blank.set(tab, this.ordinal);
+    this.changes += 1;
+    if (origin === 'blank') this.blank.set(tab, Number.POSITIVE_INFINITY);
     const id = `tab-${String(this.ordinal)}`;
     this.ids.set(tab, id);
     this.byId.set(id, tab);
@@ -84,12 +87,19 @@ export class TabSet {
     return this.first === undefined || !this.anyOpen;
   }
 
-  /** How many tabs the attempt has added so far: the mark `openedBlankSince` compares with. */
-  get added(): number {
-    return this.ordinal;
+  /** Records that a blank tab finished opening: `screens.open` is about to answer with it. */
+  finishedOpening(tab: AttemptTab): void {
+    if (!this.blank.has(tab)) return;
+    this.changes += 1;
+    this.blank.set(tab, this.changes);
   }
 
-  /** Whether `tab` is one `screens.open` opened after `mark` was read from `added`. */
+  /** The point in the attempt's tab changes that `openedBlankSince` compares with. */
+  get mark(): number {
+    return this.changes;
+  }
+
+  /** Whether `tab` is a blank tab that had not finished opening when `mark` was read. */
   openedBlankSince(tab: AttemptTab, mark: number): boolean {
     return (this.blank.get(tab) ?? 0) > mark;
   }

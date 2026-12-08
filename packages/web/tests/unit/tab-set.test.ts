@@ -62,15 +62,21 @@ describe('TabSet', () => {
     }
   });
 
-  it('tells a blank tab added after a mark from every other tab', () => {
+  it('tells a blank tab that had not finished opening at a mark from every other tab', () => {
     const tabs = new TabSet();
-    const [own, before, app, after] = [tab(), tab(), tab(), tab()];
+    const [own, before, app, opening, after] = [tab(), tab(), tab(), tab(), tab()];
     tabs.add(own.tab, 'attempt');
     tabs.add(before.tab, 'blank');
-    const mark = tabs.added;
+    tabs.finishedOpening(before.tab);
+    tabs.add(opening.tab, 'blank');
+    const mark = tabs.mark;
     tabs.add(app.tab, 'app');
     tabs.add(after.tab, 'blank');
-    expect([own, before, app, after].map((each) => tabs.openedBlankSince(each.tab, mark))).toEqual([false, false, false, true]);
+    tabs.finishedOpening(opening.tab);
+    tabs.finishedOpening(after.tab);
+    expect([own, before, app, opening, after].map((each) => tabs.openedBlankSince(each.tab, mark))).toEqual([false, false, false, true, true]);
+    // A blank tab that finished opening before a later mark counts as any other tab there.
+    expect(tabs.openedBlankSince(after.tab, tabs.mark)).toBe(false);
     tabs.drop(after.tab);
     expect(tabs.openedBlankSince(after.tab, mark)).toBe(false);
   });

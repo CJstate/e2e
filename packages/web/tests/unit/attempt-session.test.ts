@@ -188,10 +188,12 @@ describe('AttemptSession', () => {
   });
 
   it('never makes the tab screens.open opens the first or the shown one when the last tab closes while it opens', async () => {
-    for (const order of ['closed while it opened', 'closed after it opened'] as const) {
+    for (const order of ['closed while it opened', 'closed while it was set up', 'closed after it opened'] as const) {
       const current = remote('current');
       const first = closable('first');
       const blank = closable('blank');
+      // Setting the blank tab's viewport is the setup `screens.open` waits for before it answers.
+      Object.assign(blank.page, { setViewportSize: async () => { if (order === 'closed while it was set up') first.close(); } });
       current.pages.push(first.page);
       const newPage = vi.fn(async () => {
         if (order === 'closed while it opened') first.close();
