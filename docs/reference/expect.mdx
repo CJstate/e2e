@@ -660,6 +660,7 @@ A pattern that is neither a string nor a `RegExp` is `INVALID_ARGUMENT`.
 
 `toBeGreaterThan` and `toBeLessThan` require a numeric bound;
 `toBeGreaterThanOrEqual` and `toBeLessThanOrEqual` require it inclusive.
+A bound that is not a number fails with `INVALID_ARGUMENT` in both forms, even when `e2e run` skips type checking.
 
 ```ts
 expect(count).toBeGreaterThan(1);
@@ -668,7 +669,7 @@ expect(count).toBeLessThanOrEqual(10);
 
 #### `toBeCloseTo`
 
-Requires a number within `10 ** -digits / 2` of `expected`.
+Requires a number within `10 ** -digits / 2` of `expected`; a non-numeric `expected` is `INVALID_ARGUMENT` in both forms.
 
 ```ts
 expect(totals.lineTotal).toBeCloseTo(60); // digits default: 2

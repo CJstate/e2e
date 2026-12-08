@@ -23,6 +23,13 @@ function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
 }
 
+/** A bound that fails to load is an argument error in both polarities, not a passing negation. */
+function requireNumber(name: string, value: unknown): asserts value is number {
+  if (typeof value !== 'number') {
+    throw new TestError('INVALID_ARGUMENT', `${name} requires a number, got ${format(value)}`);
+  }
+}
+
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
 type Promised<T> = PromisedValueExpectation<T> & NegatedPromisedValueExpectation<T>;
 
@@ -169,6 +176,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   }
 
   toHaveLength(expected: number): void {
+    requireNumber('toHaveLength', expected);
     const actual = this.actual as unknown;
     const length = (actual as { length?: unknown } | null | undefined)?.length;
     if ((typeof actual !== 'object' && typeof actual !== 'string' && typeof actual !== 'function') || typeof length !== 'number') {
@@ -333,6 +341,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     const actual = this.actual as unknown;
     if (typeof actual !== 'number') fail(`toBeCloseTo requires a number, got ${format(actual)}`);
     if (!validDigits(digits)) fail(`toBeCloseTo digits must be a non-negative integer, got ${format(digits)}`);
+    requireNumber('toBeCloseTo', expected);
     this.check(
       isCloseTo(actual, expected, digits),
       () => `expected ${actual} to be close to ${expected} (${digits} digits)`,
@@ -385,6 +394,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   private compareNumber(name: string, expected: number, holds: (actual: number) => boolean, phrase: string): void {
     const actual = this.actual as unknown;
     if (typeof actual !== 'number') fail(`${name} requires a number, got ${format(actual)}`);
+    requireNumber(name, expected);
     this.check(
       holds(actual),
       () => `expected ${actual} to be ${phrase} ${expected}`,

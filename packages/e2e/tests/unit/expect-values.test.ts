@@ -108,6 +108,27 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect('x' as unknown as number).toBeGreaterThan(2), /requires a number/);
   });
 
+  it('number matchers reject a non-numeric bound in both polarities', () => {
+    const bound = undefined as unknown as number;
+    const calls: Array<() => void> = [
+      () => e2eExpect(500).toBeGreaterThan(bound),
+      () => e2eExpect(500).not.toBeGreaterThan(bound),
+      () => e2eExpect(500).toBeGreaterThanOrEqual(bound),
+      () => e2eExpect(500).not.toBeGreaterThanOrEqual(bound),
+      () => e2eExpect(500).toBeLessThan(bound),
+      () => e2eExpect(500).not.toBeLessThan(bound),
+      () => e2eExpect(500).toBeLessThanOrEqual(bound),
+      () => e2eExpect(500).not.toBeLessThanOrEqual(bound),
+      () => e2eExpect([1, 2, 3]).toHaveLength(bound),
+      () => e2eExpect([1, 2, 3]).not.toHaveLength(bound),
+      () => e2eExpect(0.3).toBeCloseTo(bound),
+      () => e2eExpect(0.3).not.toBeCloseTo(bound),
+    ];
+    for (const call of calls) {
+      vexpect(call).toThrow(vexpect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    }
+  });
+
   it('inclusive comparisons accept the bound itself', () => {
     e2eExpect(4).toBeGreaterThanOrEqual(4);
     e2eExpect(5).toBeGreaterThanOrEqual(4);
