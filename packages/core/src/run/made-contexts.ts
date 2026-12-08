@@ -239,6 +239,7 @@ export class MadeContexts implements ContextMaker {
         },
         onScreenshot: guest.screenshot,
         onRecording: guest.recording,
+        onRecordingLink: guest.recordingLink,
         ...(guest.recordsVideo ? { video: { keep: 'always', policy: 'best-effort' } as const } : {}),
         cancelsOnClose: {
           closed: () => new E2EError('infrastructure', 'CANCELLED', `context "${name}" is closed`),

@@ -528,6 +528,30 @@ describe('app.startRecording in a made context', { timeout: 60_000 }, () => {
       project.cleanup();
     }
   });
+
+  it('keeps a hosted segment of the recording as a link beside its file, with the test\'s video off', async () => {
+    const fake = createFakeEngine({ video: true, videoLinks: ['https://videos.example.com/guest/1.mp4'], sibling: true, scene });
+    const { outcome, project } = await runProject({ 'tests/one.e2e.ts': RECORDED }, { config: engineConfig(fake.engine) });
+    try {
+      const attempt = resultByTitle(outcome, 'records a span in a made context').attempts[0]!;
+      expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
+      const videos = attempt.artifacts.filter((artifact) => artifact.kind === 'video');
+      expect(videos.map((video) => [video.actor, video.url ?? video.path?.split('/').slice(-2).join('/')])).toEqual([
+        ['guest', 'https://videos.example.com/guest/1.mp4'],
+        ['guest', 'recordings/guest-001-checkout-part2.webm'],
+      ]);
+      const [link] = videos;
+      expect(link).toMatchObject({ mediaType: 'video/mp4', redaction: 'incomplete' });
+      expect(link!.startedAt).toBe(videos[1]!.startedAt);
+      const stopped = attempt.steps.find((step) => step.api === 'app.stopRecording');
+      expect(stopped?.actor).toBe('guest');
+      expect(stopped?.artifacts).toEqual(videos.map((video) => video.id));
+      expect(link!.producer).toEqual({ kind: 'step', stepId: stopped!.id });
+      assertValidReport(outcome.report);
+    } finally {
+      project.cleanup();
+    }
+  });
 });
 
 const RETRIED = `import { test, expect } from 'e2e';

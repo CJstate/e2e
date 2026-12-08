@@ -90,6 +90,14 @@ export interface SessionRecording extends SessionScreenshot {
   readonly startedAt?: string | undefined;
 }
 
+/** A recording `app.startRecording` made in a session that a hosted service keeps, as its owner hands it on: the link and the step that produced it. */
+export interface SessionRecordingLink {
+  readonly url: string;
+  readonly mediaType: string;
+  readonly startedAt: string;
+  readonly stepId?: string | undefined;
+}
+
 export interface ArtifactRecord {
   id: string;
   kind: 'screenshot' | 'video' | 'download' | 'log';

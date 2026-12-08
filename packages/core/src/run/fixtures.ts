@@ -49,7 +49,19 @@ export interface ArtifactSink {
     options?: ArtifactRegistration,
   ): string;
   /** Registers a video a hosted service keeps, by URL, and returns its report artifact ID; nothing is read or stored. */
-  link(url: string, options: { readonly mediaType: string; readonly startedAt: string; readonly actor?: string | undefined }): string;
+  link(url: string, options: ArtifactLink): string;
+}
+
+/** What a video a hosted service keeps is, beside its URL. */
+export interface ArtifactLink {
+  readonly mediaType: string;
+  readonly startedAt: string;
+  /** The session that produced it when it is not the test's own; see `StepRecord.actor`. */
+  readonly actor?: string | undefined;
+  /** The step that produced it, when not the recorder's currently running own step. */
+  readonly stepId?: string | undefined;
+  /** A video `app.startRecording` recorded, which the sink tells its owner of (`onRecordingLink`). */
+  readonly recording?: boolean;
 }
 
 /** Facts about a produced artifact its file does not carry. */

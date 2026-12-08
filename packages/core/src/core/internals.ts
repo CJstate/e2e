@@ -11,7 +11,7 @@ import { currentAttempt } from '../expect/attempt.ts';
 import { currentPollScope, outlivesTest } from '../expect/poll-scope.ts';
 import { TestError } from '../internal/errors.ts';
 import type { AttemptGuests, GuestSeat, GuestSession, GuestSteps, MadeGuest } from '../run/guest-steps.ts';
-import type { SessionRecording, SessionScreenshot, SessionVideo } from '../run/records.ts';
+import type { SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from '../run/records.ts';
 import type { StandaloneAttempt } from '../run/standalone-attempt.ts';
 import type { StepProgress, StepRecord, StepRecorder } from '../run/steps.ts';
 
@@ -108,6 +108,8 @@ export interface SessionGuest {
   readonly screenshot: (capture: SessionScreenshot) => void;
   /** Hands on a recording `app.startRecording` made in the session while its file is still on disk. */
   readonly recording: (capture: SessionRecording) => void;
+  /** Hands on a recording `app.startRecording` made in the session that a hosted service keeps. */
+  readonly recordingLink: (link: SessionRecordingLink) => void;
   /** Waits for in-flight screenshot and recording handoffs before the session's host removes its output directory. */
   settleScreenshots(): Promise<void>;
   /** Hands on the videos the session recorded. */
@@ -166,6 +168,7 @@ export function ownedGuest(opener: AttemptGuests, made?: MadeGuest): OwnedGuest 
     },
     screenshot: (capture) => trackCapture(steps?.screenshot?.(capture)),
     recording: (capture) => trackCapture(steps?.recording?.(capture)),
+    recordingLink: (link) => trackCapture(steps?.recordingLink?.(link)),
     settleScreenshots: async () => {
       while (pendingCaptures.size > 0) await Promise.all(pendingCaptures);
     },
@@ -205,6 +208,7 @@ function visitingGuest(): SessionGuest {
     },
     screenshot: (capture) => trackCapture(visited.steps?.screenshot?.(capture)),
     recording: (capture) => trackCapture(visited.steps?.recording?.(capture)),
+    recordingLink: (link) => trackCapture(visited.steps?.recordingLink?.(link)),
     settleScreenshots: async () => {
       while (pendingCaptures.size > 0) await Promise.all(pendingCaptures);
     },

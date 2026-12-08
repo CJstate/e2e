@@ -10,13 +10,14 @@
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { hostedVideoUrl } from '@e2e-dev/core/lib/engine/recording';
 import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { classifyError, classifyErrors, InfrastructureError, TestError, withHint, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { keeps, type Keep } from '@e2e-dev/core/lib/internal/recording-modes';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
 import { mirrorGuestSteps, type AttemptGuests, type GuestHost, type GuestMirror, type GuestSeat, type GuestSession, type GuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
-import type { AttemptRecord, SessionRecording, SessionScreenshot, SessionVideo } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from '@e2e-dev/core/lib/run/records';
 import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 
 /** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
@@ -227,6 +228,7 @@ export class AttemptGuestSessions {
       video: (recording) => this.hold(name, recording),
       screenshot: (capture) => this.holdScreenshot(name, mirror, capture),
       recording: (capture) => this.holdRecording(name, mirror, capture),
+      recordingLink: (link) => this.holdRecordingLink(name, mirror, link),
     };
   }
 
@@ -318,6 +320,26 @@ export class AttemptGuestSessions {
     this.copying.add(copying);
     void copying.finally(() => this.copying.delete(copying));
     return copying;
+  }
+
+  /**
+   * Takes a recording `app.startRecording` made in a session that a hosted
+   * service keeps, whatever the test's `video` says, as `holdRecording`
+   * takes a file: linked on the attempt's sink under the session's actor and
+   * attached to the mirrored step that stopped it. Nothing is copied, since
+   * the service keeps the video; a link that is not `http(s)` is refused.
+   */
+  private holdRecordingLink({ actor }: GuestName, mirror: GuestMirror, link: SessionRecordingLink): Promise<void> {
+    if (!this.holding) return Promise.resolve();
+    const url = hostedVideoUrl(link.url);
+    if (url === undefined) {
+      this.failures.push(new InfrastructureError('ENGINE_FAILURE', `session "${actor}" handed on a recording link that is not an http(s) URL`));
+      return Promise.resolve();
+    }
+    const step = mirror.step(link.stepId);
+    const id = this.artifacts.link(url, { mediaType: link.mediaType, startedAt: link.startedAt, actor, ...(step === undefined ? {} : { stepId: step.id }) });
+    step?.attachArtifact(id);
+    return Promise.resolve();
   }
 
   /** Reserves a report-relative path under `screenshots/` for one guest screenshot. */

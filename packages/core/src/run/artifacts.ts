@@ -13,7 +13,7 @@ import type { SecretLedger } from '../internal/redact.ts';
 import { withAbort } from '../internal/time.ts';
 import type { ArtifactStore, ArtifactStoreCallOptions, StoredArtifact } from '../types.ts';
 import type { ArtifactRegistration, ArtifactSink } from './fixtures.ts';
-import type { ArtifactRecord, SessionRecording, SessionScreenshot } from './records.ts';
+import type { ArtifactRecord, SessionRecording, SessionRecordingLink, SessionScreenshot } from './records.ts';
 import { redactsDownloads } from './secrecy.ts';
 
 /**
@@ -95,6 +95,8 @@ export function createAttemptArtifacts(options: {
   onScreenshot?: (screenshot: SessionScreenshot) => void;
   /** Called when a recording of `app.startRecording` is registered on this sink, while its file is on disk. */
   onRecording?: (recording: SessionRecording) => void;
+  /** Called when a recording of `app.startRecording` that a hosted service keeps is linked on this sink. */
+  onRecordingLink?: (recording: SessionRecordingLink) => void;
   /**
    * Report identity handed to the store with each artifact. `attemptId` is
    * the attempt the REPORT files the artifact under; a serial member's
@@ -179,7 +181,7 @@ export function createAttemptArtifacts(options: {
     },
     link: (url, link) => {
       const id = `${options.attemptId}:artifact:${records.length}`;
-      const stepId = options.currentStepId?.();
+      const stepId = link.stepId ?? (link.actor === undefined ? options.currentStepId?.() : undefined);
       const record: ArtifactRecord = {
         id,
         kind: 'video',
@@ -191,6 +193,7 @@ export function createAttemptArtifacts(options: {
         producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
       };
       records.push(record);
+      if (link.recording === true) options.onRecordingLink?.({ url, mediaType: link.mediaType, startedAt: link.startedAt, ...(stepId === undefined ? {} : { stepId }) });
       const { store } = options;
       const putLink = store?.putLink;
       if (putLink !== undefined) {
