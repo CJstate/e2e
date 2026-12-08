@@ -9,7 +9,7 @@
       <label>Plan <select id="plan"><option>Free</option><option>Pro</option><option>Team</option></select></label>
       <label>Age <input id="age" type="number" value="5"></label>
       <label><input id="terms" type="checkbox"> Accept terms</label>
-      <div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><button type="submit">Sign in</button></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>
+      <div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><div role="group"><button type="submit">Sign in</button></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>
     </form>
     <label>Region <select id="region"><option>Home</option><optgroup label="Europe"><option>Paris</option><option>Warsaw</option></optgroup></select></label>
     <label>Color <select id="color"><option></option><option>Red</option></select></label>
@@ -23,5 +23,19 @@
     <script>document.getElementById('host').attachShadow({ mode: 'closed' }).innerHTML = '<label>Shadow PIN <input type="password" value="shadow-secret"></label>';</script>
     <iframe title="Frame" srcdoc="<label>Frame PIN <input type='password' value='frame-secret'></label>" style="height: 60px"></iframe>
     <p id="status" role="status">Not signed in</p>
+    <div id="deep"></div>
+    <p id="deep-status">Deep not pressed</p>
+    <script>
+      // Two hundred unnamed groups around a button: a tree nested deeper than a native value crosses the driver's bridge.
+      // A plain <div> is left out of Chromium's tree; one with a role is kept.
+      let level = document.getElementById('deep');
+      for (let i = 0; i < 200; i += 1) {
+        level = level.appendChild(document.createElement('div'));
+        level.setAttribute('role', 'group');
+      }
+      const deepButton = level.appendChild(document.createElement('button'));
+      deepButton.textContent = 'Deep button';
+      deepButton.onclick = () => { document.getElementById('deep-status').textContent = 'Deep pressed'; };
+    </script>
   </body>
 </html>

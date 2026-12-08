@@ -1,6 +1,5 @@
 // Written by `node scripts/native/build-native.ts desktop --types` from crates/e2e-desktop-napi. Do not edit.
 import type { Envelope, Launched, RawWindow } from './driver.ts';
-import type { RawSnapshot } from './nodes.ts';
 
 /** One action on the element a ref names. */
 export declare function act(options: ActOptions): Promise<Envelope<unknown>>
@@ -130,8 +129,12 @@ export interface ScreenshotOptions {
   timeoutMs: number
 }
 
-/** One window's accessibility tree. */
-export declare function snapshot(options: SnapshotOptions): Promise<Envelope<RawSnapshot>>
+/**
+ * One window's accessibility tree, as the JSON text of a `RawSnapshot`, which the loader parses. Each level of the tree
+ * nests a node and its `children`, and NAPI converts a value at most 128 containers deep: a page read down to
+ * `MAX_TREE_DEPTH` would fail to cross as a value.
+ */
+export declare function snapshot(options: SnapshotOptions): Promise<Envelope<string>>
 
 export interface SnapshotOptions {
   pid: number

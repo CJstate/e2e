@@ -11,7 +11,7 @@ test.describe('web content in Chrome', () => {
     // A number input that holds a value: Chromium clears it when a number is written.
     await screen.getByRole('spinbutton', 'Age').fill('42');
     await screen.getByRole('checkbox', 'Accept terms').check();
-    // Thirty unnamed <div>s deep, past what maxDepth reaches when wrappers count.
+    // Thirty unnamed groups deep, past what maxDepth reaches when wrappers count.
     await screen.getByRole('button', 'Sign in').tap();
     await expect(screen.getByText('Signed in as ada with 7 chars, plan Pro, age 42, terms')).toBeVisible();
   });
@@ -27,6 +27,12 @@ test.describe('web content in Chrome', () => {
     await screen.getByRole('combobox', 'Color').selectOption('Red');
     await screen.getByRole('combobox', 'Color').selectOption('');
     await expect(screen.getByRole('combobox', 'Color')).toHaveValue('');
+  });
+
+  test('reads and taps a button nested two hundred levels deep', async ({ app, screen }) => {
+    await app.open();
+    await screen.getByRole('button', 'Deep button').tap();
+    await expect(screen.getByText('Deep pressed')).toBeVisible();
   });
 
   test('fills a fractional number and a range', async ({ app, screen }) => {

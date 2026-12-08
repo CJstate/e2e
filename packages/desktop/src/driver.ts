@@ -31,7 +31,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/engine';
 import type * as native from './native.ts';
-import type { Rect } from './nodes.ts';
+import type { RawSnapshot, Rect } from './nodes.ts';
 
 export type { ActOptions, LaunchOptions, PointerTarget, PressOptions } from './native.ts';
 
@@ -94,10 +94,18 @@ export interface Launched {
  * fails the typecheck where it is written in the call. TypeScript does not check an option that reaches a call through
  * a spread: give that object one of these types (`satisfies Partial<PressOptions>`), as `surface.ts` does.
  */
-export type DesktopDriver = Native & {
+export type DesktopDriver = Omit<Native, 'snapshot'> & {
+  /** One window's accessibility tree. The addon answers it as JSON text, which crosses at any depth; the loader parses it. */
+  snapshot(options: native.SnapshotOptions): Promise<Envelope<RawSnapshot>>;
   /** The version of the package the driver came from, or `checkout build` for one built into this package's directory. */
   readonly version: string;
 };
+
+/** A snapshot envelope with its JSON text parsed. */
+function parsed(envelope: Envelope<string>): Envelope<RawSnapshot> {
+  // oxlint-disable-next-line e2e/no-unchecked-json -- the driver's own serialized RawSnapshot, taken as the addon's typed answer was before
+  return envelope.ok ? { ok: true, data: JSON.parse(envelope.data) as RawSnapshot } : envelope;
+}
 
 /** The npm package that ships the driver built for each platform. */
 const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
@@ -130,7 +138,8 @@ export function loadNativeDriver(): DesktopDriver {
   ];
   for (const [specifier, version] of builds) {
     try {
-      return { ...(ownRequire(specifier) as Native), version: version() };
+      const addon = ownRequire(specifier) as Native;
+      return { ...addon, snapshot: async (options) => parsed(await addon.snapshot(options)), version: version() };
     } catch (cause) {
       failures.push(`${specifier}: ${(cause as Error).message.split('\n')[0] ?? ''}`);
     }

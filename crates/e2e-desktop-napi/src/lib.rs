@@ -204,8 +204,10 @@ fn window_id(id: &str) -> Outcome<u32> {
     id.parse::<u32>().map_err(|_| Failure::refused(codes::WINDOW_NOT_FOUND, format!("\"{id}\" is not a window id")))
 }
 
-/// One window's accessibility tree.
-#[napi(ts_return_type = "Promise<Envelope<RawSnapshot>>")]
+/// One window's accessibility tree, as the JSON text of a `RawSnapshot`, which the loader parses. Each level of the tree
+/// nests a node and its `children`, and NAPI converts a value at most 128 containers deep: a page read down to
+/// `MAX_TREE_DEPTH` would fail to cross as a value.
+#[napi(ts_return_type = "Promise<Envelope<string>>")]
 pub async fn snapshot(options: SnapshotOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
@@ -216,7 +218,7 @@ pub async fn snapshot(options: SnapshotOptions) -> Value {
             interactive: options.interactive,
             deadline,
         };
-        data(snapshot::snapshot(request)?)
+        serde_json::to_string(&snapshot::snapshot(request)?).map(Value::String).map_err(|error| Failure::refused(codes::INTERNAL, error.to_string()))
     })
     .await
 }
