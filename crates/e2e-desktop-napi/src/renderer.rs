@@ -163,22 +163,31 @@ fn ready() -> Prepared {
     Prepared { readiness: Readiness::Ready, building_until: None, page_host: None }
 }
 
-fn unreadable(previous: Option<State>) -> (Option<State>, Prepared) {
-    (previous, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: None })
+/// A read of an app whose pages could not be switched on, or that did not answer in time. `kind` is what the app is
+/// known to be, when that is told: a Chromium app's pages that do read are still pages, whose controls take a page's
+/// input (a number input's text, not a number).
+fn unreadable(previous: Option<State>, kind: Option<Kind>) -> (Option<State>, Prepared) {
+    (previous, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: kind.and_then(page_host) })
+}
+
+/// The class of the view a window of a Chromium app holds its page in. Every window of an Electron app is a web page's
+/// (its native dialogs are AppKit's, with no class list), and a browser window holds its tab's page in its contents
+/// container; a browser's other windows (a bubble, the task manager) hold none.
+fn page_host(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Electron => Some("RootView"),
+        Kind::Browser => Some("ContentsContainerView"),
+        Kind::Native(_) => None,
+    }
 }
 
 /// What a read can rely on in an app whose pages are readable from `from`.
 fn readable(kind: Kind, from: Instant, now: Instant) -> (Option<State>, Prepared) {
     let readiness = if now < from { Readiness::Settling { until: from } } else { Readiness::Ready };
-    // Every window of an Electron app is a web page's (its native dialogs are AppKit's, with no class list), and a
-    // browser window holds its tab's page in its contents container; a browser's other windows (a bubble, the task
-    // manager) hold none.
-    let page_host = match kind {
-        Kind::Electron => Some("RootView"),
-        Kind::Browser => Some("ContentsContainerView"),
-        Kind::Native(_) => None,
-    };
-    (Some(State { kind, readable_from: Some(from), chromium_bundle: None }), Prepared { readiness, building_until: Some(from + BUILDING), page_host })
+    (
+        Some(State { kind, readable_from: Some(from), chromium_bundle: None }),
+        Prepared { readiness, building_until: Some(from + BUILDING), page_host: page_host(kind) },
+    )
 }
 
 /// Which kind of app this is; `None` when that cannot be told yet: it did not answer in time. `chromium_bundle` is what
@@ -216,7 +225,7 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
         Some(kind @ (Kind::Electron | Kind::Browser)) => kind,
         _ => match classify(app, &mut chromium_bundle, now) {
             Some(kind) => kind,
-            None => return unreadable(previous),
+            None => return unreadable(previous, None),
         },
     };
     let from = previous.filter(|state| state.kind == kind).and_then(|state| state.readable_from);
@@ -228,17 +237,17 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
             None => match app.read(MANUAL) {
                 // On already: another assistive client asked for the complete tree.
                 Ok(Some(true)) => readable(kind, now, now),
-                Err(_) => unreadable(previous),
+                Err(_) => unreadable(previous, Some(kind)),
                 Ok(_) => match app.write(MANUAL) {
                     Ok(()) => readable(kind, clock() + SETTLE, now),
-                    Err(_) => unreadable(previous),
+                    Err(_) => unreadable(previous, Some(kind)),
                 },
             },
         },
         // A browser's switch is read every time: a window manager can turn it off while it moves a window.
         Kind::Browser => match app.read(ENHANCED) {
             Ok(Some(true)) => readable(kind, from.unwrap_or(now), now),
-            Err(_) => unreadable(previous),
+            Err(_) => unreadable(previous, Some(kind)),
             Ok(_) => {
                 // The write's answer is no evidence: a browser answers kAXErrorNotImplemented to a write it applied.
                 let _ = app.write(ENHANCED);
@@ -247,7 +256,7 @@ fn advance(previous: Option<State>, app: &impl App, clock: &dyn Fn() -> Instant)
                     Ok(Some(true)) => readable(kind, from, now),
                     // The write may have applied though the read back failed: a later read that finds the switch on still
                     // waits out `SETTLE` from this write.
-                    _ => unreadable(Some(State { kind, readable_from: Some(from), chromium_bundle: None })),
+                    _ => unreadable(Some(State { kind, readable_from: Some(from), chromium_bundle: None }), Some(kind)),
                 }
             }
         },
@@ -395,8 +404,15 @@ mod tests {
         let stalled = Fake::new(true, &[ENHANCED], &[Ok(Some(false)), Err(ax::AX_CANNOT_COMPLETE), Ok(Some(true))]);
         let (state, prepared) = advance(None, &stalled, &|| now);
         assert_eq!(prepared.readiness, Readiness::Unreadable);
+        // Its pages that do read are still a browser's.
+        assert_eq!(prepared.page_host, Some("ContentsContainerView"));
         let (_, prepared) = advance(state, &stalled, &|| now + Duration::from_millis(10));
         assert_eq!(prepared.readiness, Readiness::Settling { until: now + SETTLE });
+        // So are those of a browser whose switch read stalls once it was found on.
+        let found = Fake::new(true, &[ENHANCED], &[Ok(Some(true)), Err(ax::AX_CANNOT_COMPLETE)]);
+        let (state, _) = advance(None, &found, &|| now);
+        let (_, prepared) = advance(state, &found, &|| now + SETTLE);
+        assert_eq!(prepared, Prepared { readiness: Readiness::Unreadable, building_until: None, page_host: Some("ContentsContainerView") });
     }
 
     #[test]
@@ -418,6 +434,7 @@ mod tests {
         let stalled = Fake::new(true, &[MANUAL], &[Err(ax::AX_CANNOT_COMPLETE)]);
         let (state, prepared) = advance(None, &stalled, &|| now);
         assert_eq!(prepared.readiness, Readiness::Unreadable);
+        assert_eq!(prepared.page_host, Some("RootView"));
         assert_eq!(state, None);
         let mut refused = Fake::new(true, &[MANUAL], &[Ok(Some(false))]);
         refused.write = Err(ax::AX_FAILURE);
