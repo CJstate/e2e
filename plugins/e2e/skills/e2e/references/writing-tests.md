@@ -636,7 +636,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
   signed out. Electron saves no sessions.
 - `name` labels the context's steps and video in the report: 1 to 64
   letters, numbers, `_`, `-`, or `.`, unique in the test whatever the case,
-  never `default`, `video`, or `launch-<n>`.
+  never `default`, `launch-<n>`, `video`, or `video-part<n>`.
 - It closes with the test, or earlier with `reviewer.close()`.
 - Web, bidi, and Electron only (`UNSUPPORTED_CAPABILITY` on mobile, desktop,
   and a web target on `connect.reconnectEndpoint` or an attempt-scoped

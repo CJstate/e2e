@@ -155,8 +155,10 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 
 - `name` is what the report calls the context. It is 1 to 64 ASCII letters,
   digits, `_`, `.`, or `-`, and unique among the test's open contexts.
-  Names are compared without case: `Reviewer` and `reviewer` are one name,
-  and `default`, `video`, and `launch-<n>` are refused.
+  Names are compared without case: `Reviewer` and `reviewer` are one name.
+  The test's own files use these names, so they are refused: `default`,
+  `launch-<n>`, `video`, and `video-part<n>`, which names a later part of the
+  test's own video.
 - `session` is a session a setup test saved. The test must list it in its
   [`sessions`](/reference/test#sessions) or `session` option, so the setup
   test runs first. Without `session` the context starts signed out.

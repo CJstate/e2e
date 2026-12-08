@@ -53,13 +53,16 @@ const CONTEXT_NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]{1,64}$/;
 /**
  * The names a context may not take, each with why: a context's files are
  * named after it beside the test's own and its `launch()` sessions', on a
- * disk that may not tell case apart. A later part of a video needs none: it
+ * disk that may not tell case apart. The test's own video is
+ * `video/video.webm`, with later parts as `video/video-part<n>.webm` (the web
+ * and Electron engines name them so), and a context's is `video/<name>.webm`.
+ * A later part of a context's or a `launch()` session's video needs none: it
  * is `<key>~part<n>`, and `~` is in no name.
  */
 const TAKEN_NAMES: readonly (readonly [RegExp, string])[] = [
   [new RegExp(`^${DEFAULT_CONTEXT}$`, 'i'), "that is the test's own"],
   [/^launch-\d+$/i, 'a session opened with launch() is called that in the report'],
-  [/^video$/i, "the test's own video is called that"],
+  [/^video(?:-part\d+)?$/i, "the test's own video and its later parts are called that"],
 ];
 const OFF = { mode: 'off', source: 'default' } as const;
 

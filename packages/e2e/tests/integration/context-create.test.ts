@@ -95,6 +95,9 @@ test('refuses what create() cannot make', { sessions: ['reviewer'] }, async ({ a
     otherCase: await refusal(context.create({ name: 'OPEN' })),
     launchCase: await refusal(context.create({ name: 'Launch-2' })),
     video: await refusal(context.create({ name: 'Video' })),
+    videoPart: await refusal(context.create({ name: 'video-part2' })),
+    videoPartCase: await refusal(context.create({ name: 'Video-Part12' })),
+    notAPart: await refusal(context.create({ name: 'video-partial' })),
     part: await refusal(context.create({ name: 'guest-part2' })),
     extra: await refusal(context.create({ name: 'other', sesion: 'reviewer' })),
     unlisted: await refusal(context.create({ name: 'other', session: 'stranger' })),
@@ -297,7 +300,11 @@ describe('context.create() inside a test', { timeout: 120_000 }, () => {
     // Two names that differ only in case would share a video file and a screenshot name.
     expect(refused['otherCase']).toMatch(/^INVALID_ARGUMENT: .*already made a context named "OPEN".*case does not tell two names apart/);
     expect(refused['launchCase']).toMatch(/^INVALID_ARGUMENT: .*"Launch-2": a session opened with launch\(\) is called that/);
-    expect(refused['video']).toMatch(/^INVALID_ARGUMENT: .*"Video": the test's own video is called that/);
+    expect(refused['video']).toMatch(/^INVALID_ARGUMENT: .*"Video": the test's own video and its later parts are called that/);
+    // The test's own later video parts are `video/video-part<n>.webm`, which a context's video would overwrite.
+    expect(refused['videoPart']).toMatch(/^INVALID_ARGUMENT: .*"video-part2": the test's own video and its later parts are called that/);
+    expect(refused['videoPartCase']).toMatch(/^INVALID_ARGUMENT: .*"Video-Part12": the test's own video/);
+    expect(refused['notAPart']).toBe('made');
     // A later part of a video is `<key>~part<n>`, which no name can be.
     expect(refused['part']).toBe('made');
     expect(refused['fromMade']).toMatch(/^INVALID_ARGUMENT: .*already made a context named "open"/);
