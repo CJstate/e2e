@@ -55,10 +55,12 @@ describe('matchMenuPath', () => {
       ],
     });
     expect(await matchMenuPath(levels(BAR), [/^Fi/, 'Open Recent', /\.txt$/])).toMatchObject({ kind: 'item', labels: ['File', 'Open Recent', 'notes.txt'] });
-    // A global RegExp matches the same every time: its `lastIndex` is not carried over.
+    // A global RegExp matches the same every time: its `lastIndex` is not carried over. With `File` the
+    // only label, no failed test resets it to 0 between the two matches.
     const global = /File/g;
-    expect(await matchMenuPath(levels(BAR), [global, 'Autosave'])).toMatchObject({ kind: 'item' });
-    expect(await matchMenuPath(levels(BAR), [global, 'Autosave'])).toMatchObject({ kind: 'item' });
+    const onlyFile = BAR.filter((item) => item.title === 'File');
+    expect(await matchMenuPath(levels(onlyFile), [global, 'Autosave'])).toMatchObject({ kind: 'item' });
+    expect(await matchMenuPath(levels(onlyFile), [global, 'Autosave'])).toMatchObject({ kind: 'item' });
     // A sticky one still matches only at the start of the label.
     expect(await matchMenuPath(levels(BAR), ['File', /ave/y])).toEqual({ kind: 'none', reason: 'the menu has no item "File" > "/ave/y"' });
     expect(await matchMenuPath(levels(BAR), ['File', /Auto/y])).toMatchObject({ kind: 'item', labels: ['File', 'Autosave'] });
