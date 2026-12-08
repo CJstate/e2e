@@ -440,7 +440,7 @@ export class ElectronSurface {
    * sees it. macOS only; the window must be shown and be the app's key window.
    */
   async pressNativeKey(key: string, operation: OperationContext): Promise<void> {
-    const window = this.requireWindow();
+    const window = this.requireWindow(operation);
     // Refused before it waits its turn; the modifiers held when the turn comes are added then.
     nativeCombo(key);
     const driver = nativeDriver('a native key press');
@@ -476,7 +476,7 @@ export class ElectronSurface {
     const driver = nativeDriver('electron.menu');
     const pid = this.app.pid();
     await withBudget(operation, 'electron.menu.click', (budget) => pressMenuPath(driver, budget, pid, menuPath));
-    await this.traceScreen();
+    await this.traceScreen(operation.screen);
   }
 
   // --- the fixture's keyboard and mouse ---
