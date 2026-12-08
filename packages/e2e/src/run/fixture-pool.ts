@@ -325,10 +325,14 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
   /**
    * The built-in `context` for a function that receives `inputs`: holding
    * the overrides of `app`, `screen`, and `agent` among them, as the plan
-   * resolved them for that function.
+   * resolved them for that function. One whose setup never handed a value
+   * over (an `afterEach` after a failed setup) leaves the built-in in place.
    */
   const ownContext = (inputs: FixtureInputs, builtIn: BuiltInReader): unknown => {
-    const held = HELD_FIXTURES.map((name) => inputs.get(name));
+    const held = HELD_FIXTURES.map((name) => {
+      const definition = inputs.get(name);
+      return definition !== undefined && provided.has(definition) ? definition : undefined;
+    });
     const context = builtIn('context');
     if (held.every((definition) => definition === undefined) || typeof context !== 'object' || context === null) return context;
     const known = contexts.find((each) => each.held.every((definition, index) => definition === held[index]));
@@ -399,7 +403,14 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
       }
     },
     call: (user) => user.fn(receive(inputsOf(user), builtIns)),
-    ready: (user) => [...inputsOf(user).values()].every((definition) => definition === undefined || provided.has(definition)),
+    ready: (user) => {
+      // Only what the function names: the overrides it gets only through `context` never make it skip.
+      const inputs = inputsOf(user);
+      return user.names.every((name) => {
+        const definition = inputs.get(name);
+        return definition === undefined || provided.has(definition);
+      });
+    },
     teardowns(): readonly FixtureTeardown[] {
       abandon();
       signal?.removeEventListener('abort', abandon);

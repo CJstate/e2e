@@ -260,6 +260,20 @@ describe('planning', () => {
     expect((await plain.body())['context']).toBe(builtIns.context);
   });
 
+  it('still runs an afterEach that names only context when an override it holds never set up', async () => {
+    const boom = fixture('boom', async () => {
+      throw new Error('boom');
+    });
+    const chain = [boom, logged([], 'app', 'the app override', { uses: ['app'] })];
+    const builtIns = { context: { name: 'default', app: 'built-in app' }, platform: 'toy' };
+    const after = hookNaming('afterEach', chain, ['context']);
+    const bound = attempt(chain, ['boom', 'context'], { builtIns, hooks: [after] });
+    await expect(bound.setUp()).rejects.toThrow('boom');
+    // The hook names no fixture that failed, so it runs, as it did before context held overrides; the override never ran, so its context holds the built-in app.
+    expect(bound.ready(after)).toBe(true);
+    expect((await call(bound, after))['context']).toBe(builtIns.context);
+  });
+
   it('names the cycle that runs through context', () => {
     const chain = [logged([], 'a', 'A', { uses: ['context'] }), logged([], 'app', 'APP', { uses: ['app', 'a'] })];
     expect(() => planAttempt(toyTarget(), testNaming(chain, ['a']), [])).toThrow(
