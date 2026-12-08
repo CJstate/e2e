@@ -414,9 +414,9 @@ A test's `screen` and `app` stay on the
 [first screen](/reference/context#which-screen-a-call-goes-to), so an action
 on another tab or window gets no line either, and neither does any action after
 the first screen has closed. On an engine that lists its screens (web,
-`@e2e-dev/bidi`, Electron), the session asks which screen is the first one
-before each action, so a popup left open after its opener closed gets no line,
-even when it is the only tab.
+`@e2e-dev/bidi`, Electron, and desktop), the session asks which screen is the
+first one before each action that would get a line, so a popup left open after
+its opener closed gets no line, even when it is the only tab.
 
 #### `screenshot`
 
