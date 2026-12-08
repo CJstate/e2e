@@ -1293,6 +1293,16 @@ mod tests {
     }
 
     #[test]
+    fn takes_only_what_a_web_number_input_takes() {
+        for text in ["", "0", "-1.5", ".5", "-.5", "2e3", "2E-3", "1e+2", "123"] {
+            assert!(super::html_number(text), "{text}");
+        }
+        for text in ["abc", " 3", "3 ", "+3", "1.", ".", "-", "e5", "1e", "1e+", "0x10", "1,5", "NaN", "Infinity", "1e999"] {
+            assert!(!super::html_number(text), "{text}");
+        }
+    }
+
+    #[test]
     fn stops_when_a_press_changes_nothing_or_the_state_cannot_be_read() {
         let presses = Cell::new(0);
         let stuck = press_to_state(

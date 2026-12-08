@@ -230,6 +230,26 @@ pub(super) fn outside(target: f64, min: Option<f64>, max: Option<f64>) -> bool {
     min.is_some_and(|min| target < min) || max.is_some_and(|max| target > max)
 }
 
+/// Whether a text is one a web page's number input takes: empty (a cleared input), or a valid floating-point number in
+/// HTML's syntax (`-1.5`, `.5`, `2e3`; no `+`, no spaces). Chromium clears the input for any other text.
+pub(super) fn html_number(text: &str) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
+        Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
+        None => (unsigned, None),
+    };
+    let mantissa_ok = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole.is_empty() || digits(whole)) && digits(fraction),
+        None => digits(mantissa),
+    };
+    let exponent_ok = exponent.is_none_or(|exponent| digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)));
+    mantissa_ok && exponent_ok && finite(text).is_ok()
+}
+
 /// The number a text names, when it names a finite one: `NaN` or `inf` is no value a control can take.
 pub(super) fn finite(text: &str) -> Result<f64, ()> {
     text.trim().parse::<f64>().ok().filter(|number| number.is_finite()).ok_or(())
@@ -240,6 +260,12 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
     // A disabled field takes no value: wait for it to be enabled, as a fill's actionability wait does.
     enabled(element, deadline, "set value")?;
     let (ax_role, role) = role_of(element, "set value")?;
+    // A web page's number input reads its value as a number, and reads back as one, but Chromium clears it when a
+    // number is written: it takes the text. Text that is no number clears it too, so that is refused before focus moves.
+    let web_number = entry.web_content && role == "incrementor";
+    if web_number && !html_number(text) {
+        return Err(Failure::refused(codes::ACTION_FAILED, "a number input takes only a number or an empty value"));
+    }
     let secure = ax_role == "AXSecureTextField" || element.text("AXSubrole").as_deref() == Some("AXSecureTextField");
     // Chromium lists a range input's value as settable and ignores a write to it: it steps like a stepper.
     if (entry.web_content && role == "slider") || !settable(element, "AXValue", "set value")? {
@@ -301,9 +327,6 @@ pub(super) fn set_value(entry: &Entry, text: &str, deadline: Instant) -> Outcome
     };
     // The reads above can take long on a slow app; the caller may have given up since.
     go("set value").map_err(|failure| if moved_focus { failure.delivered() } else { failure })?;
-    // A web page's number input reads its value as a number, and reads back as one, but Chromium clears it when a
-    // number is written: it takes the text.
-    let web_number = entry.web_content && role == "incrementor";
     let written = match (numeric && !web_number, finite(text)) {
         (true, Ok(number)) => element.set_number("AXValue", number),
         _ => element.set_text("AXValue", text),

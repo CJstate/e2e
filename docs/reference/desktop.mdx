@@ -606,6 +606,9 @@ which holds more than the accessibility tree.
   input's or a range's value as a 32-bit float, and the engine reads it in
   the shortest form that float takes: `0.7`, not `0.699999988079071`. A
   value with more digits than a 32-bit float holds reads rounded.
+- A number input takes only a number in HTML's syntax, such as `-1.5` or
+  `2e3`, or an empty value. `fill()` with other text fails with
+  `NOT_ACTIONABLE` and sends nothing.
 - Password fields are painted black in screenshots, also in a closed shadow
   root or a frame. A frame whose page Chromium hasn't added to the tree yet,
   as while the frame's renderer is busy, is painted black whole, and its

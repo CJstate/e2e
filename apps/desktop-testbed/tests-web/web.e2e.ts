@@ -52,6 +52,13 @@ test.describe('web content in Chrome', () => {
     // Chromium keeps the number as a 32-bit float: 1.23 reads back as 1.2300000190734863.
     await screen.getByRole('spinbutton', 'Price').fill('1.23');
     await expect(screen.getByRole('spinbutton', 'Price')).toHaveValue('1.23');
+    // Text that is no number is refused before it is sent: Chromium would clear the input.
+    const error = await screen
+      .getByRole('spinbutton', 'Price')
+      .fill('abc')
+      .catch((caught: Error) => caught);
+    expect((error as Error).message).toContain('takes only a number');
+    await expect(screen.getByRole('spinbutton', 'Price')).toHaveValue('1.23');
     await screen.getByRole('slider', 'Volume').fill('11');
     await expect(screen.getByRole('slider', 'Volume')).toHaveValue('11');
     // A step of 0.1 reaches 0.3 as the 32-bit float 0.30000001192092896.
