@@ -72,7 +72,7 @@ export function createScreens(surface: PlaywrightSurface): EngineScreens {
     }),
     open: (operation) => surface.guard(operation, 'screen', async (current) => {
       const session = surface.requireSession();
-      return describe(session, await session.openTab(), current);
+      return await session.openTab((tab) => describe(session, tab, current));
     }),
   };
 }

@@ -188,7 +188,7 @@ describe('AttemptSession', () => {
   });
 
   it('never makes the tab screens.open opens the first or the shown one when the last tab closes while it opens', async () => {
-    for (const order of ['closed while it opened', 'closed while it was set up', 'closed after it opened'] as const) {
+    for (const order of ['closed while it opened', 'closed while it was set up', 'closed while it was answered', 'closed after it opened'] as const) {
       const current = remote('current');
       const first = closable('first');
       const blank = closable('blank');
@@ -205,7 +205,13 @@ describe('AttemptSession', () => {
       const owner = session();
       await owner.start(new AbortController().signal);
       await owner.ensurePage();
-      const opened = await owner.openTab();
+      // The answer reads the tab as `screens.open` describes it, after a wait in which the close is read, as a title read gives.
+      const { opened, active } = await owner.openTab(async (tab) => {
+        if (order === 'closed while it was answered') first.close();
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+        return { opened: tab, active: owner.shownTab() === tab };
+      });
+      expect(active, order).toBe(false);
       if (order === 'closed after it opened') first.close();
       await owner.tabsSettled();
       expect(owner.openTabs(), order).toEqual([opened]);

@@ -464,13 +464,13 @@ export class AttemptSession {
   }
 
   /**
-   * Opens a blank tab in the background (`EngineScreens.open`): it is
-   * neither shown nor the first. With no tab open the attempt's own page
-   * opens before it. A tab that closes while the new one opens or is set
-   * up leaves no first and no shown tab behind: the new tab takes neither
-   * place.
+   * Opens a blank tab in the background (`EngineScreens.open`) and
+   * resolves with what `answer` makes of it: the tab is neither shown nor
+   * the first. With no tab open the attempt's own page opens before it. A
+   * tab that closes before `answer` settles leaves no first and no shown
+   * tab behind: the new tab takes neither place.
    */
-  async openTab(): Promise<AttemptTab> {
+  async openTab<T>(answer: (tab: AttemptTab) => Promise<T>): Promise<T> {
     const page = this.current().page;
     if (page === null || page.isClosed()) await this.ensurePage();
     const tab = this.adopt(await this.createPage(this.current().context), undefined, undefined, 'blank');
@@ -481,8 +481,11 @@ export class AttemptSession {
       await this.tabsSettled();
       throw cause;
     }
-    this.tabs.finishedOpening(tab);
-    return tab;
+    try {
+      return await answer(tab);
+    } finally {
+      this.tabs.finishedOpening(tab);
+    }
   }
 
   /** Closes a tab; when it was the one shown, waits until the tab shown next is. */
