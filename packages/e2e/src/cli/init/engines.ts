@@ -123,9 +123,9 @@ test('Settings opens', ${options}async ({ app, screen }) => {
       example: (options: string) => `import { test } from '@e2e-dev/electron';
 import { expect } from 'e2e';
 
-test('app opens', ${options}async ({ app, electron }) => {
+test('app opens', ${options}async ({ app, context }) => {
   await app.open();
-  expect(electron.windows().length).toBeGreaterThan(0);
+  expect((await context.screens()).length).toBeGreaterThan(0);
 });
 `,
       aiExample: (options: string) => `
