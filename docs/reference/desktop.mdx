@@ -691,8 +691,9 @@ which holds more than the accessibility tree.
   `NOT_ACTIONABLE` and sends nothing.
 - `fill()` on a range input steps it by the increment Chromium gives
   assistive apps, which can be coarser than the input's `step`. A value
-  between two increments fails, and the range is stepped back to where it
-  started.
+  between two increments fails, and the engine steps the range back to where
+  it started. If time runs out or a step back fails, the range can stay
+  moved, and the error says so.
 - Password fields are painted black in screenshots, also in a closed shadow
   root or a frame. A frame whose page Chromium hasn't added to the tree yet,
   as while the frame's renderer is busy, is painted black whole, and its
