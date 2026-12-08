@@ -320,6 +320,12 @@ fn expanded(role: &str, expanded: Option<bool>, disclosing: Option<bool>, toggle
     expanded.or(disclosing) == Some(true) || (role == "disclosure" && toggle == Some(1))
 }
 
+/// Whether a node can be expanded or collapsed: an expandable role with an `AXPress` action or settable
+/// `AXExpanded` or `AXDisclosing` (outline rows expose `AXDisclosing` only).
+fn can_expand(role: &str, has_press: bool, mut settable: impl FnMut(&str) -> bool) -> bool {
+    roles::expandable(role) && (has_press || settable("AXExpanded") || settable("AXDisclosing"))
+}
+
 /// Whether a node shows as selected. A menu reports its highlighted item as selected: that is where the pointer is, not
 /// a choice.
 fn selected(role: &str, selected: Option<bool>, toggle: Option<u8>) -> bool {
@@ -554,7 +560,7 @@ impl Walk {
         if roles::takes_text(role) && ((secure && value_settable) || self.settable(element, "AXSelectedText")) {
             push(&mut out, "TypeText");
         }
-        if (roles::expandable(role) && self.settable(element, "AXExpanded")) || (has("AXPress") && roles::expandable(role)) {
+        if can_expand(role, has("AXPress"), |name| self.settable(element, name)) {
             push(&mut out, "Expand");
             push(&mut out, "Collapse");
         }

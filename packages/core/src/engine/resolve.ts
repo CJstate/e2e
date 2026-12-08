@@ -36,6 +36,14 @@ export interface ResolveExpressionOptions {
    * `hasText` reads the name, the text, and the value either way.
    */
   readonly textQuery?: 'nameOrText' | 'text';
+  /**
+   * Whether a node is out of the accessibility tree though it may render, as
+   * one under `aria-hidden` is on the web. A role query leaves such a node
+   * out, as it leaves out a hidden one; every other kind still answers with
+   * it, and `visible` keeps it. Without it a role query reads
+   * `states.hidden` alone.
+   */
+  readonly offTree?: (node: SemanticNode) => boolean;
 }
 
 /**
@@ -172,7 +180,9 @@ function resolve(
       const textQuery = options.textQuery ?? 'nameOrText';
       const scope = expression.scope === undefined ? undefined : resolve(expression.scope, within, tree, options);
       const pool = scope === undefined ? [within] : descendantRanges(scope, within, tree);
-      const matchesQuery = compileQueryMatcher(expression.query, textQuery);
+      const matchesKind = compileQueryMatcher(expression.query, textQuery);
+      const { offTree } = options;
+      const matchesQuery = expression.query.kind === 'role' && offTree !== undefined ? (node: SemanticNode): boolean => matchesKind(node) && !offTree(node) : matchesKind;
       const inside: SemanticNode[] = [];
       for (const { start, end } of pool) {
         for (let index = start; index < end; index += 1) {
@@ -323,6 +333,17 @@ const STATE_KEYS = ['checked', 'disabled', 'selected', 'expanded', 'pressed'] as
 >)[];
 
 /**
+ * A node's value for a state a role query requires. A missing `expanded`
+ * stays missing: a node that cannot expand is neither expanded nor
+ * collapsed, as a browser's role query reads it, so `expanded: false`
+ * matches a collapsed node and not every plain button. The other states
+ * count a missing value as `false`.
+ */
+function roleState(node: SemanticNode, key: (typeof STATE_KEYS)[number]): boolean | undefined {
+  return key === 'expanded' ? node.states?.expanded : (node.states?.[key] ?? false);
+}
+
+/**
  * Compiles one semantic query to a test of one node, its text patterns
  * compiled once per pass over the candidates rather than once per node. Role queries skip hidden nodes, as a
  * browser's role query does; the other kinds answer with every node and
@@ -352,7 +373,7 @@ function compileKindMatcher(query: SemanticQuery, textQuery: NonNullable<Resolve
         if (node.states?.hidden === true) return false;
         for (const key of STATE_KEYS) {
           const expected = wanted[key];
-          if (expected !== undefined && (node.states?.[key] ?? false) !== expected) return false;
+          if (expected !== undefined && roleState(node, key) !== expected) return false;
         }
         // A tree without heading levels answers a level query with nothing rather than everything.
         return query.level === undefined || node.level === query.level;

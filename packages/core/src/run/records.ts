@@ -85,6 +85,11 @@ export interface SessionScreenshot {
   readonly stepId?: string | undefined;
 }
 
+/** A recording `app.startRecording` made in a session, as its owner hands it on while the file is on disk. */
+export interface SessionRecording extends SessionScreenshot {
+  readonly startedAt?: string | undefined;
+}
+
 export interface ArtifactRecord {
   id: string;
   kind: 'screenshot' | 'video' | 'download' | 'log';

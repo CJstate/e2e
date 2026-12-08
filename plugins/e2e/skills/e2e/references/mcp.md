@@ -54,6 +54,11 @@ Sessions run on the project's config. In a directory without one, plain
 instead: `open_session {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}`,
 or `{engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "<app>"}}`.
 That session has no credentials, secrets, or project tools.
+To work in a macOS app the user already has open (their documents and
+signed-in accounts), attach to it:
+`{engine: {package: "@e2e-dev/desktop", options: {attach: true}}, app: {bundleId: "com.apple.Notes"}}`.
+Closing the session leaves that copy open; with no copy running, the session
+launches one and quits it at the end. `e2e run` refuses `attach`.
 `ENGINE_NOT_INSTALLED` names the install command: run it, or ask the user to
 when the sandbox cannot, then open again. `e2e run` and
 `open_session {test}` still need a config, so set the project up before

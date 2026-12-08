@@ -29,6 +29,7 @@ const defaultOptions: ResolvedTestOptions = {
   retries: 0,
   platforms: undefined, targets: undefined,
   session: undefined,
+  sessions: [],
   agents: ['default'],
   agentContext: undefined,
   skipReason: undefined,

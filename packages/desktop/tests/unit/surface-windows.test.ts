@@ -11,6 +11,15 @@ afterEach(cleanUp);
 describe('DesktopSurface on Windows', () => {
   const windowsEnv = { SystemRoot: 'C:\\Windows', windir: 'C:\\Windows', Path: 'C:\\Windows\\system32', TEMP: 'C:\\Temp', USERPROFILE: 'C:\\Users\\ada', HOME: 'C:\\Users\\ada', LC_ALL: 'C', E2E_PROBE_SECRET: 'hunter2' };
 
+  it('refuses desktop({ attach }) even in an e2e mcp session, before it touches anything', async () => {
+    const fake = fakeDriver();
+    await expect(initialized(fake, { platform: 'windows', env: windowsEnv, options: { attach: true }, liveSession: true })).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringMatching(/attaches on macOS only; on Windows the session launches its own copy/),
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
   it("launches with the target's arguments alone, and only the system's variables of the run's environment, in any case", async () => {
     const { fake } = await launched({}, { platform: 'windows', env: windowsEnv, launchArgumentValues: { e2e: true }, observe: false });
     const launch = last<{ arguments: string[]; environment: Record<string, string> }>(fake, 'launch')!;

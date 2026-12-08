@@ -1,4 +1,4 @@
-import { decode, encode } from '@swc/anyformat-image';
+import { decode, encode } from '@swc/anyfiles-image';
 /** An 8-bit RGBA image, rows top to bottom. */
 export interface Rgba {
   readonly width: number;

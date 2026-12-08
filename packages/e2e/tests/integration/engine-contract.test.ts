@@ -62,6 +62,8 @@ describe('runner <-> engine contract', () => {
       expect((info.app as { baseUrl?: unknown }).baseUrl).toBeUndefined();
       expect((info as { testIdAttribute?: unknown }).testIdAttribute).toBeUndefined();
       expect(info.headed).toBe(false);
+      // A test run is never a live session: an engine keeps what only e2e mcp may do from it.
+      expect(info.liveSession).toBeUndefined();
       expect(info.runId).toBe(outcome.report.run.id);
       expect(info.targetName).toBe('fake');
 

@@ -343,7 +343,7 @@ describe('queryAll', () => {
       document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).innerHTML = '<p class="hit">hidden</p>';
     });
     const texts = await window.inPage((source: string) => (new Function(`return (${source})`)() as typeof queryAll)('.hit').map((found) => found.textContent), queryAll.toString());
-    expect(texts).toEqual(['1', '2', '3']);
+    expect(texts.toSorted()).toEqual(['1', '2', '3']);
     // A selector that crosses a root matches nothing: each root is matched on its own.
     const crossing = await window.inPage((source: string) => (new Function(`return (${source})`)() as typeof queryAll)('#host .hit').length, queryAll.toString());
     expect(crossing).toBe(0);

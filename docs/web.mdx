@@ -303,6 +303,39 @@ the app use the clipboard, grant it on the target:
 - `permissions: 'all'` grants every permission that the target browser
   supports.
 
+## Work with a popup or new tab
+
+Available from `e2e` 0.27.0 with `@e2e-dev/web` 0.18.0: earlier releases
+move `screen` to the new tab.
+
+`screen` is the first tab for the whole test. A tab the app opens is a
+screen of its own: `context.waitForScreen()` runs the step that opens it
+and returns it.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+The popup has every `screen` query and action, and `title()`, `url()`,
+`goto()`, `evaluate()`, and `close()`. It runs in the background: nothing
+switches tabs. `context.screens()` lists the open tabs, and
+`context.newScreen()` opens a blank one.
+
+The agent and `browser` act on the active tab, which is still the first one.
+Call `checkout.activate()` before an `agent.act` that should work in the
+popup. See the [`context` reference](/reference/context).
+
 ## Next
 
 <CardGroup cols={2}>

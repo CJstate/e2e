@@ -519,7 +519,7 @@ export class HeldTestTools {
   private locator(budget: Pick<AttemptBudget, 'signal' | 'deadline'>): LocatorEngine {
     const { config, redact } = this.options.runtime;
 
-    return new LocatorEngine({
+    return LocatorEngine.create({
       session: this.options.runtime.engine.session,
       budget,
       redact,

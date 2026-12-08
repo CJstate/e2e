@@ -33,6 +33,12 @@ describe('desktop()', () => {
     expect(() => resolveOptions(null as unknown as undefined)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
+  it('attaches to a running copy only when desktop({ attach }) says so', () => {
+    expect(resolveOptions({})).toMatchObject({ attach: false });
+    expect(resolveOptions({ attach: true })).toMatchObject({ attach: true });
+    expect(() => resolveOptions({ attach: 'yes' as unknown as boolean })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
+  });
+
   it('refuses an app it cannot launch', () => {
     const engine = desktop();
     const check = (app: Record<string, unknown>) => () => engine.validateApp?.(app, { targetName: 'mac' });

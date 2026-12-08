@@ -28,6 +28,7 @@
     "packages/web/tests/types/init-scripts.ts",
     "packages/web/tests/types/keyboard.ts",
     "packages/web/tests/types/media.ts",
+    "packages/web/tests/types/screens.ts",
     "packages/web/tests/types/network.ts",
     "packages/web/tests/types/browser-info.ts",
     "packages/web/tests/types/clock.ts",
@@ -49,7 +50,6 @@
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
-    "scripts/bot/post.ts",
     "scripts/microbench/child.mjs"
   ],
   "ignorePatterns": [

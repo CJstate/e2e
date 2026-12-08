@@ -88,6 +88,17 @@ export interface Launched {
   readonly running_before: readonly number[];
 }
 
+/** A copy of an app that runs now, as `runningCopies` answers: one a session may attach to. */
+export interface RunningCopy {
+  readonly pid: number;
+  readonly app: string;
+  readonly bundle_id: string;
+  /** When the process started, in microseconds since the epoch. */
+  readonly started?: number;
+  /** The app is the active one, in front of every other. */
+  readonly active: boolean;
+}
+
 /**
  * What the driver can do: one function per native call, as the Rust code declares them. `native.ts` is written from
  * the crate by `pnpm build:native`, and CI fails when it is behind, so a call or an option the crate no longer takes

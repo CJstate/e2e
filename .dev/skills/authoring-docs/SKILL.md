@@ -141,7 +141,10 @@ group in `docs/docs.json`. Don't add a separate "Deep dive" group.
 (Examples), never into a group nested inside another group. Each level
 hides pages behind one more click and makes the sidebar harder to scan.
 When a group grows long, merge pages or move some into a group they fit
-better; don't add a sub-group.
+better; don't add a sub-group. A page that other pages link to but the
+sidebar should not list goes into a top-level group with `"hidden": true` in
+the Documentation tab (the integrations overview is one): the site serves it
+with no sidebar entry and no previous or next page.
 
 ## Unreleased APIs
 

@@ -109,3 +109,29 @@ export function translate(cause: unknown, label: string, committed: boolean): Er
   }
   return new EngineError(committed ? 'ACTION_MAY_HAVE_COMMITTED' : 'ENGINE_FAILURE', `${label} failed: ${message.split('\n')[0]}`, { retryable: false, cause });
 }
+
+/** Navigation failures that mean nothing listens where the app should be, in the words the runner's hint reads. */
+const UNREACHABLE: readonly [RegExp, string][] = [
+  [/NS_ERROR_CONNECTION_REFUSED/, 'ERR_CONNECTION_REFUSED'],
+  [/NS_ERROR_UNKNOWN_HOST/, 'ERR_NAME_NOT_RESOLVED'],
+  [/NS_ERROR_NET_TIMEOUT/, 'ERR_CONNECTION_TIMED_OUT'],
+];
+
+/** A navigation failure with the browser's words for nothing listening said the way the runner's hint reads them. */
+export function unreachable(cause: unknown): unknown {
+  if (!(cause instanceof Error)) return cause;
+  for (const [pattern, word] of UNREACHABLE) {
+    if (pattern.test(cause.message)) return new EngineError('ENGINE_FAILURE', `navigation failed: ${word} (${cause.message.split('\n')[0]})`, { retryable: false, cause });
+  }
+  return cause;
+}
+
+/** A tab the step named by its 0-based index is not open; the message counts from 1, as the web engine's does, so the model reads one numbering. */
+export function noTab(index: number, open: number): TestError {
+  return new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(open)} tab${open === 1 ? ' is' : 's are'} open`);
+}
+
+/** The failure of work that outlived its operation: a newer attempt, or a newer clear of its state, holds the browser now. */
+export function superseded(): EngineError {
+  return invalidState("the attempt ended, or its browser context was replaced, while a fresh one opened");
+}

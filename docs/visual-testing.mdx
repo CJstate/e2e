@@ -32,7 +32,7 @@ test('checkout looks right', async ({ app, screen }) => {
 one match into view and compares that box. `clip` compares one rectangle of
 the screen, and on the web and Electron `{ fullPage: true }` compares the
 whole scrollable page. Both are available from `e2e` 0.27.0, and `fullPage`
-also needs `@e2e-dev/web` 0.17.3 or `@e2e-dev/electron` 0.1.2:
+also needs `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0:
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });

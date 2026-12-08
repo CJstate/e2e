@@ -21,6 +21,13 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SW_SHOWNORMAL};
 use windows::core::{PCWSTR, PWSTR};
 
+/// The copies of an app that run now, for a session that attaches to one. Not on Windows yet: the engine refuses
+/// `attach` there, and a call that reaches the driver anyway is refused rather than answered with a copy it cannot vouch
+/// for.
+pub fn running(_path: Option<&str>, _target: Option<&str>) -> Outcome<Vec<serde_json::Value>> {
+    Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "attaching to a running copy of an app is not supported on Windows"))
+}
+
 /// What `launch` was asked to start.
 pub struct LaunchRequest {
     /// An `.exe` path, launched as it is.

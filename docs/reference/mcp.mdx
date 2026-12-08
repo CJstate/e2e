@@ -403,8 +403,8 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 No line: `type` or `press` with no target, `press` with `times` over 1,
 `scroll`, `scroll_to` a text, `dismiss_keyboard`, `resize_viewport` (set the
 size with the engine's built-in fixture, `browser.setViewport` on web), `switch_tab`
-and `close_tab` (`browser.tabs()[tab - 1].activate()` and `.close()` on
-web), a `type` or `type_at` the
+and `close_tab` (`activate()` and `close()` on a screen from
+`context.screens()`), a `type` or `type_at` the
 node took through the keyboard, `hover_at` and `drag_at` at bare points
 (no `screen` call repeats them), `type_at` and `press_at` on a point
 where nothing is listed, and a [point tool](#point-tools) called before the

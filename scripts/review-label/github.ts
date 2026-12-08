@@ -38,7 +38,7 @@ async function request(path: string, init: { method?: string; body?: unknown } =
 }
 
 /** A REST call under `/repos/{owner}/{name}`. */
-export function rest(path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
+function rest(path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
   return request(`/repos/${env().repo}${path}`, init);
 }
 

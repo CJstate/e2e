@@ -62,12 +62,50 @@ fn reads_a_disclosure_triangle_by_its_value_and_no_menu_item_as_selected() {
     assert!(expanded("treeitem", None, Some(true), None));
     assert!(!expanded("treeitem", None, Some(false), None));
     assert!(!expanded("treeitem", Some(false), Some(true), None));
+    assert!(super::can_expand("treeitem", false, |name| name == "AXDisclosing"));
+    assert!(!super::can_expand("treeitem", false, |_| false));
     assert!(!selected("menuitem", Some(true), None));
     assert!(selected("row", Some(true), None));
     // An AppKit tab is the active one by its value, and no other role is selected by it.
     assert!(selected("tab", None, Some(1)));
     assert!(!selected("tab", None, Some(0)));
     assert!(!selected("radiobutton", None, Some(1)));
+}
+
+#[test]
+fn can_expand_short_circuits_before_probing_ax_attributes() {
+    let mut probed = Vec::new();
+    assert!(!super::can_expand("button", true, |name| {
+        probed.push(name.to_owned());
+        true
+    }));
+    assert!(probed.is_empty());
+
+    assert!(super::can_expand("disclosure", true, |name| {
+        probed.push(name.to_owned());
+        false
+    }));
+    assert!(probed.is_empty());
+
+    assert!(super::can_expand("combobox", false, |name| {
+        probed.push(name.to_owned());
+        name == "AXExpanded"
+    }));
+    assert_eq!(probed, vec!["AXExpanded"]);
+
+    probed.clear();
+    assert!(super::can_expand("treeitem", false, |name| {
+        probed.push(name.to_owned());
+        name == "AXDisclosing"
+    }));
+    assert_eq!(probed, vec!["AXExpanded", "AXDisclosing"]);
+
+    probed.clear();
+    assert!(!super::can_expand("treeitem", false, |name| {
+        probed.push(name.to_owned());
+        false
+    }));
+    assert_eq!(probed, vec!["AXExpanded", "AXDisclosing"]);
 }
 
 #[test]

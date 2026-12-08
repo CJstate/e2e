@@ -121,6 +121,14 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('tells the engine it serves a live session, which no test run is', async () => {
+    const fake = createFakeEngine();
+    const session = host(() => fake);
+    await session.open({});
+    expect(fake.inits[0]?.liveSession).toBe(true);
+    await session.close('done');
+  });
+
   it('boots the engine headed when asked and headless otherwise', async () => {
     const fake = createFakeEngine();
     const headed = host(() => fake, { headed: true });
@@ -133,6 +141,15 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(fake.inits[1]?.headed).toBe(false);
     await headless.close('done');
     expect(fake.stats()).toMatchObject({ attemptsStarted: 2, attemptsEnded: 2, disposes: 2 });
+  });
+
+  it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
+    const fake = createFakeEngine({ device: true, restartLog: 'attached to the copy of Greeter the user already runs (process 42)' });
+    const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });
+    const text = await device.open({});
+    expect(text).toContain('App: com.example.greeter; attached to the copy of Greeter the user already runs (process 42).\n');
+    expect(text).not.toContain('launched fresh');
+    await device.close('done');
   });
 
   it("launches a device target's pinned app before the first observation", async () => {

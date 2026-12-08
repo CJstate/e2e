@@ -75,7 +75,9 @@ tokens.
 An app that [`@e2e-dev/desktop`](/desktop) launches gets only a few
 variables of the run's environment, such as `HOME` and `PATH` on macOS or
 `SystemRoot` and `PATH` on Windows, so your secrets and model keys never
-reach it.
+reach it. With [`attach`](/reference/desktop#attach), an `e2e mcp` session
+drives the copy you already run, so the model reads your documents and
+accounts there.
 
 ## What leaves your computer
 

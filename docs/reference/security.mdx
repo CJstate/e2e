@@ -273,17 +273,23 @@ agent's `system`, and an `e2e explore` goal.
 
 ### Provider keys
 
-The keys your model provider or coding agent signs in with are redacted from
-the terminal, reports, trace pages, and what the run sends the model of
-the screen, tool results, the model's own prose, and a `system` text a config writes, of the built-in agent or of `acp()`. Each shows as `<secret:NAME>`.
+e2e replaces the provider credentials listed below with `<secret:NAME>` in
+the terminal, reports, trace pages, and model input. For the built-in agent
+and `acp()`, model input includes the screen, tool results, the model's
+earlier replies, and the config's `system` text.
 
 | Source | Name in the marker |
 | --- | --- |
-| The key variable of each [model provider](/models), such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AI_GATEWAY_API_KEY`, and `OPENROUTER_API_KEY`, plus `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`, `LLM_API_KEY`, `OPENCODE_API_KEY`, and `VERCEL_OIDC_TOKEN`, in the environment of the run or of an `acp()` agent | The variable |
+| The key variable of each [model provider](/models), such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AI_GATEWAY_API_KEY`, and `OPENROUTER_API_KEY`, plus `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `LLM_API_KEY`, `OPENCODE_API_KEY`, `VERCEL_OIDC_TOKEN`, and `WINDSURF_API_KEY`, in the environment of the run or of an `acp()` agent | The variable |
 | A [subscription login](/subscriptions) the run sends | `<provider>.access-token`, `<provider>.refresh-token` |
 | The login `codex()` finds in `auth.json` under the agent's `CODEX_HOME`, or `.codex` in its home | `codex.api-key`, `codex.id-token`, `codex.access-token`, `codex.refresh-token` |
 | The API key in an explicit `DEFAULT_AUTH_REQUEST` that `codex()` sends to its adapter | `codex.api-key` |
 | A key you register with [`registerProviderKey`](/executors#provider-keys) | The name you give |
+
+Redaction of `WINDSURF_API_KEY` and `GEMINI_API_KEY` is available from
+`e2e` 0.27.0. Starting with `@e2e-dev/acp` 0.1.6, configuring `acp()`
+registers both keys on older `e2e` installations in the supported peer range
+(`>=0.25.1 <1`).
 
 | Rule | Detail |
 | --- | --- |
@@ -338,13 +344,15 @@ Redaction matches strings. These pass through:
   are redacted before any provider runs,
 - console output of tests that run in the runner's own process, when an
   embedding host passes the config or tests in memory,
-- on the web engine, a password field that a page script hides from e2e, for
+- on the web and Electron engines, a password field that a page script hides from e2e, for
   example by replacing `Element.prototype.matches`. e2e reads it as a plain
   field: the observed screen and `inputValue` show its value, and a failed
   `toHaveValue` prints it. `getAttribute` and `toHaveAttribute` do the same
   when the HTML `value` attribute holds it. A configured secret's value is
-  still `<secret:name>`. Screenshots still mask the field, unless it is in a
-  closed shadow root and the page also replaces `querySelectorAll`,
+  still `<secret:name>`. Screenshots still mask the field. On the web engine
+  they miss one in a closed shadow root when the page also replaces
+  `querySelectorAll`; on Electron a field in a closed shadow root withholds
+  the screenshot,
 - a screenshot, including one sent to the model: it masks secure fields
   only, so a value the app shows elsewhere is in the image,
 - on the desktop engine, from `@e2e-dev/desktop` 0.1.2, a password field
@@ -451,7 +459,7 @@ project-relative path you configure.
 | `results/.../*.webm`, `*.mp4` | Video, opt-in through `video` or `--video`. | incomplete |
 | `results/.../downloads/*` | Files the app served. See [Downloads](#downloads). | complete or incomplete |
 | `results/.../screen-at-failure.txt` | The redacted tree at the moment of failure. | complete |
-| `ai-trace.json` | Every model call except a test filter's, opt-in through `--ai-trace`. Prompts are the redacted ones the model saw. Inline image bytes are replaced by their size. | as the prompt |
+| `ai-trace.json` | Every model call except a test filter's, opt-in through `--ai-trace`. Prompts are the redacted ones the model saw. Inline image bytes, and binary values such as a `Buffer` or `Uint8Array` in a call's output or a tool result, are replaced by their size. | as the prompt |
 | `sessions/<runId>/` | Encrypted sessions, deleted at cleanup. | encrypted |
 | `videos/<session>/*.webm`, `*.mp4` | Videos an `e2e mcp` session recorded with `start_recording`, kept until you delete them. Never handed to `artifacts.store`. | none |
 | `cache.dir` (default `.e2e/cache/`) | Replay cache entries. | secret-free by construction |
@@ -466,7 +474,7 @@ after download redaction, with the `redaction` label the report records.
 | --- | --- |
 | `eu.i.posthog.com` | One telemetry request per CLI invocation or per `run()` or `explore()` from `e2e/runner` that returns a report, plus at most one per session `e2e mcp` serves, unless you opt out ([Telemetry](/telemetry)). One request per `e2e feedback` report sent: none under `--dry-run` or `E2E_TELEMETRY_DEBUG`, for a bug without `--repro`, or under `E2E_TELEMETRY_DISABLED` or `DO_NOT_TRACK`. |
 | Your model provider | Agent steps that call a model. Deterministic tests and fully replayed steps make no model call. |
-| A subscription provider's sign-in and model-list endpoints | `e2e login` and `e2e models` ([Subscriptions](/subscriptions)). |
+| A subscription provider's sign-in and model-list endpoints | `e2e login` and `e2e models` ([Subscriptions](/subscriptions)). From `e2e` 0.27.0, a token request answered with a redirect fails instead of following it, and `opencodeConsole()` sends its login only over `https:` to `opencode.ai` and hosts under it. |
 | The app's `readyUrl` | Readiness probes for an app the runner starts. |
 | Playwright's browser download | One time, when the browser is missing. |
 | The DevTools endpoint in `web({ connect })` | Every run of that target. |
@@ -499,3 +507,20 @@ plugins, and app can make more connections.
 | `e2e mcp` | Uses stdio and the same action authorization as a test run. Four open sessions by default ([`--max-sessions`](/reference/mcp), 1 through 16). Closes idle sessions. `open_session {engine}` loads the installed packages the agent names and calls the exports it names. That code runs with the server's full authority, like a config's imports. `engine` names packages only, never a path or a URL, and the server installs nothing. |
 | `e2e explore` | Offers every configured credential to every step. The explorer sees account names and usernames. Passwords stay handles and need an engine that supports sensitive fills; without one, the explorer skips them. With no credentials, it may sign in with made-up test credentials, typed as plain text. |
 | `e2e explore --changed-since` | Sends the commit messages, the changed files' names, and the committed patches since the base to the model, cut to fit its context. In a GitHub Actions `pull_request` or `pull_request_target` job, or a GitLab merge request pipeline, it also sends the pull request's title and description. A file no commit changed, such as one CI wrote, and a committed file's later local edits go by name only, never read. Secret values the config gives as strings, and runs of 8 or more of their characters, are redacted from all of it. A secret provider's value, and a secret committed to the repository that the config doesn't name, reach the model. |
+
+### Attached desktop apps
+
+Available from `@e2e-dev/desktop` 0.2.0 with `e2e` 0.27.0.
+
+[`desktop({ attach: true })`](/reference/desktop#attach) lets an `e2e mcp`
+session drive a copy of a macOS app that you started. A test run never does.
+
+| Rule | Detail |
+| --- | --- |
+| Who may attach | Only a worker on macOS that serves an `e2e mcp` session that runs no test. In a test run (`e2e run`, `openHost`, `open_session {test}`), the worker fails to start with `INVALID_CONFIG`, so a test always starts from a copy the engine launched. |
+| Which copy | Only one you started. A copy that another e2e run or session launched carries that run's launch token, and the engine never attaches to it, since that run quits it at its end. |
+| Quitting | The engine never quits an attached copy. Closing the session lets it go, `desktop.closeApp()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
+| Environment | The copy keeps the environment you started it with. Nothing of the run's environment reaches it, so the [environment rule](/reference/desktop#environment) has nothing to cut. |
+| Launch arguments | A running copy cannot be given the target's `launchArguments`, so `app.open()` fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
+| Model input | The same as for a launched app: the redacted tree, and screenshots with secure fields masked or withheld. What the copy shows outside a secure field, such as your messages and documents, reaches your model provider. |
+| Secret fills | Authorized as in any session. See [secret fills](#secret-fills). |

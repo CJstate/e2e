@@ -14,6 +14,7 @@
 const OVERFLOW_PATTERNS: readonly RegExp[] = [
   /prompt is too long/i, // Anthropic
   /request_too_large/i, // Anthropic (HTTP 413)
+  /exceed context limit/i, // Anthropic: input plus max_tokens over the window, the input alone fits
   /input is too long for requested model/i, // Amazon Bedrock
   /exceeds the context window/i, // OpenAI
   /exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))/i, // OpenAI-compatible proxies

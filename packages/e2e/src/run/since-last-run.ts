@@ -19,7 +19,7 @@ import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { isStrictlyInside, onDiskPath } from '@e2e-dev/core/lib/internal/paths';
 import { outputLayout } from '@e2e-dev/core/lib/run/output';
 import { failureBeforeSkip, isOffTarget, skippedItself, type ResultRecord, type SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
-import type { TestTargetPair } from '../collect/select.ts';
+import { consumedSessions, type TestTargetPair } from '../collect/select.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
 import { COMMIT_HASH, GitFailure, gitOutput, repositoryRoot, runGit, withGitBudget, type GitBudgetFailure } from '../internal/git.ts';
 import type { Report1Document } from '../report/build.ts';
@@ -254,7 +254,7 @@ function owedIds(document: Report1Document, owes: RunOwes): ReadonlySet<string> 
     if (test.kind !== 'test') continue;
     const id = resultId(test.id, target.name, agent);
     const unreported = disposition === 'run' && (unplaced || !reported.has(id));
-    if (unreported || (options.session !== undefined && owedSessions.has(`${target.name}\0${options.session}`))) owed.add(id);
+    if (unreported || consumedSessions(options).some((session) => owedSessions.has(`${target.name}\0${session}`))) owed.add(id);
   }
   return owed;
 }

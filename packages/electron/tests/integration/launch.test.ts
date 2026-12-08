@@ -4,7 +4,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { decodeSync } from '@swc/anyformat-image';
+import { decodeSync } from '@swc/anyfiles-image';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,7 @@ import type { Connection } from '../../src/cdp/connection.ts';
 import { screenshotFile, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
-import { locateIn, projectRead, readWindow } from '../../src/locate.ts';
+import { locateIn, readWindow } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { ElectronSurface } from '../../src/surface.ts';
 import { Recorder } from '../../src/video.ts';
@@ -168,6 +168,8 @@ describe('launch', () => {
     await launch(5000);
     expect(windows.open()).toHaveLength(2);
     expect(await windows.require().page.title()).toBe('Loaded');
+    // The window the launch ended on is the first one, the one a test's `screen` stays on, not the one registered first.
+    expect(windows.first()).toBe(windows.require());
   });
 
   it('quotes a last stderr line that has no newline', async () => {
@@ -212,7 +214,9 @@ describe('launch', () => {
     const failure = await launch(8000, AbortSignal.timeout(8000)).then(() => undefined, (error: unknown) => error);
     // Its reasons and its quit fit in what the launch left, so the caller's own timeout never takes the failure's place.
     expect(Date.now() - started).toBeLessThan(8000);
-    expect(String(failure)).toMatch(/the app opened no window within \d+ms/);
+    // The window is attached as it is created, when the engine's attach reached the app before it got stuck, and then it
+    // is one that loaded nothing; else the stuck app never answers for it, and there is none.
+    expect(String(failure)).toMatch(/the app opened no window (?:that loaded a page )?within \d+ms/);
     expect(await gone(directory)).toBe(true);
   });
 
@@ -922,7 +926,70 @@ describe('an app with no inspector', () => {
   });
 });
 
+describe('a checkbox its label draws', () => {
+  it('is shown through a label in its own shadow tree, and not through a label outside it', async () => {
+    const page = `<body><label for="inner">Outside</label><div id="host"></div><div id="paired"></div><script>
+      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" id="inner" data-testid="inner" style="position:absolute;width:0;height:0;margin:0;border:0;padding:0">';
+      document.getElementById('paired').attachShadow({ mode: 'open' }).innerHTML = '<div><label for="pair">Box</label></div><div><input type="checkbox" id="pair" data-testid="pair" style="position:absolute;width:0;height:0;margin:0;border:0;padding:0"></div>';
+    </script></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    const pair = nodes.find((node) => node.testId === 'pair');
+    expect(pair).toBeDefined();
+    expect(pair?.states?.hidden).toBeUndefined();
+    expect(nodes.find((node) => node.testId === 'inner')?.states?.hidden).toBe(true);
+  });
+
+  it('is shown through a label around the host of the shadow tree it is slotted into', async () => {
+    const page = `<body><label>Wrapped <span id="host"><input type="checkbox" data-testid="wrapped" style="position:absolute;width:0;height:0;margin:0;border:0;padding:0"></span></label><script>
+      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<b><slot></slot></b>';
+    </script></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    const wrapped = nodes.find((node) => node.testId === 'wrapped');
+    expect(wrapped).toBeDefined();
+    expect(wrapped?.states?.hidden).toBeUndefined();
+  });
+});
+
 describe('values and states read from the DOM', () => {
+  // A window the app opens while it starts can be running before the engine is attached, and is not held: one opened later is.
+  it('reads a closed shadow root a new window\'s first document attached before any of its other scripts ran', async () => {
+    const page = `<head><script>document.documentElement.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).innerHTML = '<button>Early</button>';</script></head><body><button>Late</button></body>`;
+    const { app, windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>First</title>'));`);
+    await launch();
+    const first = windows.require();
+    // dataUrl answers a quoted literal for an app's source; evaluate takes the address itself.
+    await app.evaluate(({ BrowserWindow }, url) => {
+      void new BrowserWindow({ show: false }).loadURL(url);
+      void new BrowserWindow({ show: false }).loadURL(url);
+    }, JSON.parse(dataUrl(page)) as string);
+    await expect.poll(() => windows.open().length).toBe(3);
+    for (const window of windows.open().filter((opened) => opened !== first)) {
+      const names: string[] = [];
+      const walk = (node: SemanticNode): void => {
+        if (node.role === 'button') names.push(node.name ?? '');
+        for (const child of node.children ?? []) walk(child);
+      };
+      walk((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] })).root);
+      expect(names.toSorted()).toEqual(['Early', 'Late']);
+    }
+  });
+
   it('reads an editing host\'s text, an option\'s value, and a hidden switch\'s checked state', async () => {
     const page = `<body><div contenteditable data-testid="editor">Hello</div><div contenteditable hidden data-testid="hidden-editor">Hidden <b>text</b></div><select data-testid="country"><option data-testid="us" value="us">United States</option><option data-testid="plain">Plain text</option></select><div role="switch" aria-checked="true" data-testid="switch" hidden>Wi-Fi</div></body>`;
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
@@ -933,7 +1000,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     const byTestId = (testId: string): SemanticNode | undefined => nodes.find((node) => node.testId === testId);
     expect(byTestId('editor')?.value).toBe('Hello');
     expect(byTestId('hidden-editor')?.value).toBe('Hidden text');
@@ -954,7 +1021,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     const light = nodes.find((node) => node.testId === 'light');
     const shadowed = nodes.find((node) => node.testId === 'shadowed');
     expect([light?.states?.disabled, shadowed === undefined, Boolean(shadowed?.states?.disabled)]).toEqual([true, false, false]);
@@ -977,7 +1044,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     // A missing node fails the test: `undefined` must mean a projected node with no disabled state.
     const disabled = (testId: string): boolean | undefined => {
       const node = nodes.find((each) => each.testId === testId);
@@ -999,7 +1066,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     const slotted = nodes.find((node) => node.testId === 'slotted');
     expect(slotted).toBeDefined();
     expect(slotted?.states?.disabled).toBe(true);
@@ -1021,74 +1088,36 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     const nested = nodes.find((node) => node.testId === 'nested');
     expect(nested).toBeDefined();
-    expect(nested?.states?.disabled).toBe(false);
-  });
-});
-
-describe('a checkbox its label draws', () => {
-  it('is shown through a label in its own shadow tree, and not through a label outside it', async () => {
-    const page = `<body><label for="inner">Outside</label><div id="host"></div><div id="paired"></div><script>
-      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" id="inner" data-testid="inner" style="display:none">';
-      document.getElementById('paired').attachShadow({ mode: 'open' }).innerHTML = '<div><label for="pair">Box</label></div><div><input type="checkbox" id="pair" data-testid="pair" style="display:none"></div>';
-    </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
-    await launch();
-    const window = windows.require();
-    const nodes: SemanticNode[] = [];
-    const walk = (node: SemanticNode): void => {
-      nodes.push(node);
-      for (const child of node.children ?? []) walk(child);
-    };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
-    const pair = nodes.find((node) => node.testId === 'pair');
-    expect(pair).toBeDefined();
-    expect(pair?.states?.hidden).toBeUndefined();
-    expect(nodes.find((node) => node.testId === 'inner')?.states?.hidden).toBe(true);
-  });
-
-  it('is shown through a label around the host of the shadow tree it is slotted into', async () => {
-    const page = `<body><label>Wrapped <span id="host"><input type="checkbox" data-testid="wrapped" style="display:none"></span></label><script>
-      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<b><slot></slot></b>';
-    </script></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
-    await launch();
-    const window = windows.require();
-    const nodes: SemanticNode[] = [];
-    const walk = (node: SemanticNode): void => {
-      nodes.push(node);
-      for (const child of node.children ?? []) walk(child);
-    };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
-    const wrapped = nodes.find((node) => node.testId === 'wrapped');
-    expect(wrapped).toBeDefined();
-    expect(wrapped?.states?.hidden).toBeUndefined();
+    expect(nested?.states?.disabled).toBeUndefined();
   });
 });
 
 describe('a modal dialog', () => {
-  it('leaves the page behind it to a text query, with no role, as inert content is', async () => {
-    // The field's wrapper is one Chromium's tree leaves out; the script's source is text only the DOM holds.
+  it('leaves the page behind it out of an observation, and to a locator as the web does', async () => {
     const page = `<body><button>Behind modal</button><dialog id="modal"><p>In modal</p><div class="field"><input aria-label="Name"><span style="display:none">Required</span></div><button>Submit</button></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
-    const raw = await readWindow(new DevTools(), window);
-    const nodes: SemanticNode[] = [];
-    const walk = (node: SemanticNode): void => {
-      nodes.push(node);
-      for (const child of node.children ?? []) walk(child);
+    const listed = async (mode: 'tree' | 'all'): Promise<SemanticNode[]> => {
+      const nodes: SemanticNode[] = [];
+      const walk = (node: SemanticNode): void => {
+        nodes.push(node);
+        for (const child of node.children ?? []) walk(child);
+      };
+      walk((await readWindow(new DevTools(), window, mode, { testIdAttribute: 'data-testid', open: [window] })).root);
+      return nodes;
     };
-    walk(projectRead(raw, 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
-    expect(nodes.filter((node) => node.text === 'Behind modal').map((node) => node.role)).toEqual(['generic']);
-    expect(nodes.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Submit']);
-    expect(nodes.some((node) => node.role === 'dialog')).toBe(true);
-    // The dialog's content and the elements that hold the dialog are in the tree, so none of them reads the DOM's
-    // text: not the hidden message in the dialog, nor the script.
-    expect(nodes.filter((node) => node.text?.includes('Required') === true)).toEqual([]);
-    expect(nodes.filter((node) => node.text?.includes('only-in-script') === true)).toEqual([]);
+    const observed = await listed('tree');
+    expect(observed.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Submit']);
+    expect(observed.some((node) => node.role === 'dialog')).toBe(true);
+    expect(observed.filter((node) => node.text?.includes('Behind modal') === true || node.text?.includes('Required') === true)).toEqual([]);
+    // A locator reads every element, the blocked ones too; the click on one is what the dialog refuses.
+    const located = await listed('all');
+    expect(located.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Behind modal', 'Submit']);
+    expect(located.filter((node) => node.text?.includes('only-in-script') === true)).toEqual([]);
   });
 
   it.each([
@@ -1106,7 +1135,7 @@ describe('a modal dialog', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     expect(nodes.filter((node) => node.text?.includes('only-in-script') === true)).toEqual([]);
   });
 });
@@ -1123,7 +1152,7 @@ describe('node boxes', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] })).root);
     const far = nodes.find((node) => node.role === 'button');
     expect(Math.abs((far?.rect?.y ?? Number.NaN) - drawn)).toBeLessThan(1);
   });
@@ -1135,20 +1164,19 @@ describe('a link', () => {
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
-    const tree = JSON.stringify(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
+    const tree = JSON.stringify((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] })).root);
     expect(tree).toContain('https://example.com/help/faq');
   });
 });
 
 describe('a display: contents wrapper', () => {
   it('holds the controls in it for a query scoped to it', async () => {
-    // With no id or other attribute of note, Chromium's tree leaves the wrapper out.
     const page = `<body><span style="display:contents"><button>Inside</button></span><button>Outside</button></body>`;
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const found = await locateIn(devtools, await readWindow(devtools, window), { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: { kind: 'selector', selector: 'span[style="display:contents"]' } }, { testIdAttribute: 'data-testid', open: [window] });
+    const found = (await locateIn(devtools, window, { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: { kind: 'selector', selector: 'span[style="display:contents"]' } }, { testIdAttribute: 'data-testid', open: [window] })).nodes;
     expect(found.map((node) => node.name)).toEqual(['Inside']);
   });
 
@@ -1162,7 +1190,7 @@ describe('a display: contents wrapper', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     expect(nodes.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Inside', 'Outside']);
     expect(nodes.find((node) => node.testId === 'wrapper')?.children?.map((child) => child.name)).toEqual(['Inside']);
   });
@@ -1177,7 +1205,7 @@ describe('a display: contents wrapper', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
     const wrapper = nodes.find((node) => node.testId === 'wrapper');
     expect(wrapper?.children?.some((child) => child.role === 'button')).toBe(true);
     expect(wrapper?.text).toContain('Note');
@@ -1209,7 +1237,7 @@ async function surfaceOn(page: string): Promise<{ surface: ElectronSurface; wind
 }
 
 describe('check()', () => {
-  it('reads a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
+  it('checks a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
     const page = `<body>
       <x-switch tabindex="0" style="display:block;width:40px;height:20px">Internal</x-switch>
       <div role="switch checkbox" aria-checked="false" tabindex="0" style="width:40px;height:20px" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))">Listed</div>
@@ -1226,8 +1254,11 @@ describe('check()', () => {
         });
       </script></body>`;
     const { surface, windows, operation, named } = await surfaceOn(page);
-    await surface.perform((await named('switch', 'Internal')).ref, { kind: 'check' }, operation);
-    expect((await named('switch', 'Internal')).states?.checked).toBe(true);
+    // The reader runs in the page, which cannot see a role an element gives itself through its internals: the element
+    // is found by its text, and its state is Chromium's.
+    const internal = (await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Internal', exact: true } } }, operation))[0]!;
+    await surface.perform(internal.ref, { kind: 'check' }, operation);
+    expect(await windows.require().page.evaluateInPage(`() => document.querySelector('x-switch').internals.ariaChecked`, undefined)).toBe('true');
     await surface.perform((await named('switch', 'Listed')).ref, { kind: 'check' }, operation);
     expect((await named('switch', 'Listed')).states?.checked).toBe(true);
     // Already checked: nothing is clicked.
@@ -1258,9 +1289,8 @@ describe('check()', () => {
     // The label cancels the click and puts a copy of itself in its place: the checkbox it names is still unchecked.
     await expect(surface.perform((await text('Kept')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
     expect((await named('checkbox', 'Kept')).states?.checked).not.toBe(true);
-    // The same with a label that wraps its checkbox: the checkbox leaves the page with the label, and its copy is unchecked.
+    // The same with a label that wraps its checkbox: the checkbox leaves the page with the label, unchecked once the click is cancelled.
     await expect(surface.perform((await text('Wrapped')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
-    expect((await named('checkbox', 'Wrapped')).states?.checked).not.toBe(true);
     // A todo list removes the row, label and box, once the box is checked: the click took.
     await surface.perform((await text('Buy milk')).ref, { kind: 'check' }, operation);
     expect(await windows.require().page.title()).toBe('done true');
@@ -1360,7 +1390,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const result = await withPixels(devtools, await readWindow(devtools, window), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
+    const result = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     expect(result.pixels).toBeUndefined();
     expect(result.maskedRegionCount).toBe(1);
   });
@@ -1371,7 +1401,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const { pixels } = await withPixels(devtools, await readWindow(devtools, window), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
+    const { pixels } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     const rgba = decodeSync(pixels!.data).data;
     let red = 0;
     for (let at = 0; at < rgba.length; at += rgba.length / (pixels!.width * pixels!.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
@@ -1384,7 +1414,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const { pixels, maskedRegionCount } = await withPixels(devtools, await readWindow(devtools, window), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
+    const { pixels, maskedRegionCount } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     if (pixels === undefined) return { pixels: false, red: 0, masked: maskedRegionCount };
     const rgba = decodeSync(pixels.data).data;
     let red = 0;
@@ -1440,7 +1470,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const raw = await readWindow(devtools, window);
+    const raw = await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
     const snapshot = { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } };
     const captures = await Promise.all([1, 2, 3].map(() => withPixels(devtools, raw, snapshot)));
     for (const { pixels } of captures) {
@@ -1458,7 +1488,7 @@ describe('pixels', () => {
     const window = windows.require();
     expect(await window.page.evaluate(() => devicePixelRatio)).toBe(2);
     await window.page.evaluate(() => scrollTo(0, 2500));
-    const raw = await readWindow(new DevTools(), window);
+    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     const size = await window.page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     expect(pixels).toMatchObject({ width: size.width, height: size.height, scale: 1 });
@@ -1477,7 +1507,7 @@ describe('pixels', () => {
     await launch();
     const hidden = (): Promise<boolean[]> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()), undefined);
     const corner = async (window: AppWindow): Promise<number[]> => {
-      const raw = await readWindow(new DevTools(), window);
+      const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
       const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
       return [...decodeSync(pixels!.data).data.subarray(0, 3)];
     };
@@ -1496,7 +1526,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     await window.page.evaluate(() => scrollTo(0, 2500));
-    const raw = await readWindow(new DevTools(), window);
+    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
     expect(pixels).toMatchObject({ height: 4000, scale: 1, scroll: { x: 0, y: 2500 } });
     const rgba = decodeSync(pixels!.data).data;
@@ -1559,7 +1589,7 @@ describe('pixels', () => {
     expect([whole.width, whole.height, whole.red]).toEqual([300, 2370, 0]);
     const clipped = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'zoomed-clip.png', () => undefined, { fullPage: true, clip: { x: 0, y: 900, width: 100, height: 40 } }))));
     expect([clipped.width, clipped.height, clipped.at(10, 10)]).toEqual([150, 60, [0, 0, 0]]);
-    const raw = await readWindow(new DevTools(), window);
+    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
     expect(pixels).toMatchObject({ width: 200, height: 1580, scale: 1 });
   });

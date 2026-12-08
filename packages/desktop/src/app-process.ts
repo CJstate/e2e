@@ -5,13 +5,17 @@
  * exit. Launches and quits run one at a time (`serially`). What the surface
  * knows of the app's screen is not kept here: `onGone` tells it the process
  * it read is gone.
+ *
+ * An `e2e mcp` session with `desktop({ attach: true })` may instead attach
+ * to a copy the user runs (`attach`). That copy is never the engine's: no
+ * launch record names it, so no sweep kills it, and a quit only lets it go.
  */
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EngineError, type OperationContext } from '@e2e-dev/core/engine';
-import { call, DriverFailure, translate, type DesktopDriver, type Envelope, type Launched, type LaunchOptions } from './driver.ts';
+import { call, DriverFailure, translate, type DesktopDriver, type Envelope, type Launched, type LaunchOptions, type RunningCopy } from './driver.ts';
 import { abandon, alive, APP_FILE, killed, OWNER_FILE, STATE_PREFIX } from './launch-ownership.ts';
 import { handOffClause } from './launch-report.ts';
 import { LAUNCH_READY_MS } from './launch-wait.ts';
@@ -80,6 +84,8 @@ export class AppProcess {
   home: string | undefined;
   /** When that process started, which a later process given the same id does not share. */
   private started: number | undefined;
+  /** Whether `pid` is a copy the user started, which the session attached to: the engine reads and drives it, and never quits it. */
+  attached = false;
   /** The token the launch put in that process's environment. */
   private token: string | undefined;
   /**
@@ -105,6 +111,7 @@ export class AppProcess {
     this.started = undefined;
     this.token = undefined;
     this.pending = undefined;
+    this.attached = false;
   }
 
   /**
@@ -181,6 +188,46 @@ export class AppProcess {
     return launched;
   }
 
+  /**
+   * Attaches to the copy of `target` that runs now, once any copy the engine
+   * launched before is quit, and answers it; answers nothing when no copy
+   * runs, so the caller launches one. Several copies, none in front, are
+   * refused: which one the user means cannot be told. No launch record names
+   * the copy, so neither a quit nor a later run's sweep ends it. Callers run
+   * it through `serially`.
+   */
+  async attach(target: LaunchTarget, operation: OperationContext): Promise<RunningCopy | undefined> {
+    const driver = this.host.requireDriver();
+    await this.quitNow(operation.signal, operation.timeoutMs, false);
+    // The quit takes time too: a lookup with no budget left could still answer, and attach after the open gave up.
+    if (operation.timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', `look for a running copy of ${target.label}: the operation's budget ran out before it was sent`, { retryable: false, cause: NOT_SENT });
+    const copies = await call(() => driver.runningCopies('path' in target ? { path: target.path } : { bundleId: target.bundleId }), {
+      label: `look for a running copy of ${target.label}`,
+      input: false,
+      signal: operation.signal,
+      timeoutMs: operation.timeoutMs,
+    }).catch((cause: unknown) => {
+      if (cause instanceof DriverFailure && cause.code === 'APP_NOT_FOUND') throw this.launchFailure(cause, target);
+      throw translate(cause, `look for a running copy of ${target.label}`, false);
+    });
+    if (copies.length === 0) return undefined;
+    const active = copies.filter((copy) => copy.active);
+    const copy = copies.length === 1 ? copies[0] : active.length === 1 ? active[0] : undefined;
+    if (copy === undefined) {
+      throw new EngineError(
+        'INVALID_STATE',
+        `${copies.length} copies of ${target.label} are running (processes ${copies.map((running) => running.pid).join(', ')}), and none is in front, so the session cannot tell which one to attach to; bring one forward or quit the others, then open the app again`,
+        { retryable: false },
+      );
+    }
+    this.appName = copy.app === '' ? target.label : copy.app;
+    this.pid = copy.pid;
+    this.started = copy.started ?? driver.processStarted(copy.pid) ?? undefined;
+    this.token = undefined;
+    this.attached = true;
+    return copy;
+  }
+
   /** The engine error for a failed launch, naming what to fix where the driver says what went wrong. */
   private launchFailure(cause: unknown, target: LaunchTarget): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
@@ -215,6 +262,19 @@ export class AppProcess {
   /** `quitNow` once no other launch or quit of this surface is running. */
   quit(signal: AbortSignal, timeoutMs: number): Promise<void> {
     return this.serially(() => this.quitNow(signal, timeoutMs));
+  }
+
+  /**
+   * `quit` for a caller that asked for the app to end: a copy the session
+   * attached to is never quit, so it throws `refusal()`. Decided in the
+   * queue, so an attach still running when the call came cannot turn the
+   * quit into a quiet detach.
+   */
+  quitLaunched(signal: AbortSignal, timeoutMs: number, refusal: () => Error): Promise<void> {
+    return this.serially(async () => {
+      if (this.attached) throw refusal();
+      await this.quitNow(signal, timeoutMs);
+    });
   }
 
   /**
@@ -274,6 +334,12 @@ export class AppProcess {
     const { pid, token } = this;
     this.host.onGone();
     if (pid === undefined) return;
+    // A copy the user started is theirs: the session lets it go and leaves it running.
+    if (this.attached) {
+      this.host.driver()?.forgetProcess(pid);
+      this.drop();
+      return;
+    }
     const owned = (await this.running(pid)) ? [pid] : [];
     // The processes that carry the app's launch token, as the sweep after a killed worker finds them, and their descendants: they go with the app, so none outlives the test.
     const carriers = token === undefined ? [] : await this.host.requireDriver().processesCarrying(token);
@@ -327,11 +393,12 @@ export class AppProcess {
     return carriers.includes(pid);
   }
 
-  /** Forgets the launched process, once it is gone. */
+  /** Forgets the launched or attached process, once it is gone or let go. */
   drop(): void {
     this.pid = undefined;
     this.started = undefined;
     this.token = undefined;
+    this.attached = false;
   }
 }
 

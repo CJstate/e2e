@@ -182,21 +182,25 @@ the way a user would.
 - `packages/electron` - the published `@e2e-dev/electron` package: the
   Electron engine, contributing the `electron` fixture, and the reference
   for an engine built outside this repository (ENG-892): it imports
-  `@e2e-dev/core/engine` and nothing else at run time: it starts the binary
+  `@e2e-dev/core/engine` and the shared reader (`@e2e-dev/dom`), nothing
+  else, at run time: it starts the binary
   and speaks the DevTools protocol itself (`src/cdp/`, typed by
   `devtools-protocol`), never another engine or an automation library. What it needs from core becomes public
   contract (`expressionSelectors` came from it). `app.open()` launches the project's `electron`
   package on `app.appPath` (or `executablePath`) with a private
   `--user-data-dir` per attempt; `prepare` downloads the Electron binary,
-  since Electron 45 has no install script. Reads join
-  `Accessibility.getFullAXTree` and one `DOMSnapshot` on backend node ids
-  (`src/tree.ts`, pure, tested on a captured read); actions run in an
+  since Electron 45 has no install script. Reads run the
+  shared reader (`@e2e-dev/dom`) in the page's own world, with the scripts
+  it depends on registered before a new window's first document runs its
+  own, though not for a window that was open before the engine attached
+  (`src/locate.ts`, `holdNewWindows` in `src/devtools.ts`), and frames are not entered; a
+  node id resolves to a backend node id on demand; actions run in an
   isolated world and send trusted input; the page-side code is typed
   functions in `src/in-page/`, sent as source text (`toString()`) and tested
   in Chromium (`tests/integration/`). Windows are the tabs. Screenshots
   mask password fields and nested documents, and are withheld when the DOM
   snapshot finds one inside a closed shadow root, which no mask reaches
-  (`unmaskableCount`, independent of the accessibility tree). The app gets
+  (`unmaskableCount`, independent of the read). The app gets
   only a few variables of the run's environment (`INHERITED_ENV` in
   `src/app-process.ts`) and `electron({ env })`. A window that shows a local
   file outside the app's directory is not observed, traced, or captured
@@ -430,10 +434,10 @@ the way a user would.
   job in `spec.yml` runs it under xvfb, beside the package's integration tests
   (`pnpm test:electron-testbed` by hand).
 - `apps/dom-conformance` (`@e2e-dev/dom-conformance`, private) - the golden
-  observations: the fixture pages read through `@e2e-dev/web`'s and
-  `@e2e-dev/bidi`'s readers and compared (see "Golden observations" below).
-  It imports both engines' `src/` by path, which only a private workspace
-  may do: neither engine depends on the other.
+  observations: the fixture pages read through `@e2e-dev/web`'s,
+  `@e2e-dev/bidi`'s, and `@e2e-dev/electron`'s readers and compared (see
+  "Golden observations" below). It imports the engines' `src/` by path,
+  which only a private workspace may do: no engine depends on another.
 - `examples/` — standalone user-facing projects, one per technology
   (`with-vite`, `with-next`, `with-astro`, `with-angular`, `with-expo`, `with-swiftui`,
   `with-compose`, `with-kotlin-multiplatform`, `with-flutter`, `with-maui`), each the same
@@ -506,9 +510,8 @@ the way a user would.
   in the package and not read by `e2e guide`.
 - `.dev/skills/` — the skills we use to work on this repo (`authoring-docs`,
   `babysit`, `merge-risk`, `pr-review`, `pr-walkthrough`, `ship-pr`, `verify`,
-  `writing-pr`). `pr-review` is written for the `e2e-oss-bot` too: its agent
-  writes `review.json`, and `scripts/bot/post.ts` checks and posts it. No
-  workflow runs the bot yet.
+  `writing-pr`). `pr-review` is what the `e2e-oss-bot` account follows on its
+  scheduled runs: to change how the bot reviews, change that file.
   `npx skills add e2e-inc/e2e` offers only `skills/*`: its default scan never looks in `.dev/`, and it skips
   `.claude/skills/<name>`, the relative symlink to each that agents load
   them through, because it does not follow symlinked directories. Its
@@ -725,9 +728,10 @@ the fixture project (`tests/integration/agent-ai-trace.test.ts` shows how).
 `apps/dom-conformance` reads the cross-check fixture pages, and three frame
 pages of its own (`src/fixtures.ts`), through each DOM engine's intake
 (`src/intakes.ts`: web on Playwright, bidi on the same Chromium build, bidi
-on Firefox) and keeps what the in-page reader answered, before any host
+on Firefox, electron in a window of its pinned Electron) and keeps what the in-page reader answered, before any host
 projection, beside the tree the projection built. `pnpm test:dom` runs it,
-and so does the `web` leg of `spec.yml`.
+and so does the `web` leg of `spec.yml`, under `xvfb-run` for the Electron
+window.
 
 - `goldens/<page>.json` is web's read of a page. Any change fails.
 - `expected/<intake>.txt` lists how another intake reads the pages

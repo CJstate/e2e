@@ -48,9 +48,11 @@ export default {
   (exit 2) when the first test acquires `agent`. An unset key variable fails
   each model call with `MODEL_UNAVAILABLE`, a rejected key with
   `MODEL_PROVIDER_FAILED`.
-- `executor` replaces the built-in agent: `decisionExecutor()` from
-  `@e2e-dev/decision`, or `claudeCode()` / `codex()` from `@e2e-dev/acp`
-  for a coding agent the user is signed in to (no provider key).
+- `executor` replaces the built-in agent. Use `decisionExecutor()` from
+  `@e2e-dev/decision` or a coding agent preset from `@e2e-dev/acp`.
+  The presets are `claudeCode()`, `codex()`, `devin({ model: 'swe' })`, and
+  `antigravity()`. Install and sign in to the coding agent before running a test.
+  For another coding agent, pass its stdio ACP command to `acp({ command, args, env })`.
 - Pick an agent: `--agent <name>` on the CLI, `{ agent: '<name>' }` on a
   test, group, or one `agent.*` call; a list runs each test once per agent.
   Pair an agent with a `session` per persona.
@@ -117,6 +119,8 @@ expect(data.titles).toContain('Buy milk');
 - `assert` does not poll. False is `ASSERTION_FAILED` with the model's
   explanation; too little on screen is `ASSERTION_INCONCLUSIVE`, also a
   failure, so reach the right screen first and ask about what is visible.
+- An instruction that is not a string, or is empty or only whitespace, is
+  `INVALID_ARGUMENT` before any model call.
 - Judgments see the assertion, its params, the agent's context, the test
   title, and the current screen, never prior steps. `assert` and `waitFor`
   take `params` like `act`; the judge sees a `Secret` by name only, so check

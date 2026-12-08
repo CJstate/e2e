@@ -172,6 +172,12 @@ export interface TestFilterCandidate {
   readonly tags: readonly string[];
   /** Project-relative POSIX path of the setup test file that saves the test's session; absent when the test uses none. */
   readonly setupFile?: string;
+  /**
+   * Project-relative POSIX paths of the setup test files that save the
+   * sessions the test starts contexts from: the one of `session` first, then
+   * those of `sessions`. Absent when the test uses none.
+   */
+  readonly setupFiles?: readonly string[];
 }
 
 /** What a run's test filters judge: every file that differs from the base commit. */

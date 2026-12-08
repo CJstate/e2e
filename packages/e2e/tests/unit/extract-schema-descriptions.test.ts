@@ -41,6 +41,7 @@ async function extract(agent: Record<string, unknown>, schema: z.ZodType): Promi
     config,
     target: config.targets[0]!,
     session,
+    contextOwner: { kind: 'none' },
     steps,
     budget: new AttemptBudget(signal, new Deadline(10_000)),
     runId: 'run',

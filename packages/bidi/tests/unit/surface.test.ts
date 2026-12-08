@@ -1,89 +1,12 @@
-import type { EngineAttemptContext, EngineInitInfo, OperationContext } from '@e2e-dev/core/engine';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { launchBrowser, type LaunchedBrowser } from '../../src/launch/launch.ts';
+import { launchBrowser } from '../../src/launch/launch.ts';
 import { resolveOptions } from '../../src/options.ts';
-import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 import { BidiSurface } from '../../src/surface.ts';
+import { attempt, cleanup, deferred, fakeBrowser, operation, signal, started, type Answer } from './support/fake-browser.ts';
 
 vi.mock('../../src/launch/launch.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/launch/launch.ts')>()), launchBrowser: vi.fn() }));
-
-/** A command the fake browser received. */
-interface Sent {
-  readonly method: string;
-  readonly params: Record<string, unknown>;
-}
-
-/** What the fake browser answers a command with: a result, or a protocol error. */
-type Answer = { readonly result: unknown } | { readonly error: string };
-
-/** A browser that answers each command, through `answers` where a test set one for its method; `emit` sends an event. */
-function fakeBrowser() {
-  const sent: Sent[] = [];
-  let receive: (message: string) => void = () => undefined;
-  let nextContext = 0;
-  const answers = new Map<string, (params: Record<string, unknown>) => Answer | Promise<Answer>>();
-  const fallback = (method: string): Answer => {
-    if (method === 'browser.createUserContext') return { result: { userContext: `uc${(nextContext += 1)}` } };
-    if (method === 'browsingContext.create') return { result: { context: `tab${(nextContext += 1)}` } };
-    if (method === 'script.addPreloadScript') return { result: { script: 'preload' } };
-    return { result: {} };
-  };
-  const transport: BidiTransport = {
-    send: (text) => {
-      const { id, method, params } = JSON.parse(text) as { id: number; method: string; params: Record<string, unknown> };
-      sent.push({ method, params });
-      void Promise.resolve(answers.get(method)?.(params) ?? fallback(method)).then((answer) =>
-        receive(JSON.stringify('error' in answer ? { type: 'error', id, error: answer.error, message: '' } : { type: 'success', id, result: answer.result })),
-      );
-    },
-    onMessage: (handler) => {
-      receive = handler;
-    },
-    onClose: () => undefined,
-    close: () => undefined,
-  };
-  const browser: LaunchedBrowser = { name: 'chromium', version: '1', connection: new BidiConnection(transport), lostReason: undefined, running: true, close: () => Promise.resolve() };
-  return {
-    browser,
-    sent,
-    answers,
-    emit: (method: string, params: unknown) => receive(JSON.stringify({ type: 'event', method, params })),
-    calls: (method: string) => sent.filter((each) => each.method === method),
-  };
-}
-
-/** A promise and the function that settles it. */
-function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
-const signal = new AbortController().signal;
-const initInfo: EngineInitInfo = { runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined };
-const attempt: EngineAttemptContext = {
-  attemptId: 'a',
-  artifactsDir: process.cwd(),
-  resolveSecret: () => Promise.reject(new Error('no secrets here')),
-  signal,
-  appLog: () => undefined,
-  navigation: () => undefined,
-  environment: () => undefined,
-};
-const operation = (timeoutMs = 5_000): OperationContext => ({ signal, timeoutMs, runId: 'run', attemptId: 'a', origin: 'test' });
-const cleanup = { signal, timeoutMs: 5_000 };
-
-async function started(fake: ReturnType<typeof fakeBrowser>): Promise<BidiSurface> {
-  vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
-  const surface = new BidiSurface(resolveOptions({ executablePath: process.execPath }));
-  await surface.init(initInfo);
-  await surface.startAttempt(attempt);
-  return surface;
-}
 
 afterEach(() => {
   vi.mocked(launchBrowser).mockReset();
@@ -187,7 +110,7 @@ describe('BidiSurface tabs', () => {
     const endings = endAfterNewTab(surface);
     await expect(surface.openTab(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await Promise.all(endings);
-    expect(() => surface.shownTab()).toThrow(/no tab is open/);
+    expect(() => surface.shownTab()).toThrow(/no app page is open/);
   });
 
   it('shows no tab a restart opened for an attempt that ended meanwhile', async () => {
@@ -196,7 +119,7 @@ describe('BidiSurface tabs', () => {
     const endings = endAfterNewTab(surface);
     await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await Promise.all(endings);
-    expect(() => surface.shownTab()).toThrow(/no tab is open/);
+    expect(() => surface.shownTab()).toThrow(/no app page is open/);
   });
 
   it('numbers a missing tab from 1 in its message, as the web engine does', async () => {

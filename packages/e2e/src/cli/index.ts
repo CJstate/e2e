@@ -14,7 +14,7 @@ import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { MAX_TIMER_MS } from '@e2e-dev/core/lib/internal/time';
 import { classifyError, codedMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import type { Shard, TagMode } from '../collect/select.ts';
-import { listSelection, type ListedPair, type RunOptions, type RunOutcome } from '../run/runner.ts';
+import type { ListedPair, RunOptions, RunOutcome } from '../run/runner.ts';
 import { claimRunnerOutput } from './run-output.ts';
 import { writeTerminal } from '../run/process-output.ts';
 import { STEP_BOUNDS, TIMEOUT_BOUNDS } from '../explore/bounds.ts';
@@ -1002,7 +1002,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .command('list')
     .summary('print the tests a run would select, without running them')
     .description(
-      'Collect and select tests exactly as run does, print one line per test and target (file › title [target] #tag), and exit. Nothing starts: no app process, no engine, no worker. The same files and selection flags (--tag, --exclude-tag, --grep, --target) narrow the selection, and with --changed-since or --since-last-run the configured test filters run as they would for run, which may call a model.',
+      'Collect and select tests exactly as run does, print one line per test and target (file › title [target] #tag), and exit. Nothing starts: no app process, no engine, no worker. The same files and selection flags (--tag, --exclude-tag, --grep, --target) narrow the selection. With --changed-since, configured test filters run as for run and may call a model. With --since-last-run, no configured test filter runs.',
     )
     .argument('[files...]', FILES_DESCRIPTION)
     .optionsGroup('Selection:')
@@ -1049,6 +1049,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
         if (options.reporter === 'json') output.leaveStdout();
         let pairs: readonly ListedPair[];
         try {
+          const { listSelection } = await import('../run/runner.ts');
           ({ pairs } = await listSelection(
             {
               files,

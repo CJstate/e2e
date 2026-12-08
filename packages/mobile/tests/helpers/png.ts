@@ -1,5 +1,5 @@
 import { crc32, deflateSync } from 'node:zlib';
-import { decodeSync, encodeSync, type PngEncodeOptions } from '@swc/anyformat-image';
+import { decodeSync, encodeSync, type PngEncodeOptions } from '@swc/anyfiles-image';
 
 export interface DecodedPng {
   readonly width: number;

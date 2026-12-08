@@ -72,6 +72,12 @@ export function withBudget<T>(operation: OperationContext, label: string, work: 
   return budget.run(() => work(budget));
 }
 
+/** A promise's answer, or `late` when it takes longer than `ms`. Its failure is the caller's to read. */
+export function answerOr<T>(pending: Promise<T>, ms: number, late: T): Promise<T> {
+  const unanswered = new Error('no answer in time');
+  return withTimeout(pending, Math.max(1, ms), () => unanswered).catch((cause: unknown) => (cause === unanswered ? late : Promise.reject(cause)));
+}
+
 /** A promise's answer, or undefined when it fails or takes longer than `ms`: for a question the caller can do without. */
 export function answerWithin<T>(pending: Promise<T>, ms: number): Promise<T | undefined> {
   return withTimeout(pending, Math.max(1, ms), () => new Error('no answer in time')).catch(() => undefined);

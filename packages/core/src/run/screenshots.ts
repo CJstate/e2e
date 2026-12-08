@@ -15,6 +15,8 @@ export interface ScreenshotContext {
   readonly file: (stem: string) => string;
   /** The test's title path, which names a screenshot the test does not name. */
   readonly titlePath: readonly string[];
+  /** The key of the context `context.create()` made (`MadeContexts`), when the screenshots are of one: it goes into the name of an unnamed screenshot, so none is a file of the test's own context, or of a context that had the name before. */
+  readonly context?: string;
   /** `--update-snapshots`: a missing or different stored screenshot is written, and the matcher passes. */
   readonly update: boolean;
   /** Without `update`, a CI run never writes into the project: a missing screenshot is only attached to the results. */
@@ -43,6 +45,8 @@ export interface ScreenshotContextOptions {
   /** The test file, project-relative with `/` separators. */
   readonly file: string;
   readonly titlePath: readonly string[];
+  /** See `ScreenshotContext.context`. */
+  readonly context?: string | undefined;
   readonly written: WrittenScreenshots;
   readonly ignore: boolean;
   readonly artifacts: ArtifactSink;
@@ -86,6 +90,7 @@ export function createScreenshotContext(options: ScreenshotContextOptions): Scre
     file: (stem) =>
       path.join(options.projectRoot, ...renderSnapshotPath(options.pathTemplate, { testFile: options.file, arg: stem, target: options.targetName }).split('/')),
     titlePath: options.titlePath,
+    ...(options.context === undefined ? {} : { context: options.context }),
     update: options.update,
     ci: options.ci,
     written: options.written,

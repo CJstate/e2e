@@ -1,6 +1,6 @@
 /**
  * A pull request as it is now, read over GraphQL for the scripts that gate on
- * its checks and review threads (`ready.ts`, `../bot/authorize.ts`).
+ * its checks and review threads (`ready.ts`).
  */
 
 import type { Candidate, Check } from './gates.ts';

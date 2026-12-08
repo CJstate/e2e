@@ -13,8 +13,8 @@ export * from './engine-entry.ts';
 export { default } from './engine-entry.ts';
 
 /**
- * `test` typed with this engine's contributed `browser` fixture. The same
- * runtime `test` as `e2e`'s; only the fixture types differ.
+ * `test` typed with this engine's `browser` fixture and its `context` and
+ * `screen`. The same runtime `test` as `e2e`'s; only the fixture types differ.
  */
 export const test = runnerTest().extend<BidiFixtures>();
 

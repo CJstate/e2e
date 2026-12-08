@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { collectFromRegistration, type Collection } from '../../src/collect/collect.ts';
 import { collectModule, test } from '../../src/collect/registry.ts';
-import { pairRecordings, repeatEach, resolveOptions, select, type SelectionFilters } from '../../src/collect/select.ts';
+import { consumesSession, pairRecordings, repeatEach, resolveOptions, select, type SelectionFilters } from '../../src/collect/select.ts';
 import { pairRecording } from '@e2e-dev/core/lib/internal/recording-modes';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
@@ -789,6 +789,18 @@ describe('select', () => {
         });
       }),
     ).rejects.toThrow(/describe option "targets" cannot be set inside a serial group/);
+    await expect(
+      collection(() => {
+        test.describe('flow', { serial: true }, () => {
+          test.describe('inner', { sessions: ['reviewer'] }, () => { test('x', noop); });
+        });
+      }),
+    ).rejects.toThrow(/describe option "sessions" cannot be set inside a serial group/);
+    await expect(
+      collection(() => {
+        test.describe('flow', { serial: true, sessions: ['reviewer'] }, () => { test('x', noop); });
+      }),
+    ).resolves.toBeDefined();
   });
 
   it('fails when the consumed session\'s producer is kept off the target by its targets list', async () => {
@@ -830,6 +842,47 @@ describe('select', () => {
     const stateful = defineEngine({ name: 'toy', version: '1.0.0', spiVersion: 1, platform: 'web', state: { capture: async () => ({ format: 'toy', version: 1, data: {} }), restore: async () => undefined } });
     const selection = select(col, config({ targets: [{ name: 'web', engine: stateful }] }));
     expect(selection.pairs.find((pair) => pair.test.kind === 'setup')!.disposition).toBe('run');
+  });
+
+  it('selects the setup of every session a test lists in sessions, beside the one of its session', async () => {
+    const col = await collection(() => {
+      test.setup('author signs in', { sessions: ['author'] }, noop);
+      test.setup('reviewer signs in', { sessions: ['reviewer'] }, noop);
+      test.setup('stranger signs in', { sessions: ['stranger'] }, noop);
+      test('two users', { session: 'author', sessions: ['reviewer'], tags: ['smoke'] }, noop);
+    });
+    const selection = select(col, config(), { tags: ['smoke'] });
+    const dispositions = Object.fromEntries(selection.pairs.map((pair) => [pair.test.title, pair.disposition]));
+    expect(dispositions).toMatchObject({ 'author signs in': 'run', 'reviewer signs in': 'run', 'two users': 'run' });
+    expect(dispositions['stranger signs in']).not.toBe('run');
+    expect(selection.pairs.find((pair) => pair.test.title === 'two users')!.options).toMatchObject({ session: 'author', sessions: ['reviewer'] });
+  });
+
+  it('takes the innermost sessions list, and none when no layer names one', async () => {
+    const col = await collection(() => {
+      test.describe('outer', { sessions: ['a'] }, () => {
+        test('inherits', noop);
+        test('replaces', { sessions: ['b', 'c'] }, noop);
+      });
+      test('plain', noop);
+    });
+    expect(col.tests.map((each) => resolveOptions(each, config()).sessions)).toEqual([['a'], ['b', 'c'], []]);
+  });
+
+  it('fails when a session a test lists in sessions has no producer', async () => {
+    const col = await collection(() => {
+      test.setup('author signs in', { sessions: ['author'] }, noop);
+      test('two users', { session: 'author', sessions: ['reviwer'] }, noop);
+    });
+    expect(() => select(col, config())).toThrow(/consumes session "reviwer" but no setup test produces it; setup tests declare "author"/);
+  });
+
+  it('rejects a sessions option that is not a list of distinct session names', async () => {
+    await expect(collection(() => { test('x', { sessions: 'reviewer' as never }, noop); })).rejects.toThrow(/test options: sessions must be a list of session names/);
+    await expect(collection(() => { test('x', { sessions: ['a b'] }, noop); })).rejects.toThrow(/every entry of sessions must be the name of a session a setup test saves/);
+    await expect(collection(() => { test('x', { sessions: [7 as never] }, noop); })).rejects.toThrow(/every entry of sessions must be the name of a session a setup test saves/);
+    await expect(collection(() => { test('x', { sessions: ['a', 'a'] }, noop); })).rejects.toThrow(/sessions lists each name once/);
+    await expect(collection(() => { test.describe('g', { sessions: [''] }, () => { test('x', noop); }); })).rejects.toThrow(/describe options: every entry of sessions/);
   });
 
   it('fails when a consumed session has no producer', async () => {
@@ -1222,5 +1275,24 @@ describe('positional file selection', () => {
       ['tests/b.e2e.ts'],
     );
     expect(() => select(col, config())).toThrow(/none is runnable: 1 file not selected by a positional argument, 1 skipped explicitly/);
+  });
+});
+
+describe('consumesSession', () => {
+  const consumes = async (body: () => void): Promise<boolean> => consumesSession(await collectModule(async () => body()));
+
+  it('is true for a session a test names in its own options, and false with none', async () => {
+    expect(await consumes(() => test('a', noop))).toBe(false);
+    expect(await consumes(() => test('a', { session: 'user' }, noop))).toBe(true);
+    expect(await consumes(() => test('a', { sessions: ['user'] }, noop))).toBe(true);
+  });
+
+  it('is true for a session a group around the test gives it, however deep', async () => {
+    expect(await consumes(() => test.describe('group', { sessions: ['user'] }, () => test.describe('inner', () => test('a', noop))))).toBe(true);
+    expect(await consumes(() => test.describe('group', { session: 'user' }, () => test('a', noop)))).toBe(true);
+  });
+
+  it('follows the nearest layer, so a test that empties its group\'s sessions consumes none', async () => {
+    expect(await consumes(() => test.describe('group', { sessions: ['user'] }, () => test('a', { sessions: [] }, noop)))).toBe(false);
   });
 });

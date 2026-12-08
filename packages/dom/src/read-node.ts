@@ -54,7 +54,7 @@ export interface RawNodeData {
     /** Whether the element holds nothing, as Playwright's `toBeEmpty` reads it; null in a tree read and on a secure field. */
     empty: boolean | null;
   };
-  /** Heading level of a heading: `aria-level`, else the digit of `h1` through `h6`; null for anything else. */
+  /** A heading's level: the digit of `h1` through `h6`, else `aria-level`. A list item's, row's, or tree item's `aria-level`. Null for anything else. */
   level: number | null;
   attributes: Record<string, string>;
   /** Value of the project's test-id attribute, when the element carries one. */
@@ -83,6 +83,8 @@ export interface RawObservedNode extends RawNodeData {
   frame?: number;
   /** Where this iframe's content box sits inside its border box (`rect`); set only for iframes. */
   frameInset?: FrameInset;
+  /** Under `aria-hidden`, so out of the accessibility tree though it may paint; set only in an `all` read. */
+  ariaHidden?: true;
 }
 
 interface ObservedDocument {

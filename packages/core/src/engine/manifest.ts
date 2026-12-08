@@ -35,7 +35,10 @@ const KNOWN_KEYS = [
   'fileApps',
   'fullPageScreenshots',
   'keyboard',
+  'screens',
   'fixtures',
+  'members',
+  'sibling',
   'isolation',
   'state',
   'artifacts',
@@ -55,6 +58,8 @@ const KNOWN_KEYS = [
 /** Hooks of the nested manifests, closed like the top level. */
 const NESTED_HOOKS = {
   keyboard: ['type', 'press', 'dismiss'],
+  screens: ['list', 'activate', 'close', 'open'],
+  members: ['context', 'screen'],
   state: ['capture', 'restore'],
   artifacts: ['screenshot', 'startVideo', 'stopVideo'],
   session: ['open', 'openLink', 'back', 'resize', 'switchTab', 'closeTab', 'restart', 'reset'],
@@ -85,10 +90,11 @@ const FUNCTION_MEMBERS = [
   'endAttempt',
   'dispose',
   'validateApp',
+  'sibling',
 ] as const;
 
 /** Universal fixture names a contribution may never shadow. */
-const RESERVED_FIXTURES = new Set(['agent', 'app', 'screen', 'platform', 'request', 'services', 'session']);
+const RESERVED_FIXTURES = new Set(['agent', 'app', 'screen', 'context', 'platform', 'request', 'services', 'session']);
 
 /**
  * The methods an `@e2e-dev/core` session holds beside its fixtures. A session
@@ -177,7 +183,7 @@ function declaredKinds<Kind extends string>(
 }
 
 /** The fixtures every session holds whatever its engine: an engine's `Fixtures` may narrow them, and contributes no factory for them. */
-type CoreFixtureName = 'screen' | 'app' | 'platform';
+type CoreFixtureName = 'screen' | 'app' | 'platform' | 'context';
 
 /**
  * The spec `defineEngine<Fixtures>` takes: with a fixture beside the core
@@ -372,6 +378,16 @@ export function defineEngine<
   if (spec.keyboard !== undefined) {
     handle['keyboard'] = hookManifest(name, 'keyboard', spec.keyboard, ['type', 'press']);
     capabilities.add('keyboard');
+  }
+  if (spec.screens !== undefined) {
+    if (!capabilities.has('observation')) throw invalid(name, 'declares screens without observe: a screen is something to read');
+    handle['screens'] = hookManifest(name, 'screens', spec.screens, ['list', 'activate', 'close']);
+    capabilities.add('screens');
+  }
+  if (spec.members !== undefined) {
+    const members = hookManifest(name, 'members', spec.members);
+    if (members['screen'] !== undefined && spec.screens === undefined) throw invalid(name, 'declares members.screen without screens: its members are per screen');
+    handle['members'] = members;
   }
   if (spec.state !== undefined) {
     handle['state'] = hookManifest(name, 'state', spec.state, ['capture', 'restore']);

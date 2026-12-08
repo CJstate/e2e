@@ -350,7 +350,9 @@ the test file by default, on every engine that captures pixels. The
 #### `toHaveScreenshot`
 
 Waits for the screen, or the one match of a locator, to look like its stored
-screenshot: `name`, or one named after the test.
+screenshot: `name`, or one named after the test. On a context from
+[`context.create()`](/reference/context), the default name has the test's
+title and the context's name.
 
 ```ts
 await expect(screen).toHaveScreenshot('home.png');
@@ -409,7 +411,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
 - `fullPage` and `clip` are available from `e2e` 0.27.0. `fullPage` also needs
-  `@e2e-dev/web` 0.17.3 or `@e2e-dev/electron` 0.1.2.
+  `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0.
 - `fullPage` compares the whole scrollable page. The web and Electron engines
   declare it; the mobile and desktop engines don't. Masks land where their locators sit
   on the page, however far it's scrolled.

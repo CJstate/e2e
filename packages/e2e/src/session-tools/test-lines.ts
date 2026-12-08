@@ -193,6 +193,8 @@ export class SessionTestLines {
   /** The screens before the newest one, oldest first. */
   private readonly earlier: Screen[] = [];
   private readonly entries: Entry[] = [];
+  /** The tab the newest observation showed, numbered as `switch_tab` counts them; undefined with one tab open. */
+  private tab: number | undefined;
   /** The step context `watch` wrapped, whose hit test places a point tool's target. */
   private context: StepExecutorContext | undefined;
 
@@ -297,6 +299,7 @@ export class SessionTestLines {
    * or from before, as for the step.
    */
   private keep(observation: ExecutorObservation): void {
+    this.tab = observation.tabs?.active;
     if (observation.tree === undefined) {
       this.screen = undefined;
       this.earlier.length = 0;
@@ -353,9 +356,16 @@ export class SessionTestLines {
     return {
       ...tool,
       execute: async (input: unknown, options: Parameters<typeof execute>[1]) => {
-        const plan = await this.plan(name, isRecord(input) ? input : {}).catch(
+        // Read before the action: it ran on the tab shown then, which a `switch_tab` leaves.
+        const tab = this.tab;
+        const planned = await this.plan(name, isRecord(input) ? input : {}).catch(
           (cause: unknown): Plan => ({ reason: `trying its locator failed: ${codedMessage(cause)}` }),
         );
+        // A test's `screen` and `app` stay on the first tab, so a line for an action on another would run on the wrong one.
+        const plan: Plan =
+          planned !== undefined && 'line' in planned && tab !== undefined && tab > 1
+            ? { reason: `it ran on tab ${String(tab)}, and a test's screen and app stay on the first tab; take that tab from context.screens() and call it on that screen` }
+            : planned;
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
         const output = (await execute(input, options)) as ScreenOutput;
         return this.annotate(name, output, plan);
@@ -427,9 +437,9 @@ export class SessionTestLines {
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };
       case 'switch_tab':
-        return { reason: `show tab ${String(input['tab'])} with the engine fixture's tab call` };
+        return { reason: `a test's screen stays on the first tab; take tab ${String(input['tab'])} from context.screens() and act on that screen` };
       case 'close_tab':
-        return { reason: `close tab ${String(input['tab'])} with the engine fixture's tab call` };
+        return { reason: `take tab ${String(input['tab'])} from context.screens() and close() it` };
       case 'tap_at':
       case 'hover_at':
         return this.pointVerb(name, input);

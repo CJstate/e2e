@@ -298,6 +298,7 @@ describe('recordSinceLastRun', () => {
     const results = [
       { id: 'seed', kind: 'setup', status: 'passed', file: 'tests/auth.setup.e2e.ts' },
       { id: 'consumer', status: 'passed' },
+      { id: 'second-context', status: 'passed' },
       { id: 'other-session', status: 'passed' },
       { id: 'plain', status: 'passed' },
       { id: 'skipped-after-failure', status: 'skipped', skip: { cause: 'explicit', reason: 'gave up' } },
@@ -306,8 +307,9 @@ describe('recordSinceLastRun', () => {
     // The setup's `afterAll` threw: its own test passed, and so did the test that used the session.
     const hook = { phase: 'afterAll', scope: { file: 'tests/auth.setup.e2e.ts', targetId: 'web', titlePath: [] } };
     const setup = (id: string, sessions: readonly string[]): TestTargetPair => ({ test: { id, kind: 'setup', sessions }, target: { name: 'web' }, agent: 'default', disposition: 'run', options: {} }) as unknown as TestTargetPair;
-    const consumer = (id: string, session?: string): TestTargetPair => ({ test: { id, kind: 'test', sessions: [] }, target: { name: 'web' }, agent: 'default', disposition: 'run', options: { session } }) as unknown as TestTargetPair;
-    const pairs = [setup('seed', ['seeded']), setup('clean', ['other']), consumer('consumer', 'seeded'), consumer('other-session', 'other'), consumer('plain')];
+    const consumer = (id: string, session?: string, sessions: readonly string[] = []): TestTargetPair => ({ test: { id, kind: 'test', sessions: [] }, target: { name: 'web' }, agent: 'default', disposition: 'run', options: { session, sessions } }) as unknown as TestTargetPair;
+    // `second-context` starts a made context from the owed session, beside its own from a clean one.
+    const pairs = [setup('seed', ['seeded']), setup('clean', ['other']), consumer('consumer', 'seeded'), consumer('second-context', 'other', ['seeded']), consumer('other-session', 'other'), consumer('plain')];
     const ids = results.map((result) => result.id);
     expect(await after(undefined, results, ids, [hook], { pairs, failedSkips: new Set([idOf('skipped-after-failure')]) })).toEqual({ 'other-session': HEAD, plain: HEAD, skipped: HEAD });
 
@@ -352,10 +354,10 @@ describe('recordSinceLastRun', () => {
 
   it('owes a run to the tests of a setup whose cleanup failed, to a selected test the run left no result for, and to none the time limit did not cut', async () => {
     const selected = (id: string, kind: 'test' | 'setup', more: Record<string, unknown> = {}): TestTargetPair =>
-      ({ test: { id, kind, sessions: [] }, target: { name: 'web' }, agent: 'default', disposition: 'run', options: {}, ...more }) as unknown as TestTargetPair;
+      ({ test: { id, kind, sessions: [] }, target: { name: 'web' }, agent: 'default', disposition: 'run', options: { sessions: [] }, ...more }) as unknown as TestTargetPair;
     const pairs = [
       { ...selected('seed', 'setup'), test: { id: 'seed', kind: 'setup', sessions: ['seeded'] } } as unknown as TestTargetPair,
-      selected('consumer', 'test', { options: { session: 'seeded' } }),
+      selected('consumer', 'test', { options: { session: 'seeded', sessions: [] } }),
       selected('plain', 'test'),
       selected('unreported', 'test'),
       selected('filtered', 'test', { disposition: 'filtered' }),

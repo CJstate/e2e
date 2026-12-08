@@ -22,11 +22,16 @@ const MAX_INSTRUCTION_BYTES = 8_192;
 export const MAX_PARAMS_BYTES = 65_536;
 const MAX_PARAMS_DEPTH = 32;
 
-/** Normalizes and bounds the instruction per spec 02. */
-export function validateInstruction(instruction: string, api: string): string {
+/** Rejects an instruction that is not a string or holds only whitespace. */
+export function requireInstruction(instruction: unknown, api: string): asserts instruction is string {
   if (typeof instruction !== 'string' || instruction.trim() === '') {
     throw new TestError('INVALID_ARGUMENT', `${api} requires a non-empty instruction`);
   }
+}
+
+/** Normalizes and bounds the instruction per spec 02. */
+export function validateInstruction(instruction: string, api: string): string {
+  requireInstruction(instruction, api);
   const normalized = instruction.normalize('NFC');
   const bytes = new TextEncoder().encode(normalized).byteLength;
   if (bytes > MAX_INSTRUCTION_BYTES) {

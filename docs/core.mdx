@@ -361,8 +361,10 @@ See [Caching](/cache) for how replay and self-healing work.
 
 ## Open a host inside a test
 
-A test can open a second session for another user or device. In this
-browser example, a [setup test](/authentication) saves the sender's login
+A test can open a second session for another user or device. For a second
+user on the test's own web, bidi, or Electron target,
+[`context.create()`](/authentication#two-users-in-one-test) is shorter, and
+on web and bidi it restores a saved session by name. In this browser example, a [setup test](/authentication) saves the sender's login
 as `sender`. The recipient signs in on a separate host pointed at the same
 app. Use test accounts and a conversation reserved for the test.
 

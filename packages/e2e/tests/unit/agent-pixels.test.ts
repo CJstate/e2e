@@ -1,6 +1,6 @@
 /** Sizing a screenshot for the model: the cap, the scale arithmetic, and masks that stay black. */
 
-import { decodeSync, encodeSync } from '@swc/anyformat-image';
+import { decodeSync, encodeSync } from '@swc/anyfiles-image';
 import { describe, expect, it } from 'vitest';
 import type { ObservationPixels } from '@e2e-dev/core/lib/engine/surface';
 import { downscalePixels } from '@e2e-dev/core/lib/agent/pixels';

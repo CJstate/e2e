@@ -8,6 +8,7 @@ describe('isContextOverflow', () => {
   it.each([
     'prompt is too long: 213462 tokens > 200000 maximum',
     '413 {"error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}',
+    'input length and `max_tokens` exceed context limit: 196000 + 8192 > 200000, decrease input length or `max_tokens` and try again',
     'Your input exceeds the context window of this model',
     "Requested token count exceeds the model's maximum context length of 131072 tokens",
     "Input length (265330) exceeds model's maximum context length (262144).",

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDesktopFixture } from '../../src/desktop.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
-import { alive, failure, fakeDriver, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { alive, failure, fakeDriver, runningCopy, slowly, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 import { artifacts, cleanUp, initialized, last, launched, operation, signal } from '../helpers/surface.ts';
 
 afterEach(cleanUp);
@@ -342,7 +342,7 @@ describe('DesktopSurface: launching', () => {
     const open = launched({ launch: [spawnApp({ exits: true, runningBefore: [running] })], listWindows: [ok([])] }, { observe: false });
     await expect(open).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: `SpikeForm quit right after it launched, before it showed a window: a copy of it was already running (process ${running}), and an app that runs one copy at a time hands the launch to that copy and exits. If this app does, quit the running copy first: the engine drives only a copy it launched`,
+      message: `SpikeForm quit right after it launched, before it showed a window: a copy of it was already running (process ${running}), and an app that runs one copy at a time hands the launch to that copy and exits. If this app does, quit the running copy first, or work in it from an e2e mcp session with desktop({ attach: true }): otherwise the engine drives only a copy it launched`,
     });
     // The copy the engine did not launch is left running.
     expect(alive(running)).toBe(true);
@@ -365,8 +365,97 @@ describe('DesktopSurface: launching', () => {
     const { surface } = await initialized({ launch: [failure('TIMEOUT', 'delivered_unverified', 'Form.app was opened, but no new process carries this launch\'s token', { kind: 'unclaimed', running_before: [running] })] });
     await expect(surface.restart(operation())).rejects.toMatchObject({
       code: 'ACTION_MAY_HAVE_COMMITTED',
-      message: expect.stringMatching(new RegExp(`looks for it again; a copy of it was already running \\(process ${running}\\).*quit the running copy first: the engine drives only a copy it launched$`)),
+      message: expect.stringMatching(new RegExp(`looks for it again; a copy of it was already running \\(process ${running}\\).*quit the running copy first, or work in it from an e2e mcp session with desktop\\(\\{ attach: true \\}\\): otherwise the engine drives only a copy it launched$`)),
     });
+  });
+});
+
+describe('DesktopSurface: attaching to a running copy', () => {
+  const attach = { options: { attach: true }, liveSession: true } as const;
+
+  it('refuses desktop({ attach }) outside an e2e mcp session, before it touches anything', async () => {
+    for (const liveSession of [undefined, false]) {
+      const fake = fakeDriver();
+      await expect(initialized(fake, { options: { attach: true }, ...(liveSession === undefined ? {} : { liveSession }) })).rejects.toMatchObject({
+        code: 'INVALID_CONFIG',
+        message: expect.stringMatching(/only an e2e mcp session may do; a test run launches its own copy/),
+      });
+      expect(fake.calls).toEqual([]);
+    }
+  });
+
+  it('attaches to the copy the user runs, drives it, and leaves it running when the session ends', async () => {
+    const { surface, fake, logs } = await launched({ runningCopies: [runningCopy()] }, attach);
+    const copy = fake.pid;
+    expect(fake.of('launch')).toEqual([]);
+    // The session's summary says so, rather than that the app launched fresh.
+    expect(logs.at(-1)).toBe(`attached to the copy of SpikeForm the user already runs (process ${copy}), with the user's own documents and accounts; closing the session leaves it open`);
+    expect(last(fake, 'runningCopies')).toEqual({ bundleId: 'dev.e2e.spike.form' });
+    expect(last(fake, 'snapshot')).toMatchObject({ pid: copy });
+    // No launch record names it, so a later run's sweep never kills it.
+    expect(existsSync(path.join(workerHome(surface), 'app.json'))).toBe(false);
+    await surface.endAttempt({ signal, timeoutMs: 2_000 });
+    await surface.dispose({ signal, timeoutMs: 2_000 });
+    expect(alive(copy)).toBe(true);
+  });
+
+  it('neither looks for nor attaches to a running copy once the open has no budget left', async () => {
+    const { surface, fake } = await initialized({ runningCopies: [runningCopy()] }, attach);
+    await expect(surface.restart({ ...operation(), timeoutMs: 0 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
+    expect(fake.of('runningCopies')).toEqual([]);
+    expect(fake.of('launch')).toEqual([]);
+    expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
+  });
+
+  it('launches its own copy when none runs, and quits it at the end as a test does', async () => {
+    const { surface, fake, logs } = await launched({}, attach);
+    expect(fake.of('runningCopies')).toHaveLength(1);
+    expect(logs.filter((line) => line.startsWith('attached'))).toEqual([]);
+    expect(fake.of('launch')).toHaveLength(1);
+    const own = fake.pid;
+    await surface.endAttempt({ signal, timeoutMs: 2_000 });
+    expect(await gone(own)).toBe(true);
+  });
+
+  it('attaches to the copy in front when several run, and refuses to pick when none is', async () => {
+    const { fake } = await launched({ runningCopies: [runningCopy(false, true)] }, attach);
+    expect(last(fake, 'snapshot')).toMatchObject({ pid: fake.pid });
+    const { surface: unsure, fake: other } = await initialized({ runningCopies: [runningCopy(false, false)] }, attach);
+    await expect(unsure.restart(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^2 copies of dev\.e2e\.spike\.form are running .*none is in front/) });
+    expect(other.of('launch')).toEqual([]);
+  });
+
+  it("refuses a running copy when the target declares launch arguments, which it cannot be given, and drives nothing", async () => {
+    const { surface, fake } = await initialized({ runningCopies: [runningCopy()] }, { ...attach, launchArgumentValues: { AppleLanguages: ['fr'] } });
+    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/cannot give a running copy the target's launchArguments/) });
+    expect(fake.of('launch')).toEqual([]);
+    // The copy it found is not the session's: the screen is empty, and nothing of the copy was read.
+    expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
+    expect(fake.of('snapshot')).toEqual([]);
+    expect(alive(fake.pid)).toBe(true);
+  });
+
+  it('never quits an attached copy on desktop.closeApp(), and lets it go when the app opens again', async () => {
+    const { surface, fake } = await launched({ runningCopies: [runningCopy()] }, attach);
+    const copy = fake.pid;
+    await expect(surface.closeApp(signal, 2_000)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/never quits it/) });
+    await surface.restart(operation());
+    expect(fake.of('runningCopies')).toHaveLength(2);
+    expect(alive(copy)).toBe(true);
+  });
+
+  it('refuses desktop.closeApp() that came while the attach was still looking for the copy', async () => {
+    const { surface, fake } = await initialized({ runningCopies: [slowly(runningCopy(), 200)] }, attach);
+    const opening = surface.restart(operation());
+    const closing = surface.closeApp(signal, 2_000);
+    await opening;
+    await expect(closing).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(alive(fake.pid)).toBe(true);
+  });
+
+  it('says which app is missing when the bundle id names none', async () => {
+    const { surface } = await initialized({ runningCopies: [failure('APP_NOT_FOUND', 'not_delivered', 'no installed app has the name or bundle id "dev.e2e.spike.form"')] }, attach);
+    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/check the target's app\.bundleId or app\.appPath$/) });
   });
 });
 

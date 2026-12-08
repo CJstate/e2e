@@ -6,12 +6,14 @@ import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
+import { EngineError } from '../engine/contract.ts';
 import { writeFileAtomic } from '../internal/atomic-write.ts';
+import { joinInside } from '../internal/paths.ts';
 import type { SecretLedger } from '../internal/redact.ts';
 import { withAbort } from '../internal/time.ts';
 import type { ArtifactStore, ArtifactStoreCallOptions, StoredArtifact } from '../types.ts';
 import type { ArtifactRegistration, ArtifactSink } from './fixtures.ts';
-import type { ArtifactRecord, SessionScreenshot } from './records.ts';
+import type { ArtifactRecord, SessionRecording, SessionScreenshot } from './records.ts';
 import { redactsDownloads } from './secrecy.ts';
 
 /**
@@ -29,6 +31,20 @@ const REDACTION_BY_KIND: Readonly<Record<ArtifactRecord['kind'], ArtifactRecord[
   download: 'incomplete',
   log: 'complete',
 };
+
+/**
+ * Where an artifact at `relativePath` under the attempt artifact directory
+ * `dir` lives. A path that is absolute or climbs out of `dir` is refused
+ * with `ENGINE_FAILURE` before anything reads, moves, or deletes it: the
+ * paths here are the ones an engine reported.
+ */
+export function artifactFile(dir: string, relativePath: string): string {
+  const absolute = joinInside(dir, relativePath);
+  if (absolute === undefined) {
+    throw new EngineError('ENGINE_FAILURE', `artifact path is outside the attempt's artifact directory: ${JSON.stringify(relativePath)}`, { retryable: false });
+  }
+  return absolute;
+}
 
 /** Media types whose bytes are text the secret redactor can rewrite. */
 function isTextLike(mediaType: string): boolean {
@@ -77,6 +93,8 @@ export function createAttemptArtifacts(options: {
   ledger?: () => SecretLedger | undefined;
   /** Called when a screenshot artifact is registered on this sink, while its file is on disk. */
   onScreenshot?: (screenshot: SessionScreenshot) => void;
+  /** Called when a recording of `app.startRecording` is registered on this sink, while its file is on disk. */
+  onRecording?: (recording: SessionRecording) => void;
   /**
    * Report identity handed to the store with each artifact. `attemptId` is
    * the attempt the REPORT files the artifact under; a serial member's
@@ -97,8 +115,10 @@ export function createAttemptArtifacts(options: {
   const sink: ArtifactSink = {
     dir,
     register: (kind, relativePath, registration?: ArtifactRegistration) => {
+      const absolute = artifactFile(dir, relativePath);
+      // Normalized, with `/`: the report and the store take no other spelling.
+      const canonical = path.relative(dir, absolute).split(path.sep).join('/');
       const id = `${options.attemptId}:artifact:${records.length}`;
-      const absolute = path.join(dir, relativePath);
       const stepId = registration?.stepId ?? (registration?.actor === undefined ? options.currentStepId?.() : undefined);
       const startedAt = registration?.startedAt;
       const record: ArtifactRecord = {
@@ -111,8 +131,9 @@ export function createAttemptArtifacts(options: {
         producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
       };
       records.push(record);
-      if (kind === 'screenshot') options.onScreenshot?.({ path: absolute, relativePath, ...(stepId === undefined ? {} : { stepId }) });
-      const reportPath = path.posix.join(...options.segments, relativePath);
+      if (kind === 'screenshot') options.onScreenshot?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) });
+      if (registration?.recording === true) options.onRecording?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }), ...(startedAt === undefined ? {} : { startedAt }) });
+      const reportPath = path.posix.join(...options.segments, canonical);
       const ledger = kind === 'download' ? options.ledger?.() : undefined;
       pending.push(
         (async () => {

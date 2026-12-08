@@ -24,6 +24,7 @@ import {
   type App,
   type ArtifactStore,
   type AsyncExpectation,
+  type Context,
   type E2EConfig,
   type ExecutorVerb,
   type FinishedRun,
@@ -529,6 +530,7 @@ filterCandidate.fn;
 // @ts-expect-error a candidate is read-only
 filterCandidate.tags.push('smoke');
 filterCandidate.setupFile satisfies string | undefined;
+filterCandidate.setupFiles satisfies readonly string[] | undefined;
 declare const filterContext: TestFilterContext;
 // @ts-expect-error the change is read-only
 filterContext.changes.files.push('src/a.ts');
@@ -1150,6 +1152,27 @@ test.extend<{ owner: string; member: string }>({
 test.extend<{ agent: string }>({ agent: async ({}, use) => { await use('x'); } });
 // @ts-expect-error the value handed to use() has the declared fixture type
 test.extend<{ count: number }>({ count: async ({}, use) => { await use('one'); } });
+
+// The context fixture: the test's own client of the app, and the saved sessions a test starts more contexts from.
+test('uses its context', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
+  context.name satisfies string;
+  context.target satisfies string;
+  context.app satisfies App;
+  context.screen satisfies Screen;
+  context.agent satisfies Agent;
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  reviewer satisfies Context;
+  await reviewer.close();
+  // @ts-expect-error a context needs a name
+  await context.create({ session: 'reviewer' });
+  // @ts-expect-error screens come from an engine with tabs or windows, not from the base context
+  await context.screens();
+});
+test.describe('reviews', { sessions: ['reviewer'] }, () => {});
+// @ts-expect-error sessions lists session names
+test('lists one session', { sessions: 'reviewer' }, async () => {});
+// @ts-expect-error context is a built-in fixture: it cannot be declared with another type
+test.extend<{ context: string }>({ context: async ({}, use) => { await use('x'); } });
 // The zero-argument form still types an engine's contributed fixtures without defining them.
 test.extend<{ device: unknown }>()('types a device', async ({ device }) => { device satisfies unknown; });
 

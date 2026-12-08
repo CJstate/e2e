@@ -32,7 +32,14 @@ import type { FrameInset, RawNodeData, RawObservation, RawObservedNode, Semantic
  */
 export const readSemanticsFunction = <Mode extends SemanticMode, Registry extends string | undefined = undefined>(
   element: Element,
-  options: { testIdAttribute: string; secureFieldSelector: string; mode: Mode; registry?: Registry },
+  options: {
+    testIdAttribute: string;
+    secureFieldSelector: string;
+    mode: Mode;
+    registry?: Registry;
+    /** Elements an `all` read lists though the walk does not read them, set by a caller already in the page: the ones a selector matched. */
+    keep?: ReadonlySet<Element>;
+  },
 ): SemanticResult<Mode, Registry> => {
   const SKIP_TAGS = [
     'script',
@@ -1888,12 +1895,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const borderTop = Number.parseFloat(style?.borderTopWidth ?? '') || 0;
     const role = isDocumentRoot ? 'document' : roleOf(el, tag);
     let level: number | null = null;
-    if (role === 'heading') {
+    // The roles `aria-level` applies to, read as Playwright's role selector reads a level, which web()'s role queries run on.
+    if (role === 'heading' || role === 'listitem' || role === 'row' || role === 'treeitem') {
       const ariaLevel = Number.parseInt(el.getAttribute('aria-level') ?? '', 10);
-      if (Number.isInteger(ariaLevel) && ariaLevel > 0) level = ariaLevel;
-      else if (/^h[1-6]$/.test(tag)) level = Number(tag.slice(1));
-      // HTML-AAM: a role="heading" element with no aria-level is level 2.
-      else level = 2;
+      // A heading tag's own level wins over `aria-level`.
+      if (role === 'heading' && /^h[1-6]$/.test(tag)) level = Number(tag.slice(1));
+      // A role="heading" with no aria-level has no level a query can ask for, as in Playwright's role selector.
+      else if (Number.isInteger(ariaLevel) && ariaLevel > 0) level = ariaLevel;
     }
 
     return {
@@ -2014,33 +2022,80 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     frames.push((el as HTMLIFrameElement).contentWindow);
   };
 
+  // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
+  const elementChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get;
+  const childrenOf = (parent: Element | ShadowRoot): Element[] =>
+    Array.from(parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children);
+
+  /**
+   * What a slotted element takes from the shadow tree that draws it: the
+   * elements between its slot and the host are above it in the flat tree and
+   * are no ancestors of it in the document.
+   */
+  const slotPathOf = (el: Element): { readonly dropped: boolean; readonly ariaHidden: boolean } => {
+    let dropped = false;
+    let ariaHidden = false;
+    const host = el.parentElement;
+    for (let at = slotOf(el); at !== null && at !== host; at = flatParentOf(at)) {
+      dropped ||= hidesSubtree(at, styleOf(at));
+      ariaHidden ||= (at.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true';
+    }
+    return { dropped, ariaHidden };
+  };
+
   if (options.mode.kind === 'all') {
+    const keep = options.keep;
+    /** What an element inherits from the elements above it. */
+    interface Above {
+      /** Under an element the walk does not read: only an element a locator asks for is listed. */
+      readonly unread: boolean;
+      /** Under an element whose subtree renders nothing or takes no input (`hidesSubtree`), which the tree walk drops whole. */
+      readonly dropped: boolean;
+      /** Under `aria-hidden`: out of the accessibility tree though it may paint. */
+      readonly ariaHidden: boolean;
+    }
     // Every element, hidden ones too: a locator finds a hidden element (and `toBeHidden` asks about it); a role query
     // leaves hidden ones out by their state, as the harness's resolver does.
-    const walkAll = (el: Element, parent: number): void => {
+    const walkAll = (el: Element, parent: number, above: Above): void => {
       if (truncated) return;
       const tag = el.tagName.toLowerCase();
-      if (SKIP_TAGS.indexOf(tag) !== -1) return;
-      if (nodes.length >= maxNodes) {
-        truncated = true;
-        return;
-      }
+      const unread = above.unread || SKIP_TAGS.indexOf(tag) !== -1;
       const style = styleOf(el);
-      const index = include(el, parent, style);
-      if (tag === 'iframe') {
-        markFrame(nodes[index]!, el, style);
-        return;
+      const slotPath = slotPathOf(el);
+      const dropped = above.dropped || slotPath.dropped || hidesSubtree(el, style);
+      const ariaHidden = above.ariaHidden || slotPath.ariaHidden || (el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true';
+      let index = parent;
+      // An element the walk does not read (a `<title>`, a `<col>`, a canvas's fallback content) is still one a CSS
+      // selector or a test id names, as a browser's own locator finds it: it is listed when a locator asks for it.
+      if (!unread || keep?.has(el) === true || el.hasAttribute(options.testIdAttribute)) {
+        if (nodes.length >= maxNodes) {
+          truncated = true;
+          return;
+        }
+        index = include(el, parent, style);
+        const node = nodes[index]!;
+        if (ariaHidden) node.ariaHidden = true;
+        // The observation lists such an input as shown, and a role query has to find what the model was shown.
+        // It lists none the tree walk drops whole (`display: none`, `aria-hidden`, inert), so those stay hidden here.
+        if (node.states.hidden && !dropped && isDrawnByLabel(el, style)) node.states.hidden = false;
+        if (tag === 'iframe') {
+          markFrame(node, el, style);
+          return;
+        }
       }
       // A locator reaches into SVG and MathML (a focusable `<mi>`), whose parts the model's read leaves out.
-      if (OPAQUE_TAGS.indexOf(tag) !== -1 && tag !== 'svg' && tag !== 'math') return;
-      for (const child of Array.from(el.children)) walkAll(child, index);
+      const inner: Above = { unread: unread || (OPAQUE_TAGS.indexOf(tag) !== -1 && tag !== 'svg' && tag !== 'math'), dropped, ariaHidden };
+      for (const child of childrenOf(el)) walkAll(child, index, inner);
       const shadow = shadowRootOf(el);
       if (shadow !== null) {
-        for (const child of Array.from(shadow.children)) walkAll(child, index);
+        for (const child of childrenOf(shadow)) walkAll(child, index, inner);
       }
     };
-    const rootIndex = include(element, -1);
-    for (const child of Array.from(element.children)) walkAll(child, rootIndex);
+    const rootStyle = styleOf(element);
+    const rootIndex = include(element, -1, rootStyle);
+    const root: Above = { unread: false, dropped: hidesSubtree(element, rootStyle), ariaHidden: (element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true' };
+    if (root.ariaHidden) nodes[rootIndex]!.ariaHidden = true;
+    for (const child of childrenOf(element)) walkAll(child, rootIndex, root);
     return observation() as SemanticResult<Mode, Registry>;
   }
 
@@ -2060,7 +2115,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // Read once and share: `isHidden` and the empty-box test both need it, and
     // this walk already pays one `getComputedStyle` per node.
     const style = styleOf(el);
-    if (hidesSubtree(el, style)) return;
+    if (hidesSubtree(el, style) || slotPathOf(el).dropped) return;
     // Outside an open modal dialog everything is inert (`modalScopeOf`); the
     // dialog's ancestors are walked to reach it and list nothing of their own.
     const place = modal === undefined ? 'inside' : modal.placeOf(el);
@@ -2128,7 +2183,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (OPAQUE_TAGS.indexOf(tag) !== -1) return;
     // The element keeps its box, and nothing under it renders (`isSkippedContent`).
     if (skipsContents(el, style)) return;
-    for (const child of Array.from(el.children)) walk(child, nextParent);
+    for (const child of childrenOf(el)) walk(child, nextParent);
     // A shadow root is part of what the user sees, so it is part of what the
     // model is shown. Walking the host's light children and its shadow tree
     // double-counts nothing: slotted elements are light children, and the shadow
@@ -2137,7 +2192,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // context's init script kept when the page attached it.
     const shadow = shadowRootOf(el);
     if (shadow !== null) {
-      for (const child of Array.from(shadow.children)) walk(child, nextParent);
+      for (const child of childrenOf(shadow)) walk(child, nextParent);
     }
   };
 
@@ -2148,7 +2203,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   // page of fixed controls leaves `<html>` with no height of its own.
   nodes[include(element, -1)]!.states.hidden = false;
   if (isInert(element, styleOf(element))) return observation() as SemanticResult<Mode, Registry>;
-  for (const child of Array.from(element.children)) walk(child, 0);
+  for (const child of childrenOf(element)) walk(child, 0);
 
   return observation() as SemanticResult<Mode, Registry>;
 };

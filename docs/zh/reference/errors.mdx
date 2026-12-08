@@ -183,7 +183,7 @@ export class AgentError extends Error {
 | `WORKER_ENTRY_MISSING` | 无法解析工作进程入口模块。属于打包故障。 | infrastructure | 3 |
 | `NODE_UNSUPPORTED` | 运行时无法运行 e2e：Node.js 不在 `^22.22.3 \|\| >=24.8.0` 范围内、Bun 低于 1.4.3，或使用 Deno。CLI 在启动前以相同消息并以退出码 2 退出。在 Bun 上，`e2e/runner` 中的 `run`、`list`、`explore` 和 `openHost` 也会抛出此错误：它们需要 Node.js | infrastructure | 3 |
 | `TYPESCRIPT_COMPILER_UNAVAILABLE` | 无法加载用于编译 e2e TypeScript 的 oxc；消息会给出原因。最常见的原因是未安装当前平台的原生绑定（`@oxc-transform/binding-<platform>-<arch>`、`@oxc-parser/binding-<platform>-<arch>`）：使用 `--omit=optional` 时，或 `package-lock.json` 在其他平台上生成时（npm/cli#4828），npm 会漏装它们。不带 `--omit=optional` 重新安装，或删除 `package-lock.json` 和 `node_modules` 后运行 `npm install` | infrastructure | 3 |
-| `IMAGE_CODEC_UNAVAILABLE` | 首次读取、写入、缩放或比较截图时，无法加载处理截图 PNG 的 `@swc/anyformat-image`；消息会给出原因。最常见的原因是未安装当前平台的原生绑定（`@swc/anyformat-image-<platform>-<arch>*`）：原因和修复方法与 `TYPESCRIPT_COMPILER_UNAVAILABLE` 相同。该包未发布 ppc64、s390x 或 riscv64 上 Linux 的绑定，因此这些平台无法使用 `toHaveScreenshot`，也无法处理运行器需要缩放的智能体截图（任意一边超过 768 px） | infrastructure | 3 |
+| `IMAGE_CODEC_UNAVAILABLE` | 首次读取、写入、缩放或比较截图时，无法加载处理截图 PNG 的 `@swc/anyfiles-image`；消息会给出原因。最常见的原因是未安装当前平台的原生绑定（`@swc/anyfiles-image-<platform>-<arch>*`）：原因和修复方法与 `TYPESCRIPT_COMPILER_UNAVAILABLE` 相同。该包未发布 ppc64、s390x 或 riscv64 上 Linux 的绑定，因此这些平台无法使用 `toHaveScreenshot`，也无法处理运行器需要缩放的智能体截图（任意一边超过 768 px） | infrastructure | 3 |
 | `ENGINE_FAILURE` | 没有更具体映射的任何引擎故障 | infrastructure | 3 |
 | `WORKER_PROTOCOL` | 工作进程报告了错误的执行单元、尝试与活动尝试重叠、`openHost` 尝试获取另一个宿主持有的引擎实例，或 `host.openSession` 尝试复用已关闭的宿主，或与正在打开、活动或正在关闭的会话重叠。在 `@e2e-dev/core` 中，也包括对另一个宿主持有的引擎实例调用 `launch`，或对已关闭的宿主调用 `host.newSession`，或在已有打开会话时调用它 | infrastructure | 3 |
 | `SESSION_KEY_INVALID` | 工作进程收到的会话密钥不是 32 字节。属于打包或 IPC 故障。 | infrastructure | 3 |

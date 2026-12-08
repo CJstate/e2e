@@ -8,7 +8,7 @@
  * execution.
  */
 
-import type { TestTargetPair } from '../collect/select.ts';
+import { consumedSessions, type TestTargetPair } from '../collect/select.ts';
 import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import type { AiTraceSnapshot } from '@e2e-dev/core/lib/internal/ai-trace';
@@ -895,11 +895,11 @@ class Scheduler {
     state: TargetState,
     pair: TestTargetPair,
   ): ReturnType<typeof setupFailedSkip> | undefined {
-    const session = pair.options.session;
-    if (session === undefined) return undefined;
-    const failedSetup = state.failedSessions.get(session);
-    if (failedSetup === undefined) return undefined;
-    return setupFailedSkip(session, failedSetup);
+    for (const session of consumedSessions(pair.options)) {
+      const failedSetup = state.failedSessions.get(session);
+      if (failedSetup !== undefined) return setupFailedSkip(session, failedSetup);
+    }
+    return undefined;
   }
 
   // --- workers ---

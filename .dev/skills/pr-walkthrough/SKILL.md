@@ -219,8 +219,6 @@ node .dev/skills/pr-walkthrough/scripts/build.mjs <dir>
 
 Fix every error. It prints the word count and size, cut until both fit.
 
-- In the bot workflow (the `pr-review` skill): copy `review.html` to
-  `out/walkthrough.html`.
 - T3 Code: `html_preview` then `html_render` with the file path. If the thread
   refuses a path, pass the contents of `review.html` inline instead, byte for
   byte: never retype or trim it by hand. No server.

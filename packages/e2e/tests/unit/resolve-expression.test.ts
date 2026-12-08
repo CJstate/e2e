@@ -76,6 +76,18 @@ describe('resolveExpression', () => {
     expect(ids(query('role', 'listitem'))).toEqual(['about', 'scroller']);
   });
 
+  it('matches expanded: false on a collapsed node only, not on one that cannot expand', () => {
+    const controls = [
+      node('menu', { role: 'button', name: 'Menu', states: { expanded: false } }),
+      node('open', { role: 'button', name: 'Open', states: { expanded: true } }),
+      node('save', { role: 'button', name: 'Save' }),
+      node('bold', { role: 'button', name: 'Bold', states: { pressed: false } }),
+    ];
+    expect(ids(query('role', 'button', { states: { expanded: false } }), controls)).toEqual(['menu']);
+    expect(ids(query('role', 'button', { states: { expanded: true } }), controls)).toEqual(['open']);
+    expect(ids(query('role', 'button', { states: { pressed: false } }), controls)).toEqual(['menu', 'open', 'save', 'bold']);
+  });
+
   it('requires a heading level exactly, so a tree without levels answers nothing', () => {
     const headings = [node('h1', { role: 'heading', level: 1 }), node('h2', { role: 'heading', level: 2 }), node('h', { role: 'heading' })];
     expect(ids(query('role', 'heading', { level: 2 }), headings)).toEqual(['h2']);

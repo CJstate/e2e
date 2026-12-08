@@ -34,7 +34,7 @@ function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}, app?:
     attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
     artifacts: { dir: '/tmp', register: registerArtifact, link: () => 'artifact' }, priorSteps: () => steps.completed(),
     agentContext: undefined, saveSession: undefined,
-    models: new WorkerModels(() => {}),
+    models: new WorkerModels(() => {}), contextOwner: { kind: 'none' },
   });
   return { fixtures, steps, config, registerArtifact };
 }

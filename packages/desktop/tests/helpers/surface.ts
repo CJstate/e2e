@@ -51,13 +51,16 @@ export interface Launch {
   readonly platform?: DesktopPlatform;
   /** The run's environment; a Mac's, with a secret in it, unless a test says otherwise. */
   readonly env?: Readonly<Record<string, string>>;
+  /** Whether the worker serves an `e2e mcp` session, as `init` receives it. */
+  readonly liveSession?: boolean;
 }
 
 /** A surface on the scripted driver, initialized but with nothing launched. */
-export async function initialized(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArgumentValues, app, projectRoot = process.cwd(), platform = 'macos', env }: Launch = {}) {
+export async function initialized(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArgumentValues, app, projectRoot = process.cwd(), platform = 'macos', env, liveSession }: Launch = {}) {
   const fake = 'calls' in scenario ? scenario : fakeDriver(scenario);
   const surface = new DesktopSurface(resolveOptions({ settle: false, ...options }), platform, () => fake);
   surfaces.push(surface);
+  const logs: string[] = [];
   await surface.init({
     runId: 'run',
     targetName: 'macos',
@@ -66,17 +69,18 @@ export async function initialized(scenario: Scenario | FakeDriver = {}, { option
     // A secret in the run's environment, which the app the engine launches may not see.
     env: env ?? { HOME: '/Users/ada', PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', E2E_PROBE_SECRET: 'hunter2' },
     headed: runHeaded,
+    ...(liveSession === undefined ? {} : { liveSession }),
     workerSlot: 0,
     signal,
-    log: () => undefined,
+    log: (line) => logs.push(line),
   });
-  return { surface, fake };
+  return { surface, fake, logs };
 }
 
 /** A surface on the scripted driver, with the form launched (a real child process as the app) and observed once. */
 export async function launched(scenario: Scenario | FakeDriver = {}, launch: Launch = {}) {
   const { openTimeoutMs = 10_000, observe = true } = launch;
-  const { surface, fake } = await initialized(scenario, launch);
+  const { surface, fake, logs } = await initialized(scenario, launch);
   await surface.restart({ ...operation(), timeoutMs: openTimeoutMs });
   const nodes = observe ? await surface.observe(operation(), undefined).then((observed) => [observed.root, ...(observed.root.children ?? [])]) : [];
   const byTestId = (value: string) => {
@@ -84,7 +88,7 @@ export async function launched(scenario: Scenario | FakeDriver = {}, launch: Lau
     if (node === undefined) throw new Error(`no node ${value}`);
     return node.ref;
   };
-  return { surface, fake, byTestId };
+  return { surface, fake, byTestId, logs };
 }
 
 /** The arguments of the newest call of a method. */

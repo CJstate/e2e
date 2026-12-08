@@ -185,6 +185,18 @@ pub async fn launch(options: LaunchOptions) -> Value {
     .await
 }
 
+#[napi(object)]
+pub struct RunningOptions {
+    pub path: Option<String>,
+    pub bundle_id: Option<String>,
+}
+
+/// The copies of an app that run now, for a session that attaches to one rather than launching its own.
+#[napi(ts_return_type = "Promise<Envelope<readonly RunningCopy[]>>")]
+pub async fn running_copies(options: RunningOptions) -> Value {
+    blocking(move || data(launch::running(options.path.as_deref(), options.bundle_id.as_deref())?)).await
+}
+
 /// The windows of a process.
 #[napi(ts_return_type = "Promise<Envelope<readonly RawWindow[]>>")]
 pub async fn list_windows(pid: i32) -> Value {

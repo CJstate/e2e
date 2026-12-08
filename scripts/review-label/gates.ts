@@ -108,7 +108,7 @@ export function readyBlockers(pr: Candidate): string[] {
 }
 
 /** Why CI on the head is not green yet; empty once every check and workflow run passed. */
-export function ciBlockers(pr: Pick<Candidate, 'checks' | 'runs'>): string[] {
+function ciBlockers(pr: Pick<Candidate, 'checks' | 'runs'>): string[] {
   const blockers: string[] = [];
   const failing: Check[] = [];
   const pending: Check[] = [];

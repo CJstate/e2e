@@ -218,7 +218,8 @@ jobs:
               pnpm run test:runner --shard="${SUITE#runner }" ;;
             web)
               pnpm run test:web
-              pnpm run test:dom ;;
+              # The electron intake opens a window, which needs a display.
+              xvfb-run --auto-servernum pnpm run test:dom ;;
             'desktop launch wait')
               pnpm run test:desktop -t "^$LAUNCH_WAIT" ;;
             'desktop and mobile')

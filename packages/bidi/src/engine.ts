@@ -23,6 +23,7 @@ import {
 import { createBrowserFixture } from './browser.ts';
 import type { BidiFixtures } from './fixtures.ts';
 import { resolveOptions, type BidiOptions } from './options.ts';
+import { createScreenMembers } from './page-members.ts';
 import { BidiSurface } from './surface.ts';
 
 /**
@@ -90,9 +91,19 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
     artifacts: {
       screenshot: (label, operation, screenshotOptions) => surface.screenshot(label, operation, screenshotOptions),
     },
+    screens: {
+      list: (operation) => surface.listScreens(operation),
+      activate: (id, operation) => surface.activateScreen(id, operation),
+      close: (id, operation) => surface.closeScreen(id, operation),
+      open: (operation) => surface.openScreen(operation),
+    },
     fixtures: {
       browser: (context) => createBrowserFixture(surface, context),
     },
+    members: {
+      screen: (context) => createScreenMembers(surface, context),
+    },
+    sibling: () => bidi(options),
   });
 }
 
