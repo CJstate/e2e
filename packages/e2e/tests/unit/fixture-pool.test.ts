@@ -274,6 +274,36 @@ describe('planning', () => {
     expect((await call(bound, after))['context']).toBe(builtIns.context);
   });
 
+  it('keeps a worker override that finishes after its attempt was abandoned out of that attempt', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const appOverride = fixture('app', async (_fixtures, use) => {
+      await gate;
+      await use('the app override');
+    }, { scope: 'worker', uses: ['app'] });
+    const target = toyTarget('worker');
+    const pool = new WorkerFixturePool(target);
+    const builtIns = { context: { name: 'default', app: 'built-in app' }, platform: 'toy' };
+    const first = hookNaming('afterEach', [appOverride], ['context']);
+    const second = hookNaming('afterEach', [appOverride], ['context']);
+    const controller = new AbortController();
+    const bound = attempt([appOverride], ['context'], { builtIns, hooks: [first, second], target, pool, signal: controller.signal });
+    const setUp = bound.setUp();
+    controller.abort();
+    const before = (await call(bound, first))['context'];
+    release();
+    await expect(setUp).rejects.toThrow('abandoned');
+    // Every cleanup hook of the abandoned attempt gets the same context, whenever the worker fixture finished.
+    expect((await call(bound, second))['context']).toBe(before);
+    expect(before).toBe(builtIns.context);
+    // The pool still keeps the fixture for the attempts after it.
+    const next = attempt([appOverride], ['context'], { builtIns, target, pool });
+    await next.setUp();
+    expect(((await next.body())['context'] as { app: unknown }).app).toBe('the app override');
+  });
+
   it('names the cycle that runs through context', () => {
     const chain = [logged([], 'a', 'A', { uses: ['context'] }), logged([], 'app', 'APP', { uses: ['app', 'a'] })];
     expect(() => planAttempt(toyTarget(), testNaming(chain, ['a']), [])).toThrow(

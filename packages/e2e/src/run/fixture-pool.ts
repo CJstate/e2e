@@ -382,7 +382,9 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
       // A worker fixture outlives this attempt, so a built-in reaches it through the pool, never as this attempt's object.
       const instance = pool.acquire(definition, chained, receive(inputs, (name) => pool.builtIn(name)), usesEngine);
       workerInstances.set(definition, instance);
-      provided.set(definition, await instance);
+      const value = await instance;
+      // The pool keeps a value that came after the attempt gave up; the attempt's cleanup, already under way, does not take it, as for a test fixture.
+      if (!abandoned) provided.set(definition, value);
       return;
     }
     await startFixture(definition, receive(inputs, builtIns), (value, teardown) => {
