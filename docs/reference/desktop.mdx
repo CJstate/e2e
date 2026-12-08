@@ -594,6 +594,10 @@ which holds more than the accessibility tree.
   page whose script keeps the renderer busy. A native dialog the app shows
   before its first page reads whole. If the app doesn't build the tree,
   every read of it is partial.
+- A window that holds more than one page, such as an Electron window with
+  several `WebContentsView`s or a browser with DevTools docked, reads whole
+  once one page is in. A second page whose renderer is still busy is missing
+  from that read, which doesn't say so.
 - An unnamed wrapper element, such as a `<div>` with no role or name, doesn't
   count toward [`maxDepth`](#maxdepth) and is never a control, even when
   Chromium says it takes a click.
@@ -609,12 +613,17 @@ which holds more than the accessibility tree.
 - A number input takes only a number in HTML's syntax, such as `-1.5` or
   `2e3`, or an empty value. `fill()` with other text fails with
   `NOT_ACTIONABLE` and sends nothing.
+- `fill()` on a range input steps it by the increment Chromium gives
+  assistive apps, which can be coarser than the input's `step`. A value
+  between two increments fails, and the range is stepped back to where it
+  started.
 - Password fields are painted black in screenshots, also in a closed shadow
   root or a frame. A frame whose page Chromium hasn't added to the tree yet,
   as while the frame's renderer is busy, is painted black whole, and its
-  content is missing from reads until then. A focusable element with no
-  content, such as an empty `<div tabindex="0">`, reads the same as such a
-  frame, so it's painted black too. A password field the page hides from accessibility, for
+  content is missing from reads until then: the rest of the window reads
+  whole, so `not.toBeVisible()` on the frame's content passes. A focusable
+  element with no content, such as an empty `<div tabindex="0">`, reads the
+  same as such a frame, so it's painted black too. A password field the page hides from accessibility, for
   example under `aria-hidden`, isn't in the tree and isn't masked; the
   browser shows only dots for it. See
   [where redaction stops](/reference/security#where-redaction-stops).

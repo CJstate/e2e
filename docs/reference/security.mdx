@@ -164,9 +164,9 @@ Observations leave out child frames from other sites, and `data:` frames.
 The browser engine compares hostnames without a public suffix list, so a
 shared hosting domain such as `vercel.app` counts as one site.
 
-The desktop engine reads a window whole and has no site check: in an
-Electron app or a Chromium browser, a page's frames from other sites are in
-its observations.
+The desktop engine reads a window whole and has no site check: from
+`@e2e-dev/desktop` 0.1.2, in an Electron app or a Chromium browser, a page's
+frames from other sites are in its observations.
 
 ### Secret fills
 

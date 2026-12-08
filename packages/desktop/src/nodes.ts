@@ -100,7 +100,7 @@ export interface ProjectedScreen {
   /** The window, in screen points: the viewport every node's rect is measured from. */
   readonly window: Rect;
   readonly viewport: ViewportSize;
-  /** Rects of the secure fields, and of the web frames no read reached, in the viewport's points, for masking. Undefined when a secure field has no bounds to mask. */
+  /** Rects of the secure fields, and of the web frames no read reached, in the viewport's points, for masking. Undefined when a secure field, or a web frame no read reached, has no bounds to mask. */
   readonly secureRects: readonly Rect[] | undefined;
   readonly truncated: boolean;
   /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
