@@ -1,5 +1,6 @@
 /** Compile-time assertions for the handle `mobile()` returns: named by this package, accepted wherever an engine handle is. */
 import type { EngineHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
+import { test as baseTest } from 'e2e';
 import { mobile, test, type Device, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
 import type { Device as EntryDevice, MobileEngine as EntryMobileEngine, RemoteKey, ViewportSize as EntryViewportSize } from '../../src/engine-entry.ts';
 
@@ -68,3 +69,11 @@ test('a mobile context has no create()', async ({ context }) => {
   // @ts-expect-error the context a test gets is the engine's.
   await context.create({ name: 'second' });
 });
+
+// Inferred from a config, `context` stays a test fixture: the device outlives a test, the context does not.
+const mobileConfig = { targets: [{ engine: mobile({ platform: 'ios' }) }] } as const;
+const configTest = baseTest.extend<{}, {}, typeof mobileConfig>();
+configTest('reads the mobile context', async ({ context }) => { void (context.screen satisfies MobileFixtures['screen']); });
+configTest.beforeAll(async ({ device: workerDevice }) => { await workerDevice.lock(); });
+// @ts-expect-error context is a test fixture: a suite hook does not get it
+configTest.beforeAll(async ({ context }) => { void context.name; });
