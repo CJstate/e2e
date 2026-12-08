@@ -6,7 +6,7 @@
  */
 
 import type { ToolSet } from 'ai';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ExecutorActions, ExecutorNode, ExecutorObservation, ExecutorObserveOptions, ExecutorVerb, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
@@ -85,7 +85,7 @@ async function harness(options: {
   /** The verbs the target declares; the whole grammar by default. */
   readonly verbs?: readonly ExecutorVerb[];
   /** The open screens, listed anew before each action, as an engine that addresses screens lists them. */
-  readonly screens?: () => Promise<readonly ListedScreen[]>;
+  readonly screens?: (signal: AbortSignal | undefined) => Promise<readonly ListedScreen[]>;
 }): Promise<Harness> {
   let root: Fake = { id: 'root', role: 'document', name: 'Page', y: 0, children: options.screen };
   const base = fakeExecutorContext({
@@ -257,6 +257,26 @@ describe('SessionTestLines', () => {
   it('keeps the line of a navigation with no screen open, which opens the next first screen', async () => {
     const session = await harness({ screen: [save], matches: {}, screens: async () => [] });
     expect(noteOf(await session.run('navigate', { url: 'http://127.0.0.1:4100/forms' }))).toBe('Test line: await app.open("/forms");');
+  });
+
+  it('stops listing the screens when the tool call is cancelled', async () => {
+    let listing: AbortSignal | undefined;
+    const session = await harness({
+      screen: [save],
+      matches: { 'getByRole("button", name: "Save")': [save] },
+      // A listing that keeps retrying until something cancels it.
+      screens: (signal) => {
+        listing = signal;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new TestError('CANCELLED', 'listing cancelled')), { once: true });
+        });
+      },
+    });
+    const call = new AbortController();
+    const tapped = invokeTool('tap', session.tools['tap']!, { target: 'n2' }, { signal: call.signal });
+    await vi.waitFor(() => expect(listing).toBeDefined());
+    call.abort();
+    await expect(tapped).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 
   it('prints no line when the screens cannot be listed', async () => {

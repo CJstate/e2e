@@ -25,7 +25,7 @@ import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import type { LocatorExpression, OperationContext, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { relativeToProjectRoot } from '@e2e-dev/core/lib/internal/paths';
 import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
@@ -114,7 +114,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     testRan: options.testRan,
     attached: options.attached,
     hasAgent: options.hasAgent,
-    screens: windows?.addressable === true ? () => windows.list(locator.operation()) : undefined,
+    screens: windows?.addressable === true ? (signal) => windows.list(withCallSignal(locator.operation(), signal)) : undefined,
   });
   const context = lines.watch(options.context);
   // The grammar's own observe reports a diff for the model loop; the
@@ -145,6 +145,11 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     if (defined[name]?.annotations.mutates === false) readOnly.add(name);
   }
   return { tools: { ...builtIn, ...project }, readOnly, project: new Set(Object.keys(project)), context, lines };
+}
+
+/** The operation, also cancelled by a tool call's signal when there is one. */
+function withCallSignal(operation: OperationContext, signal: AbortSignal | undefined): OperationContext {
+  return signal === undefined ? operation : { ...operation, signal: AbortSignal.any([operation.signal, signal]) };
 }
 
 /**

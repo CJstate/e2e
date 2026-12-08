@@ -113,9 +113,10 @@ export interface TestLineOptions {
    * The session's open screens (`session.windows.list`), where the engine
    * addresses each, so a line is written only for an action on the one a
    * test's `screen` and `app` stay on. Undefined where it does not: the
-   * observed tab's number decides then.
+   * observed tab's number decides then. `signal` is the tool call's: it
+   * cancels the listing with the call.
    */
-  readonly screens?: (() => Promise<readonly ListedScreen[]>) | undefined;
+  readonly screens?: ((signal: AbortSignal | undefined) => Promise<readonly ListedScreen[]>) | undefined;
 }
 
 /** What a line needs to know of one open screen: whether calls go to it, and whether it is the test's first. */
@@ -375,7 +376,7 @@ export class SessionTestLines {
           (cause: unknown): Plan => ({ reason: `trying its locator failed: ${codedMessage(cause)}` }),
         );
         // A test's `screen` and `app` stay on the first screen, so a line for an action on another would run on the wrong one.
-        const elsewhere = planned !== undefined && 'line' in planned ? await this.offFirstScreen(tab) : undefined;
+        const elsewhere = planned !== undefined && 'line' in planned ? await this.offFirstScreen(tab, options.abortSignal) : undefined;
         const plan: Plan = elsewhere === undefined ? planned : { reason: elsewhere };
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
         const output = (await execute(input, options)) as ScreenOutput;
@@ -393,7 +394,7 @@ export class SessionTestLines {
    * the next first screen, as a `navigate` does. Elsewhere the observed
    * tab's number decides.
    */
-  private async offFirstScreen(tab: number | undefined): Promise<string | undefined> {
+  private async offFirstScreen(tab: number | undefined, signal: AbortSignal | undefined): Promise<string | undefined> {
     const where = tab === undefined ? 'another screen than the first' : `tab ${String(tab)}`;
     const take = 'take that screen from context.screens() and call it on that screen';
     if (this.options.screens === undefined) {
@@ -401,7 +402,7 @@ export class SessionTestLines {
     }
     let listed: readonly ListedScreen[];
     try {
-      listed = await this.options.screens();
+      listed = await this.options.screens(signal);
     } catch (cause) {
       return `telling whether it ran on the first screen failed: ${codedMessage(cause)}`;
     }
