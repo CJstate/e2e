@@ -205,10 +205,10 @@ describe('AttemptSession', () => {
       const owner = session();
       await owner.start(new AbortController().signal);
       await owner.ensurePage();
-      // The answer reads the tab as `screens.open` describes it, after a wait in which the close is read, as a title read gives.
+      // The answer reads the tab as `screens.open` describes it, once a close it made is read, as during a title read.
       const { opened, active } = await owner.openTab(async (tab) => {
         if (order === 'closed while it was answered') first.close();
-        await new Promise((resolve) => { setTimeout(resolve, 5); });
+        await owner.tabsSettled();
         return { opened: tab, active: owner.shownTab() === tab };
       });
       expect(active, order).toBe(false);
