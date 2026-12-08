@@ -61,6 +61,7 @@ export interface CatalogOptions {
   readonly screen: ScreenPresenter;
   readonly locator: Pick<LocatorEngine, 'resolveNow' | 'operation'>;
   readonly session: Pick<TargetSession, 'read'> & {
+    readonly windows: Pick<TargetSession['windows'], 'addressable' | 'list'>;
     readonly artifacts: Pick<TargetSession['artifacts'], 'screenshot'>;
   };
   /** The agent's project tools (`agents.<name>.tools`), served beside the built-in ones. */
@@ -95,6 +96,8 @@ export interface CatalogOptions {
 /** Builds the session's catalog from the step context and the target. */
 export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { screen, locator, attemptDir } = options;
+  // A catalog built without an engine session (a unit test's) has no windows.
+  const windows = options.session.windows as typeof options.session.windows | undefined;
   const lines = new SessionTestLines({
     query: locateQuery,
     resolve: (expression) => locator.resolveNow(expression),
@@ -111,6 +114,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     testRan: options.testRan,
     attached: options.attached,
     hasAgent: options.hasAgent,
+    screens: windows?.addressable === true ? () => windows.list(locator.operation()) : undefined,
   });
   const context = lines.watch(options.context);
   // The grammar's own observe reports a diff for the model loop; the

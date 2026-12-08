@@ -172,4 +172,27 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     const result = resultByTitle(run.outcome, 'replays the drafted lines');
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
   });
+
+  it('prints no screen line in a popup left alone after its opener closed, which is tab 1 but not the first screen', async () => {
+    const opened = await client.callTool({ name: 'open_session', arguments: {} });
+    expect(opened.isError).not.toBe(true);
+    await call('navigate', { url: `${app.url}/test-lines` });
+    const popup = await call('run_code', { code: 'await browser.evaluate(() => { window.open(location.href); });' });
+    expect(popup.isError, popup.text).toBe(false);
+    expect((await call('switch_tab', { tab: 2 })).isError).toBe(false);
+    const closed = await call('close_tab', { tab: 1 });
+    expect(closed.isError, closed.text).toBe(false);
+    const screen = (await call('observe')).text;
+
+    const tapped = await call('tap', { target: nodeId(screen, /button "Sign in"/) });
+    expect(tapped.isError, tapped.text).toBe(false);
+    expect(tapped.text.split('\n')[1]).toBe(
+      "No test line: it ran on another screen than the first, and the first screen, which a test's screen and app stay on, has closed, so they fail; take that screen from context.screens() and call it on that screen.",
+    );
+    const navigated = await call('navigate', { url: `${app.url}/test-lines` });
+    expect(navigated.text.split('\n')[1]).toMatch(/^No test line: it ran on another screen than the first, and the first screen/);
+    const drafted = (await call('test_lines')).text;
+    expect(drafted).not.toContain('await screen.getByRole("button", "Sign in").tap();');
+    await client.callTool({ name: 'close_session', arguments: {} });
+  });
 });

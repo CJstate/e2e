@@ -109,6 +109,19 @@ export interface TestLineOptions {
   readonly attached?: boolean | undefined;
   /** Whether the session's agent has a model or custom executor, so tests can call `agent.act`. */
   readonly hasAgent?: boolean | undefined;
+  /**
+   * The session's open screens (`session.windows.list`), where the engine
+   * addresses each, so a line is written only for an action on the one a
+   * test's `screen` and `app` stay on. Undefined where it does not: the
+   * observed tab's number decides then.
+   */
+  readonly screens?: (() => Promise<readonly ListedScreen[]>) | undefined;
+}
+
+/** What a line needs to know of one open screen: whether calls go to it, and whether it is the test's first. */
+interface ListedScreen {
+  readonly active: boolean;
+  readonly first: boolean;
 }
 
 /** The names a test fills values from, as the config declares them. */
@@ -361,16 +374,43 @@ export class SessionTestLines {
         const planned = await this.plan(name, isRecord(input) ? input : {}).catch(
           (cause: unknown): Plan => ({ reason: `trying its locator failed: ${codedMessage(cause)}` }),
         );
-        // A test's `screen` and `app` stay on the first tab, so a line for an action on another would run on the wrong one.
-        const plan: Plan =
-          planned !== undefined && 'line' in planned && tab !== undefined && tab > 1
-            ? { reason: `it ran on tab ${String(tab)}, and a test's screen and app stay on the first tab; take that tab from context.screens() and call it on that screen` }
-            : planned;
+        // A test's `screen` and `app` stay on the first screen, so a line for an action on another would run on the wrong one.
+        const elsewhere = planned !== undefined && 'line' in planned ? await this.offFirstScreen(tab) : undefined;
+        const plan: Plan = elsewhere === undefined ? planned : { reason: elsewhere };
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
         const output = (await execute(input, options)) as ScreenOutput;
         return this.annotate(name, output, plan);
       },
     } as ToolSet[string];
+  }
+
+  /**
+   * Why an action about to run is not on the screen a test's `screen` and
+   * `app` stay on, or undefined when it is. The first screen is told by
+   * identity where the engine lists its screens: a popup left alone after
+   * its opener closed is tab 1, or has no number, and is still not the
+   * first, which is then closed. Elsewhere the observed tab's number
+   * decides.
+   */
+  private async offFirstScreen(tab: number | undefined): Promise<string | undefined> {
+    const where = tab === undefined ? 'another screen than the first' : `tab ${String(tab)}`;
+    const take = 'take that screen from context.screens() and call it on that screen';
+    if (this.options.screens === undefined) {
+      return tab !== undefined && tab > 1 ? `it ran on ${where}, and a test's screen and app stay on the first screen; ${take}` : undefined;
+    }
+    let listed: readonly ListedScreen[];
+    try {
+      listed = await this.options.screens();
+    } catch (cause) {
+      return `telling whether it ran on the first screen failed: ${codedMessage(cause)}`;
+    }
+    if (!listed.some((screen) => screen.first)) {
+      return `it ran on ${where}, and the first screen, which a test's screen and app stay on, has closed, so they fail; ${take}`;
+    }
+    if (listed.some((screen) => screen.active && !screen.first)) {
+      return `it ran on ${where}, and a test's screen and app stay on the first screen; ${take}`;
+    }
+    return undefined;
   }
 
   /** Records a performed action's line and puts it after the result's lead; a failed action gets none. */
@@ -437,7 +477,7 @@ export class SessionTestLines {
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };
       case 'switch_tab':
-        return { reason: `a test's screen stays on the first tab; take tab ${String(input['tab'])} from context.screens() and act on that screen` };
+        return { reason: `a test's screen and app stay on the first screen whichever tab is shown; take tab ${String(input['tab'])} from context.screens() and act on that screen` };
       case 'close_tab':
         return { reason: `take tab ${String(input['tab'])} from context.screens() and close() it` };
       case 'tap_at':

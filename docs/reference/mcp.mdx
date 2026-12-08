@@ -410,6 +410,14 @@ node took through the keyboard, `hover_at` and `drag_at` at bare points
 where nothing is listed, and a [point tool](#point-tools) called before the
 first screenshot.
 
+A test's `screen` and `app` stay on the
+[first screen](/reference/context#which-screen-a-call-goes-to), so an action
+on another tab or window gets no line either, and neither does any action after
+the first screen has closed. On an engine that lists its screens (web,
+`@e2e-dev/bidi`, Electron), the session asks which screen is the first one
+before each action, so a popup left open after its opener closed gets no line,
+even when it is the only tab.
+
 #### `screenshot`
 
 The masked viewport as an image.

@@ -16,7 +16,7 @@ import type { LocatorExpression, NodeRef, SemanticNode } from '@e2e-dev/core/lib
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import { locateQuery } from '../../src/session-tools/catalog.ts';
-import { navigationLine, nodeQueries, SessionTestLines } from '../../src/session-tools/test-lines.ts';
+import { navigationLine, nodeQueries, SessionTestLines, type TestLineOptions } from '../../src/session-tools/test-lines.ts';
 import { invokeTool } from '../../src/session-tools/tools.ts';
 import { fakeExecutorContext, wholeVocabularyContexts } from '../helpers/fake-executor-context.ts';
 
@@ -84,6 +84,8 @@ async function harness(options: {
   readonly tabs?: () => ExecutorObservation['tabs'];
   /** The verbs the target declares; the whole grammar by default. */
   readonly verbs?: readonly ExecutorVerb[];
+  /** The open screens, listed anew before each action, as an engine that addresses screens lists them. */
+  readonly screens?: () => Promise<readonly ListedScreen[]>;
 }): Promise<Harness> {
   let root: Fake = { id: 'root', role: 'document', name: 'Page', y: 0, children: options.screen };
   const base = fakeExecutorContext({
@@ -136,6 +138,7 @@ async function harness(options: {
     testRan: options.testRan,
     attached: options.attached,
     hasAgent: options.hasAgent,
+    screens: options.screens,
   });
   const watched = lines.watch(context);
   const tools: ToolSet = { ...lines.wrap(grammarTools(watched, { screen: presenter })), test_lines: lines.tool() };
@@ -155,6 +158,9 @@ async function harness(options: {
     },
   };
 }
+
+/** One open screen as the session lists it before an action. */
+type ListedScreen = Awaited<ReturnType<NonNullable<TestLineOptions['screens']>>>[number];
 
 /** The line a result carries after its lead, or why it has none. */
 const noteOf = (text: string): string => text.split('\n')[1] ?? '';
@@ -211,11 +217,52 @@ describe('SessionTestLines', () => {
   it('prints no line for an action on another tab than the first, where a test\'s screen is not', async () => {
     let tabs: ExecutorObservation['tabs'] = { count: 2, active: 2 };
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, tabs: () => tabs });
-    expect(await session.run('tap', { target: 'n2' })).toMatch(/^Tapped #n2\.\nNo test line: it ran on tab 2, and a test's screen and app stay on the first tab; take that tab from context\.screens\(\) and call it on that screen\.\n/);
+    expect(await session.run('tap', { target: 'n2' })).toMatch(/^Tapped #n2\.\nNo test line: it ran on tab 2, and a test's screen and app stay on the first screen; take that screen from context\.screens\(\) and call it on that screen\.\n/);
     expect(await session.run('back', {})).toContain('No test line: it ran on tab 2');
     tabs = { count: 2, active: 1 };
     await session.context.observe();
     expect(await session.run('tap', { target: 'n2' })).toContain('Test line: await screen.getByRole("button", "Save").tap();');
+  });
+
+  it('tells the first screen by identity where the engine lists screens, not by the tab number', async () => {
+    let screens: readonly ListedScreen[] = [{ active: true, first: true }];
+    let tabs: ExecutorObservation['tabs'];
+    const session = await harness({
+      screen: [save],
+      matches: { 'getByRole("button", name: "Save")': [save] },
+      tabs: () => tabs,
+      screens: async () => screens,
+    });
+    expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('Test line: await screen.getByRole("button", "Save").tap();');
+    // A popup shown beside the first screen, as tab 2.
+    screens = [{ active: false, first: true }, { active: true, first: false }];
+    tabs = { count: 2, active: 2 };
+    await session.context.observe();
+    expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe("No test line: it ran on tab 2, and a test's screen and app stay on the first screen; take that screen from context.screens() and call it on that screen.");
+    // The opener closed: the popup is the only tab, numbered nowhere, and the first screen is gone.
+    screens = [{ active: true, first: false }];
+    tabs = undefined;
+    await session.context.observe();
+    const closed = "No test line: it ran on another screen than the first, and the first screen, which a test's screen and app stay on, has closed, so they fail; take that screen from context.screens() and call it on that screen.";
+    expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe(closed);
+    expect(noteOf(await session.run('back', {}))).toBe(closed);
+    // Of three tabs, the first closed: the next is tab 1 and still not the first screen.
+    screens = [{ active: true, first: false }, { active: false, first: false }];
+    tabs = { count: 2, active: 1 };
+    await session.context.observe();
+    expect(noteOf(await session.run('tap', { target: 'n2' }))).toContain('No test line: it ran on tab 1, and the first screen');
+    expect(await session.run('test_lines', {})).not.toContain('app.back()');
+  });
+
+  it('prints no line when the screens cannot be listed', async () => {
+    const session = await harness({
+      screen: [save],
+      matches: { 'getByRole("button", name: "Save")': [save] },
+      screens: async () => {
+        throw new TestError('ACTION_FAILED', 'the browser went away');
+      },
+    });
+    expect(noteOf(await session.run('tap', { target: 'n2' }))).toMatch(/^No test line: telling whether it ran on the first screen failed: .*the browser went away/);
   });
 
   it('falls back to the label, the placeholder, and the text in that order', async () => {
