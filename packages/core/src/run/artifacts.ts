@@ -54,7 +54,7 @@ export function artifactFile(dir: string, relativePath: string): string {
 }
 
 function isTextLike(mediaType: string): boolean {
-  return mediaType.startsWith('text/') || mediaType === 'application/json';
+  return mediaType.startsWith('text/') || mediaType === 'application/json' || mediaType === 'application/x-ndjson' || mediaType === 'image/svg+xml';
 }
 
 export async function writeNumberedArtifact(dir: string, relative: string, bytes: Uint8Array): Promise<string> {
@@ -136,6 +136,19 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
   '.csv': 'text/csv',
   '.json': 'application/json',
   '.jsonl': 'application/x-ndjson',
+  '.ndjson': 'application/x-ndjson',
   '.html': 'text/html',
   '.htm': 'text/html',
+  '.md': 'text/markdown',
+  '.yaml': 'text/yaml',
+  '.yml': 'text/yaml',
+  '.xml': 'text/xml',
+  '.svg': 'image/svg+xml',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.log': 'text/plain',
+  '.tsv': 'text/tab-separated-values',
+  '.rtf': 'text/rtf',
+  '.ics': 'text/calendar',
+  '.vcf': 'text/vcard',
 };

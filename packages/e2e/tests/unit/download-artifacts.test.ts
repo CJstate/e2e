@@ -83,6 +83,23 @@ describe('download artifacts', () => {
     expect(readFileSync(path.join(artifacts.dir, 'downloads', '001.txt'), 'utf8')).not.toContain(secret);
   });
 
+  it('redacts kept text downloads whose extensions are not generic text or json', async () => {
+    const secret = 'markdown-download-secret-8842';
+    const ledger = new SecretLedger([['api-key', secret]]);
+    const artifacts = createAttemptArtifacts({ artifactsRoot: directory(), segments: ['web', 'test-1', 'attempt-0'], attemptId: 'attempt-1', ledger: () => ledger });
+    const { session, push } = sessionRoute();
+    routeDownloads(session, artifacts.sink, () => ({ stepId: undefined, attach: () => undefined }), () => ledger);
+    await push(download(`token=${secret}\n`, 'notes.md'));
+    await push(download(`{"token":"${secret}"}\n`, 'events.jsonl'));
+    await artifacts.settle();
+    expect(artifacts.records).toMatchObject([
+      { kind: 'download', mediaType: 'text/markdown', path: 'web/test-1/attempt-0/downloads/001.md', redaction: 'complete' },
+      { kind: 'download', mediaType: 'application/x-ndjson', path: 'web/test-1/attempt-0/downloads/002.jsonl', redaction: 'complete' },
+    ]);
+    expect(readFileSync(path.join(artifacts.dir, 'downloads', '001.md'), 'utf8')).toBe('token=<secret:api-key>\n');
+    expect(readFileSync(path.join(artifacts.dir, 'downloads', '002.jsonl'), 'utf8')).toBe('{"token":"<secret:api-key>"}\n');
+  });
+
   it('hands the sink the label its own scan earned, so the sink never scans the written file again', async () => {
     const secret = 'prescanned-download-secret-5521';
     const ledger = new SecretLedger([['api-key', secret]]);
